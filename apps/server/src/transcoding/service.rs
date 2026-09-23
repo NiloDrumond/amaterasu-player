@@ -1,0 +1,423 @@
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex as StdMutex};
+
+use tokio::sync::{Mutex, Semaphore};
+
+use crate::transcoding::cache::{cache_key, cache_path, metadata_fingerprint, TrackTags};
+use crate::transcoding::encoder::{EncodeFuture, EncodeRequest, Encoder};
+use crate::transcoding::profile::TranscodeProfile;
+
+pub struct TranscodeService {
+    root: PathBuf,
+    encoder: Arc<dyn Encoder>,
+    /// Bounds how many ffmpeg processes exist at once. The RAM ceiling for the
+    /// whole subsystem is roughly this times ~80MB.
+    permits: Arc<Semaphore>,
+    /// One lock per cache key, so an album download runs one encode per track
+    /// rather than one per concurrent request.
+    inflight: StdMutex<HashMap<String, Arc<Mutex<()>>>>,
+}
+
+impl TranscodeService {
+    pub fn new(root: PathBuf, encoder: Arc<dyn Encoder>, concurrency: usize) -> Self {
+        Self {
+            root,
+            encoder,
+            permits: Arc::new(Semaphore::new(concurrency.max(1))),
+            inflight: StdMutex::new(HashMap::new()),
+        }
+    }
+
+    /// Returns a path on disk holding `src` rendered in `profile`.
+    ///
+    /// For `Original` this is `src` itself, so the passthrough path costs
+    /// nothing. Otherwise the cache is consulted, and on a miss exactly one
+    /// caller encodes while the others wait.
+    pub async fn ensure(
+        &self,
+        src: &Path,
+        audio_hash: &[u8],
+        tags: &TrackTags,
+        profile: TranscodeProfile,
+    ) -> anyhow::Result<PathBuf> {
+        if profile.is_passthrough() {
+            return Ok(src.to_path_buf());
+        }
+
+        if !tokio::fs::try_exists(src).await.unwrap_or(false) {
+            anyhow::bail!("source file not found: {}", src.display());
+        }
+
+        let key = cache_key(audio_hash, &metadata_fingerprint(tags), profile);
+        let dst = cache_path(&self.root, &key, profile);
+
+        if tokio::fs::try_exists(&dst).await.unwrap_or(false) {
+            touch(&dst).await;
+            return Ok(dst);
+        }
+
+        let lock = self.lock_for(&key);
+        let _guard = lock.lock().await;
+
+        // Another caller may have finished while we waited for the lock.
+        if tokio::fs::try_exists(&dst).await.unwrap_or(false) {
+            touch(&dst).await;
+            self.release(&key);
+            return Ok(dst);
+        }
+
+        let result = self.encode_to(src, &dst, tags, profile).await;
+        drop(_guard);
+        self.release(&key);
+        result.map(|_| dst)
+    }
+
+    async fn encode_to(
+        &self,
+        src: &Path,
+        dst: &Path,
+        tags: &TrackTags,
+        profile: TranscodeProfile,
+    ) -> anyhow::Result<()> {
+        if let Some(parent) = dst.parent() {
+            tokio::fs::create_dir_all(parent).await?;
+        }
+
+        let _permit = self.permits.acquire().await?;
+
+        // Encode to a sibling temp file and rename, so a crashed or killed
+        // ffmpeg can never leave a truncated file at the published path — a
+        // reader would happily serve it as a complete track.
+        let tmp = dst.with_extension(format!(
+            "{}.part",
+            dst.extension().and_then(|e| e.to_str()).unwrap_or("tmp")
+        ));
+
+        let request = EncodeRequest {
+            src: src.to_path_buf(),
+            dst: tmp.clone(),
+            profile,
+            tags: tags.clone(),
+        };
+
+        match self.encoder.encode(&request).await {
+            Ok(()) => {
+                tokio::fs::rename(&tmp, dst).await?;
+                Ok(())
+            }
+            Err(e) => {
+                let _ = tokio::fs::remove_file(&tmp).await;
+                Err(e)
+            }
+        }
+    }
+
+    fn lock_for(&self, key: &str) -> Arc<Mutex<()>> {
+        let mut map = self.inflight.lock().expect("inflight map poisoned");
+        map.entry(key.to_string())
+            .or_insert_with(|| Arc::new(Mutex::new(())))
+            .clone()
+    }
+
+    /// Drops the per-key lock once we hold the only remaining reference, so the
+    /// map stays proportional to in-flight work rather than to library size.
+    fn release(&self, key: &str) {
+        let mut map = self.inflight.lock().expect("inflight map poisoned");
+        if let Some(existing) = map.get(key) {
+            // 2 = the map's reference plus our caller's clone.
+            if Arc::strong_count(existing) <= 2 {
+                map.remove(key);
+            }
+        }
+    }
+
+    pub fn inflight_len(&self) -> usize {
+        self.inflight.lock().expect("inflight map poisoned").len()
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+}
+
+/// Bumps mtime so the eviction sweep can treat it as a recency signal; atime is
+/// unreliable because most filesystems mount with `noatime`.
+async fn touch(path: &Path) {
+    let now = std::time::SystemTime::now();
+    let path = path.to_path_buf();
+    let _ = tokio::task::spawn_blocking(move || {
+        let _ = filetime_set(&path, now);
+    })
+    .await;
+}
+
+fn filetime_set(path: &Path, when: std::time::SystemTime) -> std::io::Result<()> {
+    let file = std::fs::OpenOptions::new().append(true).open(path)?;
+    file.set_modified(when)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// Records how many encodes were requested and writes a stub output file.
+    struct CountingEncoder {
+        calls: Arc<AtomicUsize>,
+        delay_ms: u64,
+    }
+
+    impl Encoder for CountingEncoder {
+        fn encode<'a>(&'a self, req: &'a EncodeRequest) -> EncodeFuture<'a> {
+            let calls = self.calls.clone();
+            let delay = self.delay_ms;
+            Box::pin(async move {
+                calls.fetch_add(1, Ordering::SeqCst);
+                if delay > 0 {
+                    tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+                }
+                tokio::fs::write(&req.dst, b"encoded").await?;
+                Ok(())
+            })
+        }
+    }
+
+    struct FailingEncoder;
+
+    impl Encoder for FailingEncoder {
+        fn encode<'a>(&'a self, _req: &'a EncodeRequest) -> EncodeFuture<'a> {
+            Box::pin(async move { anyhow::bail!("encoder exploded") })
+        }
+    }
+
+    fn service_with(
+        root: &std::path::Path,
+        calls: Arc<AtomicUsize>,
+        delay_ms: u64,
+    ) -> TranscodeService {
+        TranscodeService::new(
+            root.to_path_buf(),
+            Arc::new(CountingEncoder { calls, delay_ms }),
+            2,
+        )
+    }
+
+    #[tokio::test]
+    async fn original_profile_returns_the_source_untouched() {
+        let dir = tempfile::tempdir().unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let svc = service_with(dir.path(), calls.clone(), 0);
+
+        let src = dir.path().join("song.flac");
+        tokio::fs::write(&src, b"flac").await.unwrap();
+
+        let out = svc
+            .ensure(
+                &src,
+                &[1, 2, 3],
+                &TrackTags::default(),
+                TranscodeProfile::Original,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(out, src);
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn first_request_encodes_and_writes_into_the_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let svc = service_with(dir.path(), calls.clone(), 0);
+
+        let src = dir.path().join("song.flac");
+        tokio::fs::write(&src, b"flac").await.unwrap();
+
+        let out = svc
+            .ensure(
+                &src,
+                &[1, 2, 3],
+                &TrackTags::default(),
+                TranscodeProfile::Mp3_320,
+            )
+            .await
+            .unwrap();
+
+        assert!(out.exists());
+        assert!(out.starts_with(dir.path()));
+        assert_eq!(out.extension().unwrap(), "mp3");
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn second_request_is_served_from_cache_without_re_encoding() {
+        let dir = tempfile::tempdir().unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let svc = service_with(dir.path(), calls.clone(), 0);
+
+        let src = dir.path().join("song.flac");
+        tokio::fs::write(&src, b"flac").await.unwrap();
+
+        let first = svc
+            .ensure(&src, &[1], &TrackTags::default(), TranscodeProfile::Mp3_320)
+            .await
+            .unwrap();
+        let second = svc
+            .ensure(&src, &[1], &TrackTags::default(), TranscodeProfile::Mp3_320)
+            .await
+            .unwrap();
+
+        assert_eq!(first, second);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn concurrent_requests_for_one_key_encode_exactly_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        // A delay guarantees the callers overlap.
+        let svc = Arc::new(service_with(dir.path(), calls.clone(), 50));
+
+        let src = dir.path().join("song.flac");
+        tokio::fs::write(&src, b"flac").await.unwrap();
+
+        let mut handles = Vec::new();
+        for _ in 0..8 {
+            let svc = svc.clone();
+            let src = src.clone();
+            handles.push(tokio::spawn(async move {
+                svc.ensure(&src, &[7], &TrackTags::default(), TranscodeProfile::Mp3_320)
+                    .await
+            }));
+        }
+        for h in handles {
+            h.await.unwrap().unwrap();
+        }
+
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "single-flight violated");
+    }
+
+    #[tokio::test]
+    async fn different_profiles_are_encoded_separately() {
+        let dir = tempfile::tempdir().unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let svc = service_with(dir.path(), calls.clone(), 0);
+
+        let src = dir.path().join("song.flac");
+        tokio::fs::write(&src, b"flac").await.unwrap();
+
+        let a = svc
+            .ensure(&src, &[1], &TrackTags::default(), TranscodeProfile::Mp3_320)
+            .await
+            .unwrap();
+        let b = svc
+            .ensure(
+                &src,
+                &[1],
+                &TrackTags::default(),
+                TranscodeProfile::Opus_128,
+            )
+            .await
+            .unwrap();
+
+        assert_ne!(a, b);
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn changed_tags_produce_a_new_cache_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let svc = service_with(dir.path(), calls.clone(), 0);
+
+        let src = dir.path().join("song.flac");
+        tokio::fs::write(&src, b"flac").await.unwrap();
+
+        let before = TrackTags {
+            title: Some("Old".into()),
+            ..Default::default()
+        };
+        let after = TrackTags {
+            title: Some("New".into()),
+            ..Default::default()
+        };
+
+        let a = svc
+            .ensure(&src, &[1], &before, TranscodeProfile::Mp3_320)
+            .await
+            .unwrap();
+        let b = svc
+            .ensure(&src, &[1], &after, TranscodeProfile::Mp3_320)
+            .await
+            .unwrap();
+
+        assert_ne!(a, b, "metadata edit must invalidate the cached entry");
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn a_failed_encode_leaves_no_partial_file_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let svc = TranscodeService::new(dir.path().to_path_buf(), Arc::new(FailingEncoder), 2);
+
+        let src = dir.path().join("song.flac");
+        tokio::fs::write(&src, b"flac").await.unwrap();
+
+        let result = svc
+            .ensure(&src, &[1], &TrackTags::default(), TranscodeProfile::Mp3_320)
+            .await;
+        assert!(result.is_err());
+
+        let expected = cache_path(
+            dir.path(),
+            &cache_key(
+                &[1],
+                &metadata_fingerprint(&TrackTags::default()),
+                TranscodeProfile::Mp3_320,
+            ),
+            TranscodeProfile::Mp3_320,
+        );
+        assert!(
+            !expected.exists(),
+            "a failed encode must not publish an entry"
+        );
+    }
+
+    #[tokio::test]
+    async fn missing_source_file_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let svc = service_with(dir.path(), calls, 0);
+
+        let result = svc
+            .ensure(
+                &dir.path().join("nope.flac"),
+                &[1],
+                &TrackTags::default(),
+                TranscodeProfile::Mp3_320,
+            )
+            .await;
+
+        assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn inflight_map_does_not_grow_without_bound() {
+        let dir = tempfile::tempdir().unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let svc = service_with(dir.path(), calls, 0);
+
+        let src = dir.path().join("song.flac");
+        tokio::fs::write(&src, b"flac").await.unwrap();
+
+        for i in 0..5u8 {
+            svc.ensure(&src, &[i], &TrackTags::default(), TranscodeProfile::Mp3_320)
+                .await
+                .unwrap();
+        }
+
+        assert_eq!(svc.inflight_len(), 0, "per-key locks must be reclaimed");
+    }
+}
