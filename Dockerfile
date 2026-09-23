@@ -55,6 +55,7 @@ RUN apt-get update && apt-get install -y \
     ca-certificates \
     curl \
     nginx \
+    ffmpeg \
     libavcodec59 \
     libavdevice59 \
     libavformat59 \
