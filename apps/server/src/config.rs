@@ -18,6 +18,8 @@ pub struct Config {
     pub database_max_connections: u32,
     pub trust_proxy_headers: bool,
     pub cors_allowed_origins: Option<String>,
+    pub transcode_concurrency: usize,
+    pub transcode_cache_max_bytes: u64,
     pub musicbrainz: MusicBrainzConfig,
 }
 
@@ -85,6 +87,13 @@ impl Config {
                 .map(|v| v.eq_ignore_ascii_case("true"))
                 .unwrap_or(false),
             cors_allowed_origins: optional_env("CORS_ALLOWED_ORIGINS"),
+            transcode_concurrency: parse_concurrency(
+                optional_env("TRANSCODE_CONCURRENCY").as_deref(),
+                default_transcode_concurrency(),
+            ),
+            transcode_cache_max_bytes: parse_cache_max_bytes(
+                optional_env("TRANSCODE_CACHE_MAX_GB").as_deref(),
+            ),
             musicbrainz,
         })
     }
@@ -95,6 +104,32 @@ fn optional_env(key: &str) -> Option<String> {
         Ok(val) if !val.trim().is_empty() => Some(val),
         _ => None,
     }
+}
+
+/// Falls back to the provided default if the value is missing or unparseable.
+/// Floored at 1 so that a misconfigured 0 cannot deadlock the concurrency semaphore.
+fn parse_concurrency(raw: Option<&str>, default: usize) -> usize {
+    raw.and_then(|v| v.trim().parse::<usize>().ok())
+        .map(|v| v.max(1))
+        .unwrap_or(default)
+}
+
+/// Expressed in whole gigabytes for operator convenience; 0 means "evict down
+/// to nothing", which is the closest thing to disabling the cache.
+fn parse_cache_max_bytes(raw: Option<&str>) -> u64 {
+    const GIB: u64 = 1024 * 1024 * 1024;
+    raw.and_then(|v| v.trim().parse::<u64>().ok())
+        .unwrap_or(10)
+        .saturating_mul(GIB)
+}
+
+/// Half of available parallelism, so a transcode burst leaves the request path
+/// responsive on small hosts. `available_parallelism` fails on some containers;
+/// 2 is a safe floor.
+fn default_transcode_concurrency() -> usize {
+    std::thread::available_parallelism()
+        .map(|n| (n.get() / 2).max(1))
+        .unwrap_or(2)
 }
 
 impl fmt::Debug for Config {
@@ -115,7 +150,46 @@ impl fmt::Debug for Config {
             .field("database_max_connections", &self.database_max_connections)
             .field("trust_proxy_headers", &self.trust_proxy_headers)
             .field("cors_allowed_origins", &self.cors_allowed_origins)
+            .field("transcode_concurrency", &self.transcode_concurrency)
+            .field("transcode_cache_max_bytes", &self.transcode_cache_max_bytes)
             .field("musicbrainz", &self.musicbrainz)
             .finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn concurrency_falls_back_to_default_when_unset_or_invalid() {
+        assert_eq!(parse_concurrency(None, 4), 4);
+        assert_eq!(parse_concurrency(Some("not-a-number"), 4), 4);
+        assert_eq!(parse_concurrency(Some(""), 4), 4);
+    }
+
+    #[test]
+    fn concurrency_is_clamped_to_at_least_one() {
+        assert_eq!(parse_concurrency(Some("0"), 4), 1);
+    }
+
+    #[test]
+    fn concurrency_parses_explicit_value() {
+        assert_eq!(parse_concurrency(Some("3"), 4), 3);
+    }
+
+    #[test]
+    fn cache_max_bytes_defaults_to_ten_gigabytes() {
+        assert_eq!(parse_cache_max_bytes(None), 10 * 1024 * 1024 * 1024);
+    }
+
+    #[test]
+    fn cache_max_bytes_parses_gigabytes() {
+        assert_eq!(parse_cache_max_bytes(Some("2")), 2 * 1024 * 1024 * 1024);
+    }
+
+    #[test]
+    fn cache_max_bytes_allows_zero_to_disable_caching_growth() {
+        assert_eq!(parse_cache_max_bytes(Some("0")), 0);
     }
 }
