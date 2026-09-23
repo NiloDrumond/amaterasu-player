@@ -6,4 +6,4 @@
  * `Original` is passthrough: the source file is served untouched, which is
  * what `/stream` has always done and remains its default.
  */
-export type TranscodeProfile = "original" | "mp3-320" | "opus-128";
+export type TranscodeProfile = 'original' | 'mp3-320' | 'opus-128';
