@@ -1,0 +1,428 @@
+# Android App Design
+
+## Context
+
+Amaterasu is a self-hosted music server: a Rust/axum backend and a SvelteKit
+frontend, both behind nginx in a single container. The frontend is reachable
+from a phone browser today, but there is no installable app, the UI is
+desktop-only, and nothing works without a live connection to the server.
+
+The goal is an installable Android app with a mobile-responsive UI, offline
+playback of downloaded tracks, server-side transcoding so a phone is not asked
+to store FLAC, and automated APK builds alongside the existing Docker image
+builds.
+
+### The constraint that shapes everything
+
+The frontend is SSR-first. Every route has a `+page.server.ts` (21 of them), the auth gate
+lives in `apps/web/src/routes/(protected)/+layout.server.ts`, and
+`apps/web/src/hooks.server.ts` exists solely to hand-forward the session cookie
+from the Bun process to the Rust API. None of that can run without the server.
+A WebView pointed at an unreachable server gets no shell, no cached pages, not
+even a login screen.
+
+Offline is therefore not a feature bolted onto the current architecture. It
+requires the data-loading layer to move client-side first. That conversion is
+step P1 of this plan and blocks most of the rest.
+
+### Decisions taken
+
+- **SPA everywhere**, not a dual SSR/SPA build. One code path for browser and
+  app; the SSR benefits (SEO, first paint) are worth nothing behind a login on
+  a private server.
+- **PWA groundwork plus a Capacitor APK.** The service worker and manifest work
+  is done once and serves both the browser's "Install app" and the packaged
+  app, which wraps the same static bundle.
+- **Downloads-only offline.** Offline surfaces what was explicitly downloaded.
+  No full library mirror, no sync engine.
+- **A transcode profile table with two entries** (`Mp3_320` default,
+  `Opus_128` space-saver), applied to both downloads and streaming.
+- **Builds on GitHub Actions**, attached to GitHub Releases on the existing
+  push mirror, using the same `v*.*.*` tag trigger as `docker-publish.yml`.
+
+### Out of scope
+
+Full library metadata mirror; offline playlist editing; iOS; Android Auto;
+Play Store distribution; Codeberg-side release attachments. Each is a later
+decision, not a deferred obligation.
+
+## Sub-projects
+
+Seven pieces, each with its own spec and implementation cycle. This document
+defines their shape and the seams between them.
+
+| | Sub-project | Depends on |
+|---|---|---|
+| P0 | Background-audio spike | — |
+| P1 | SPA conversion | — |
+| P2 | Mobile responsive UI | — |
+| P3 | Transcode subsystem (server) | — |
+| P4 | PWA shell | P1 |
+| P5 | Offline store and downloads | P1, P3, P4 |
+| P6 | Capacitor packaging and release CI | P0, P1–P5 |
+
+**Order: P0 → P3 and P2 in parallel → P1 → P4 → P5 → P6.**
+
+P0 comes first because it can invalidate the packaging decision. P3 and P2 are
+independent of the SPA conversion and deliver value to the existing web app
+immediately. P1 lands alone, with no feature work mixed in, because its risk is
+regression across every route at once.
+
+## P0 — Background-audio spike
+
+**Question:** can a WebView-hosted `<audio>` element deliver acceptable
+background playback on Android — surviving backgrounding, showing lockscreen
+and notification controls, and handling audio focus against other apps?
+
+This is the single assumption that could invalidate the Capacitor choice. A
+WebView's media element is subject to being throttled or suspended when the app
+backgrounds, and Capacitor does not address this out of the box; it needs a
+foreground service and a media-session notification. For a music player this is
+not a nice-to-have.
+
+**Probe:** a throwaway Capacitor shell around the *current* deployed app,
+pointed at a live instance. Validate: playback continues with the screen off
+and the app backgrounded; lockscreen and notification transport controls appear
+and work; audio focus is ceded and regained correctly around a phone call or
+another media app; playback survives several minutes of idle.
+
+**Output:** a recommendation, not code. Everything built here is throwaway. If
+background playback cannot be made solid, the packaging decision reopens and
+the native-Kotlin option — rejected on cost during design — is back on the
+table, having been reconsidered before P1–P5 were invested in rather than
+after.
+
+## P1 — SPA conversion
+
+Convert the frontend from SSR to a static single-page app.
+
+- Each of the 21 `+page.server.ts` files becomes `+page.ts`. Pagination and
+  sort already travel through `url.searchParams`
+  (`apps/web/src/lib/utils/pagination.ts`), which behaves identically in a
+  universal load.
+- `ssr = false` and `prerender = false` at the root layout; `adapter-static`
+  with `fallback: 'index.html'` replaces `svelte-adapter-bun`.
+- The three `+layout.server.ts` files — `(auth)`, `(protected)` and
+  `(protected)/admin` — collapse into client-side guards, the protected one
+  holding the current user in a store. It must tolerate an unreachable server
+  once P5 lands (see *Offline auth*).
+- `apps/web/src/hooks.server.ts` is deleted outright. Its cookie-forwarding and
+  `X-Forwarded-*` propagation exist only to serve SSR fetches; with no server
+  render, the browser talks to the API directly and carries its own cookie.
+  SSR error forwarding to `/api/client-logs` is already duplicated by the
+  client-side logger.
+- The API base URL becomes configurable rather than implicitly same-origin, so
+  the packaged app can point at an arbitrary server.
+- `Dockerfile` drops the Bun runtime stage and the `bun` binary copy; nginx
+  serves the static bundle from `/app/web` with SPA fallback, and
+  `infra/docker/entrypoint.sh` no longer starts a Bun process.
+
+**Consequence worth stating plainly:** the production container goes from three
+processes to two, and the most fragile piece of the current deployment — the
+cookie-forwarding workaround — stops existing.
+
+**Risk:** regression across 21 routes and three layout guards simultaneously.
+Mitigation: P1 ships alone, and every route is walked against a per-route
+checklist before merge. This is not unit-testable in any meaningful way; the
+checklist is the test.
+
+## P2 — Mobile responsive UI
+
+The app is desktop-only: 35 responsive utilities exist across the entire
+frontend. This is mostly greenfield.
+
+- Sidebar collapses to an off-canvas sheet below `md`. The shadcn-svelte
+  `Sidebar` primitive in use at
+  `apps/web/src/routes/(protected)/+layout.svelte` already supports a mobile
+  sheet mode.
+- The player bar becomes a compact mini-bar that expands to a full-screen
+  now-playing view on tap, reusing the existing
+  `apps/web/src/lib/components/player/player-focused.svelte`.
+- Track tables built on `@tanstack/table-core` need a list-row variant at
+  narrow widths; a dense column grid is unusable on a phone.
+- Touch target sizing, safe-area insets, and `viewport-fit=cover` in
+  `apps/web/src/app.html`.
+
+Density stays compact and desktop-first in spirit — no hero sections, no
+mobile-only greeting screens, no CTAs duplicating navigation.
+
+## P3 — Transcode subsystem
+
+Server-side only. Independent of all frontend work and mergeable first.
+
+### Profiles
+
+A `TranscodeProfile` enum — `Original`, `Mp3_320`, `Opus_128` — backed by a
+params table of codec, bitrate, container, extension, MIME type and ffmpeg
+arguments. `GET /api/transcode/profiles` exposes the table so client settings
+are not hardcoded. Adding a profile is one row.
+
+### Cache
+
+Content-addressed on disk:
+
+```
+$DATA_DIR/transcodes/{hash[0:2]}/{hash}.{profile}.{ext}
+```
+
+keyed on `track.audio_hash`, which is already stored and already used to derive
+ETags in `apps/server/src/handlers/stream_handlers.rs`. Invalidation is
+therefore free: re-tagging or replacing a source file changes the hash, and the
+stale entry ages out of the cache rather than being served.
+
+Entries are immutable once written, so `Cache-Control: private, immutable` is
+honest, and — critically — the existing Range/ETag/If-None-Match code path in
+`stream_handlers.rs` is reused verbatim once the file exists. Materialize,
+then serve exactly as today. This is what makes seeking work on a transcoded
+stream, and what makes transcoded streaming affordable at all.
+
+### Single-flight and concurrency
+
+An album download issues one request per track. A per-key wait map ensures one
+ffmpeg process per cache key, with later callers awaiting the first rather than
+racing it; without this, one "download album" tap spawns a dozen encoders.
+
+A semaphore caps total concurrent transcodes, defaulting to roughly half of
+available parallelism and configurable via `TRANSCODE_CONCURRENCY`. The
+existing CI publishes arm64 images, so low-power hardware is a real target and
+unbounded ffmpeg would make it unusable.
+
+### Eviction
+
+Size-capped LRU sweep, `TRANSCODE_CACHE_MAX_GB` defaulting to 10, run by a
+background task following the pattern in `apps/server/src/tasks/auth_tasks.rs`.
+
+### ffmpeg: spawn the binary
+
+`ffmpeg-next` is already a dependency but is used for metadata probing during
+scanning. Driving a full encode through the libav bindings means encoder setup,
+resampling and frame pumping — a large amount of fiddly code — whereas
+`Command::new("ffmpeg")` is a handful of lines, trivially debuggable, and makes
+a new profile a string change.
+
+The cost is explicit and was weighed against a stated budget of no more than a
+200MB increase in server footprint:
+
+- **Disk/image:** the runtime image installs the libav* *libraries* but not the
+  `ffmpeg` *binary*, so this adds roughly 60–70MB. Paid once, costs nothing at
+  rest.
+- **RAM:** zero at idle; roughly 30–80MB per *running* transcode. This is the
+  reason `TRANSCODE_CONCURRENCY` exists and why it defaults to about half of
+  available parallelism — on a 4-core host that bounds peak transcode memory
+  near 160MB during an album download, and the cap is the knob to turn down on
+  constrained hardware.
+
+A secondary benefit is that the `ffmpeg` package guarantees a working
+libmp3lame encoder, which Debian's bare libavcodec does not.
+
+### Endpoints
+
+- `GET /api/tracks/{id}/stream?profile=` — `Original` is the default, so
+  current behaviour is byte-for-byte unchanged and risk to the working playback
+  path is confined to a new branch.
+- `GET /api/tracks/{id}/download?profile=` — same cache, `Content-Disposition:
+  attachment`, with tags and cover art embedded so downloaded files are
+  self-describing.
+
+### Testing
+
+Unit tests for profile params, cache-key derivation, LRU ordering, and
+single-flight behaviour (N concurrent callers produce exactly one process). An
+integration test transcodes a small fixture and asserts output codec and
+duration. Existing Range tests are reused unchanged.
+
+## Auth and origin
+
+In a Capacitor WebView the app is served from `https://localhost` while the
+server is at the user's own domain, so every API call is cross-site. The
+session cookie is `SameSite=Lax`
+(`apps/server/src/handlers/auth_handlers.rs`), so it will simply not be sent.
+Relaxing it to `SameSite=None` is not a fix either — that is a third-party
+cookie, which Chromium's WebView increasingly blocks.
+
+The binding constraint is the media element: `<audio src="https://…/stream">`
+issues its own request and **cannot carry headers**. Any header-only scheme
+solves the API and not playback.
+
+### Approach: sessions double as bearer tokens
+
+1. `Authorization: Bearer <session_id>` accepted as a fallback when no cookie
+   is present. `extract_session` in `apps/server/src/auth/middleware.rs` reads
+   only the cookie jar today; the fallback is a small change that reuses all
+   existing session machinery untouched — expiry, `MAX_USER_SESSIONS`, and the
+   cleanup task. The session id is already a capability token; this stops
+   requiring that it arrive in a cookie.
+2. Short-lived signed URLs for media. `/stream`, `/download` and `/covers`
+   additionally accept `?token=`, an HMAC over `(track_id, profile,
+   session_id, exp)` with a server secret, minted by `POST
+   /api/auth/media-token`. Short TTL, scrubbed from access logs. The signed
+   form avoids parking a long-lived credential in URLs and log files.
+3. CORS via the existing `CORS_ALLOWED_ORIGINS` config
+   (`apps/server/src/config.rs`), documented with the app origin as a value to
+   add.
+4. Cookies are unchanged for browser clients, which remain same-origin. No
+   regression path to the existing web login.
+
+A side benefit is that the API becomes usable by third-party clients.
+
+**Rejected:** routing requests through Capacitor's native HTTP bridge. It
+handles cookies natively and bypasses CORS, but it buffers whole responses
+rather than streaming, so Range requests and `<audio>` playback break. It
+solves the easy half of the problem.
+
+## P4 — PWA shell
+
+- `apps/web/src/service-worker.ts` using SvelteKit's native support:
+  precache the app shell and build assets, navigation fallback to the SPA
+  entry.
+- `manifest.webmanifest`, icon set, theme colour, `display: standalone`.
+- An offline store driven by `navigator.onLine` and, in the app,
+  `@capacitor/network`.
+- Offline route guard: library routes render an offline empty state pointing at
+  Downloads rather than erroring.
+- `navigator.storage.persist()` requested on first download, so the browser
+  does not evict audio under storage pressure.
+- Media Session API for lockscreen and notification metadata and transport
+  controls.
+
+## P5 — Offline store and downloads
+
+### Two stores, split by data shape
+
+**Metadata in IndexedDB**, deliberately denormalized — offline there is no
+library to join against, so the snapshot *is* the offline library:
+
+- `downloads`, keyed by track id: status, profile, byte size, blob key, and a
+  full `TrackResponse` snapshot
+- `download_groups`, keyed by `album:{uuid}` or `playlist:{uuid}`: display
+  name, member track ids, cover key — so the Downloads view can present "Album
+  (12 tracks)" and removal works per group
+- `covers`: blobs, small enough to live in IndexedDB directly
+- `outbox`: mutations queued while offline
+
+**Audio bytes behind a `BlobStore` interface** with two implementations chosen
+at runtime by a capability check:
+
+```ts
+interface BlobStore {
+  put(key: string, body: ReadableStream, onProgress: (n: number) => void): Promise<void>;
+  getUrl(key: string): Promise<string>;
+  delete(key: string): Promise<void>;
+  has(key: string): Promise<boolean>;
+  usage(): Promise<number>;
+}
+```
+
+- `OpfsBlobStore` for the browser PWA — Origin Private File System, streaming
+  writes, no quota cliff once persistent storage is granted.
+- `CapacitorBlobStore` for the app — `@capacitor/filesystem` under
+  `Directory.Data`, with `Capacitor.convertFileSrc()` producing a URL that
+  `<audio>` plays with Range support, so seeking within a downloaded track
+  works.
+
+Everything above this interface is shared. This seam is what makes the PWA and
+the APK one codebase rather than two.
+
+### Download queue
+
+`downloads.svelte.ts`: concurrency of 2–3, per-track progress, retry with
+backoff, resume of interrupted transfers via Range, pause and resume, and a
+"download over Wi-Fi only" preference backed by `@capacitor/network`. Download
+controls appear on album, playlist and track rows; a Downloads view lists
+groups with storage accounting and a clear-all action.
+
+### The player seam
+
+`streamUrl` in `apps/web/src/lib/player/player.svelte.ts` currently derives
+from the track id alone. It becomes a resolver: consult the download store
+first and return a local URL; otherwise return the remote stream URL carrying
+the active profile and media token. Queue, shuffle, repeat, scrobbling and the
+visualizer are untouched.
+
+### Trap: MediaElementSource and CORS
+
+`attachAudio()` in `player.svelte.ts` routes the element through a
+`MediaElementSource` into an `AnalyserNode` for the visualizer. A
+`MediaElementSource` constructed from a **cross-origin** media element without
+CORS approval does not raise an error — it silently outputs *silence*. In the
+packaged app, where the audio origin differs from the app origin, this kills
+playback audio entirely, not merely the visualizer.
+
+The stream endpoint must therefore send `Access-Control-Allow-Origin` and the
+element must carry `crossorigin="anonymous"`.
+
+### Offline auth
+
+The auth guard redirects to `/login` when the current-user call fails. Offline
+that call always fails, so a cold offline launch would bounce to a login screen
+that cannot work. The guard must short-circuit on a cached user profile plus an
+offline signal. Small change; total blocker if missed.
+
+### Outbox
+
+Scrobbles and favourite toggles queue offline and replay on reconnect.
+Scrobbles need a server amendment: `POST /api/tracks/{id}/scrobble` must accept
+a client-supplied `playedAt`, validated as neither in the future nor absurdly
+old. Without it, a flight's worth of listening lands at a single
+reconnection-time instant.
+
+Playlist mutations are rejected offline. Ordering conflicts are not worth
+solving yet.
+
+### Testing
+
+The store and queue logic is pure enough to test headlessly under vitest
+against a fake `BlobStore`: queue state transitions, resume behaviour, eviction
+of removed groups, outbox replay ordering and idempotency.
+
+## P6 — Capacitor packaging and release CI
+
+- An `apps/mobile` Capacitor project wrapping the static bundle produced by
+  `apps/web`.
+- A first-launch onboarding screen capturing the server URL, persisted via
+  `@capacitor/preferences`; the app boots to it whenever unset, and it is
+  changeable later from settings.
+- Plugins: `@capacitor/filesystem`, `@capacitor/preferences`,
+  `@capacitor/network`, plus whichever media/foreground-service plugin P0
+  validates.
+
+### Release workflow
+
+`.github/workflows/android-release.yml`, on the GitHub push mirror alongside
+the existing Docker workflow:
+
+- Pull requests build an unsigned debug APK, so packaging breakage surfaces on
+  the PR rather than at tag time.
+- Pushes to `main` publish a rolling nightly artifact.
+- `v*.*.*` tags build a signed release APK and attach it to the GitHub Release
+  — the same trigger as `docker-publish.yml`, so app and image versions move
+  together and server/app compatibility stays legible.
+
+Steps: checkout, Bun install and static build, Java and Android SDK setup,
+`cap sync android`, Gradle assemble, sign, attach. Gradle and Bun caches are
+keyed as in the existing workflow. `versionName` is the tag; `versionCode`
+derives monotonically from the semver components.
+
+Secrets: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`,
+`ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`.
+
+**Keystore custody:** back the keystore up outside CI at the moment it is
+created. If it is lost, existing installations can never be upgraded — only
+uninstalled and reinstalled.
+
+## Risk register
+
+1. **Background audio in a WebView.** The assumption that could invalidate the
+   packaging choice. Addressed by making P0 a spike that runs before anything
+   is invested in P1–P5.
+2. **P1 route regressions.** Twenty-one load functions and three layout guards
+   change at once. Mitigated by shipping P1 alone against a per-route
+   checklist.
+3. **Image size.** +60–70MB for the `ffmpeg` binary, accepted deliberately in
+   exchange for a far smaller and more maintainable transcode implementation.
+4. **Keystore loss.** Unrecoverable for existing installs. Mitigated by
+   off-CI backup at creation.
+5. **Transcode latency on weak hardware.** First play of a cold album stutters.
+   Mitigated by prefetching the next queued track's transcode.
+6. **The `MediaElementSource` CORS trap.** Silent failure mode, documented
+   above so it is designed around rather than debugged.
