@@ -8,6 +8,7 @@ use crate::musicbrainz::{LookupSender, MetadataSuggestionService};
 use crate::scanner::LibraryScanner;
 use crate::search::SearchIndex;
 use crate::services::RecommendationCache;
+use crate::transcoding::TranscodeService;
 
 #[derive(Clone, FromRef)]
 pub struct AppState {
@@ -23,6 +24,7 @@ pub struct AppState {
     pub mb_service: Option<MetadataSuggestionService>,
     pub mb_lookup_sender: Option<LookupSender>,
     pub recommendation_cache: Arc<RecommendationCache>,
+    pub transcoder: Arc<TranscodeService>,
     pub trust_proxy_headers: bool,
 }
 
@@ -41,6 +43,7 @@ impl AppState {
         client_log: Option<crate::handlers::client_log_handlers::LokiIngest>,
         mb_service: Option<MetadataSuggestionService>,
         mb_lookup_sender: Option<LookupSender>,
+        transcoder: Arc<TranscodeService>,
         trust_proxy_headers: bool,
     ) -> Self {
         Self {
@@ -53,6 +56,7 @@ impl AppState {
             mb_service,
             mb_lookup_sender,
             recommendation_cache: Arc::new(RecommendationCache::new()),
+            transcoder,
             trust_proxy_headers,
         }
     }

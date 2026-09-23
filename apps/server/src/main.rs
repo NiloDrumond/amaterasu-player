@@ -88,6 +88,14 @@ async fn main() -> anyhow::Result<()> {
     let covers_dir = std::path::PathBuf::from(&config.data_dir).join("covers");
     std::fs::create_dir_all(&covers_dir)?;
 
+    let transcodes_dir = std::path::PathBuf::from(&config.data_dir).join("transcodes");
+    std::fs::create_dir_all(&transcodes_dir)?;
+
+    let transcoder = std::sync::Arc::new(build_transcoder(
+        transcodes_dir,
+        config.transcode_concurrency,
+    ));
+
     let search_dir = std::path::PathBuf::from(&config.data_dir).join("search-index");
     let search_index = std::sync::Arc::new(search::SearchIndex::open(&search_dir)?);
     match search::sync::rebuild_from_postgres(&db_pool, &search_index).await {
@@ -182,12 +190,14 @@ async fn main() -> anyhow::Result<()> {
         client_log,
         mb_service,
         mb_lookup_sender,
+        transcoder.clone(),
         config.trust_proxy_headers,
     );
 
     let tasks_state = app_state.clone();
-    tokio::spawn(async {
-        initialize_background_tasks(tasks_state).await;
+    let transcode_cache_max_bytes = config.transcode_cache_max_bytes;
+    tokio::spawn(async move {
+        initialize_background_tasks(tasks_state, transcode_cache_max_bytes).await;
     });
 
     // NOTE: tower_governor's `period` is the interval to replenish ONE token,
@@ -254,6 +264,14 @@ async fn main() -> anyhow::Result<()> {
     .map_err(|e| anyhow::anyhow!("Server error: {}", e))?;
 
     Ok(())
+}
+
+fn build_transcoder(root: std::path::PathBuf, concurrency: usize) -> transcoding::TranscodeService {
+    transcoding::TranscodeService::new(
+        root,
+        std::sync::Arc::new(transcoding::FfmpegEncoder::new()),
+        concurrency,
+    )
 }
 
 async fn bootstrap_admin(pool: &sqlx::PgPool, config: &Config) -> anyhow::Result<()> {

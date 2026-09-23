@@ -1,5 +1,6 @@
 pub mod cache;
 pub mod encoder;
+pub mod eviction;
 pub mod profile;
 pub mod service;
 
