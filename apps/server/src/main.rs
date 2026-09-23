@@ -22,6 +22,7 @@ mod services;
 mod state;
 mod streaming;
 mod tasks;
+mod transcoding;
 
 use config::Config;
 use state::AppState;
