@@ -105,12 +105,14 @@ Configuration is done through environment variables on the `amaterasu` service.
 | `MUSICBRAINZ_ENABLED` | Enable MusicBrainz metadata enrichment | `false` |
 | `MUSICBRAINZ_USER_AGENT` | Required by MusicBrainz API policy when enabled | — |
 | `TRUST_PROXY_HEADERS` | Trust `X-Forwarded-*` headers (for reverse proxies) | `true` |
+| `TRANSCODE_CONCURRENCY` | Maximum simultaneous ffmpeg transcodes | half the CPU count |
+| `TRANSCODE_CACHE_MAX_GB` | Size cap for the transcoded-audio cache in `/data` | `10` |
 
 ### Volumes
 
 | Container path | Purpose |
 |----------------|---------|
-| `/data` | Covers, search index, logs — persisted across restarts |
+| `/data` | Covers, search index, logs, transcoded-audio cache — persisted across restarts |
 | `/music` | Your music library — mount it read-only (`:ro`) |
 
 ### Ports

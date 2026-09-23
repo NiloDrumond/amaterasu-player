@@ -85,6 +85,90 @@ pub async fn stream_track(
     Ok(build_full(body, total, common))
 }
 
+/// Serves a fully-tagged file for offline storage.
+///
+/// Unlike `/stream` this defaults to a real encode rather than passthrough
+/// only when asked: the client chooses, and `Original` still yields the source
+/// file so a lossless download stays possible.
+pub async fn download_track(
+    State(state): State<AppState>,
+    _auth: AuthUser,
+    Path(id): Path<Uuid>,
+    Query(query): Query<ProfileQuery>,
+    headers: HeaderMap,
+) -> AppResult<Response> {
+    let profile = query.resolve()?;
+
+    let track = TrackRepository::find_by_id(&state.db, id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+
+    let source = resolve_source(&state, &track, profile).await?;
+
+    let mut file = tokio::fs::File::open(&source)
+        .await
+        .map_err(|_| AppError::NotFound)?;
+    let total = file
+        .metadata()
+        .await
+        .map_err(|e| AppError::Internal(anyhow::anyhow!(e)))?
+        .len();
+
+    let etag = etag_for(&track, total, profile, &source);
+    let last_modified = track.file_modified_at.map(format_http_date);
+    let mime = mime_for_profile(&track.file_path, profile);
+
+    let ext = profile.extension().unwrap_or_else(|| {
+        track
+            .file_path
+            .rsplit_once('.')
+            .map(|(_, e)| e)
+            .unwrap_or("audio")
+    });
+    // The same context that tagged the file also names it, so the download's
+    // filename matches its embedded metadata.
+    let context = TrackRepository::find_tag_context(&state.db, track.id).await?;
+    let filename = content_disposition_filename(
+        &track.title,
+        context.artist_name.as_deref(),
+        track.track_no,
+        ext,
+    );
+
+    let common = CommonHeaders {
+        mime,
+        etag: &etag,
+        last_modified: last_modified.as_deref(),
+    };
+
+    // Range support matters here too: an interrupted download resumes instead
+    // of restarting, which is the difference between usable and not on mobile.
+    let mut response =
+        if let Some(range_header) = headers.get(header::RANGE).and_then(|h| h.to_str().ok()) {
+            match parse_range(range_header, total) {
+                Ok((start, end, total)) => {
+                    file.seek(SeekFrom::Start(start))
+                        .await
+                        .map_err(|e| AppError::Internal(anyhow::anyhow!(e)))?;
+                    let len = end - start + 1;
+                    let body = Body::from_stream(ReaderStream::new(file.take(len)));
+                    build_partial(body, start, end, total, len, common)
+                }
+                Err(RangeError::NotSatisfiable) => build_range_not_satisfiable(total),
+                Err(RangeError::Malformed) => return Err(AppError::InvalidRangeHeader),
+            }
+        } else {
+            build_full(Body::from_stream(ReaderStream::new(file)), total, common)
+        };
+
+    response.headers_mut().insert(
+        header::CONTENT_DISPOSITION,
+        header_val(format!("attachment; filename=\"{filename}\"")),
+    );
+
+    Ok(response)
+}
+
 struct CommonHeaders<'a> {
     mime: &'static str,
     etag: &'a str,
@@ -218,6 +302,54 @@ fn etag_for(
 
 fn mime_for_profile(source_path: &str, profile: TranscodeProfile) -> &'static str {
     profile.mime().unwrap_or_else(|| mime_for(source_path))
+}
+
+/// Builds a human-friendly, filesystem-safe filename for the download.
+///
+/// The value is also embedded in a `Content-Disposition` header, so quotes and
+/// control characters have to go: a stray `"` would terminate the header's
+/// quoted string and let the rest be reinterpreted.
+fn content_disposition_filename(
+    title: &str,
+    artist: Option<&str>,
+    track_no: Option<i32>,
+    ext: &str,
+) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(n) = track_no {
+        parts.push(format!("{n:02}"));
+    }
+    if let Some(a) = artist {
+        let a = sanitize_filename_part(a);
+        if !a.is_empty() {
+            parts.push(a);
+        }
+    }
+    let title = sanitize_filename_part(title);
+    if !title.is_empty() {
+        parts.push(title);
+    }
+
+    let stem = parts.join(" - ");
+    let stem = if stem.trim().is_empty() {
+        "track".to_string()
+    } else {
+        stem
+    };
+    format!("{stem}.{ext}")
+}
+
+fn sanitize_filename_part(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => ' ',
+            c if c.is_control() => ' ',
+            c => c,
+        })
+        .collect();
+
+    cleaned.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn format_http_date(dt: DateTime<Utc>) -> String {
@@ -504,6 +636,47 @@ mod tests {
         assert_eq!(
             mime_for_profile("/music/song.flac", TranscodeProfile::Original),
             "audio/flac"
+        );
+    }
+
+    #[test]
+    fn download_filename_is_numbered_and_attributed() {
+        assert_eq!(
+            content_disposition_filename("Blue Monday", Some("New Order"), Some(3), "mp3"),
+            "03 - New Order - Blue Monday.mp3"
+        );
+    }
+
+    #[test]
+    fn download_filename_omits_absent_parts() {
+        assert_eq!(
+            content_disposition_filename("Untitled", None, None, "opus"),
+            "Untitled.opus"
+        );
+    }
+
+    #[test]
+    fn download_filename_strips_path_separators_and_control_characters() {
+        let name = content_disposition_filename("a/b\\c:d\"e", None, None, "mp3");
+        assert!(!name.contains('/'));
+        assert!(!name.contains('\\'));
+        assert!(!name.contains(':'));
+        assert!(!name.contains('"'));
+    }
+
+    #[test]
+    fn download_filename_collapses_whitespace_and_trims() {
+        assert_eq!(
+            content_disposition_filename("  spaced   out  ", None, None, "mp3"),
+            "spaced out.mp3"
+        );
+    }
+
+    #[test]
+    fn download_filename_never_returns_an_empty_stem() {
+        assert_eq!(
+            content_disposition_filename("///", None, None, "mp3"),
+            "track.mp3"
         );
     }
 }
