@@ -19,21 +19,41 @@ pub struct TrackTags {
 /// Short digest of everything that ends up written into the output file's tags.
 ///
 /// Fields are length-prefixed so that ("ab", "c") and ("a", "bc") cannot
-/// produce the same digest.
+/// produce the same digest. Each field's presence is encoded explicitly so that
+/// `None` and `Some("")` produce different digests.
 pub fn metadata_fingerprint(tags: &TrackTags) -> String {
     let mut hasher = Sha256::new();
 
-    let mut feed = |bytes: &[u8]| {
+    // Helper to feed presence discriminant + length-prefixed content.
+    let mut feed_field = |present: bool, bytes: &[u8]| {
+        hasher.update([present as u8]);
         hasher.update((bytes.len() as u64).to_le_bytes());
         hasher.update(bytes);
     };
 
-    feed(tags.title.as_deref().unwrap_or_default().as_bytes());
-    feed(tags.artist.as_deref().unwrap_or_default().as_bytes());
-    feed(tags.album.as_deref().unwrap_or_default().as_bytes());
-    feed(tags.date.as_deref().unwrap_or_default().as_bytes());
-    feed(&tags.track_no.unwrap_or(-1).to_le_bytes());
-    feed(&tags.disc.unwrap_or(-1).to_le_bytes());
+    // Each field: presence discriminant (1 byte), then length-prefixed content.
+    // This ensures None and Some("") are distinguishable.
+    feed_field(
+        tags.title.is_some(),
+        tags.title.as_deref().unwrap_or_default().as_bytes(),
+    );
+    feed_field(
+        tags.artist.is_some(),
+        tags.artist.as_deref().unwrap_or_default().as_bytes(),
+    );
+    feed_field(
+        tags.album.is_some(),
+        tags.album.as_deref().unwrap_or_default().as_bytes(),
+    );
+    feed_field(
+        tags.date.is_some(),
+        tags.date.as_deref().unwrap_or_default().as_bytes(),
+    );
+    feed_field(
+        tags.track_no.is_some(),
+        &tags.track_no.unwrap_or(-1).to_le_bytes(),
+    );
+    feed_field(tags.disc.is_some(), &tags.disc.unwrap_or(-1).to_le_bytes());
 
     let digest = hasher.finalize();
     hex_prefix(&digest, 8)
@@ -58,6 +78,7 @@ pub fn cache_path(root: &Path, key: &str, profile: TranscodeProfile) -> PathBuf 
     root.join(shard).join(format!("{key}.{ext}"))
 }
 
+/// Formats the first `take` bytes as hex characters (output is 2x that many hex chars).
 fn hex_prefix(bytes: &[u8], take: usize) -> String {
     bytes
         .iter()
@@ -157,5 +178,37 @@ mod tests {
     fn cache_path_for_short_key_still_shards() {
         let path = cache_path(Path::new("/t"), "a", TranscodeProfile::Mp3_320);
         assert_eq!(path, Path::new("/t/a/a.mp3"));
+    }
+
+    #[test]
+    fn fingerprint_distinguishes_none_from_empty_string() {
+        // Regression: None and Some("") must not collide.
+        // The encoder produces different output for these (one omits metadata,
+        // one includes it empty), so they must have distinct fingerprints.
+        let mut none_title = tags();
+        none_title.title = None;
+
+        let mut empty_title = tags();
+        empty_title.title = Some(String::new());
+
+        assert_ne!(
+            metadata_fingerprint(&none_title),
+            metadata_fingerprint(&empty_title)
+        );
+    }
+
+    #[test]
+    fn fingerprint_distinguishes_none_from_empty_for_numeric_field() {
+        // Regression: numeric fields must also encode presence explicitly.
+        let mut none_track = tags();
+        none_track.track_no = None;
+
+        let mut zero_track = tags();
+        zero_track.track_no = Some(0);
+
+        assert_ne!(
+            metadata_fingerprint(&none_track),
+            metadata_fingerprint(&zero_track)
+        );
     }
 }
