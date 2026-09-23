@@ -48,7 +48,7 @@ pub async fn stream_track(
         .map_err(|e| AppError::Internal(anyhow::anyhow!(e)))?
         .len();
 
-    let etag = etag_for(&track, total, profile);
+    let etag = etag_for(&track, total, profile, &source);
     let last_modified = track.file_modified_at.map(format_http_date);
 
     if is_not_modified(&headers, &etag, track.file_modified_at) {
@@ -175,30 +175,45 @@ fn mime_for(path: &str) -> &'static str {
     }
 }
 
-fn etag_for(track: &Track, total: u64, profile: TranscodeProfile) -> String {
-    // Passthrough keeps the historical format so existing client caches stay
-    // valid across this upgrade.
-    let suffix = if profile.is_passthrough() {
-        String::new()
-    } else {
-        format!("-{}", profile.slug())
-    };
-
-    if track.audio_hash.len() >= 8 {
-        let hex: String = track
-            .audio_hash
-            .iter()
-            .take(8)
-            .map(|b| format!("{:02x}", b))
-            .collect();
-        format!("W/\"{hex}{suffix}\"")
-    } else {
-        let mtime = track
-            .file_modified_at
-            .map(|t| t.timestamp())
-            .unwrap_or_default();
-        format!("W/\"{mtime}-{total}{suffix}\"")
+fn etag_for(
+    track: &Track,
+    total: u64,
+    profile: TranscodeProfile,
+    source: &std::path::Path,
+) -> String {
+    if profile.is_passthrough() {
+        // Historical format, byte-for-byte: existing client caches stay valid
+        // across this upgrade.
+        return if track.audio_hash.len() >= 8 {
+            let hex: String = track
+                .audio_hash
+                .iter()
+                .take(8)
+                .map(|b| format!("{:02x}", b))
+                .collect();
+            format!("W/\"{hex}\"")
+        } else {
+            let mtime = track
+                .file_modified_at
+                .map(|t| t.timestamp())
+                .unwrap_or_default();
+            format!("W/\"{mtime}-{total}\"")
+        };
     }
+
+    // `source` is the cache file `resolve_source` already produced, and its
+    // filename stem *is* the cache key: `{audio_hash}-{metadata_fingerprint}
+    // -{profile}`. Reusing it ties the ETag to the exact identity that decides
+    // whether a re-encode happens. If a tag edit changes the fingerprint,
+    // `ensure` computes a different cache key and re-encodes — and this ETag
+    // changes too, so a stale client can never get a 304 for a representation
+    // it has never actually seen (a plain `-{slug}` suffix would collide here:
+    // same audio, same profile, different tags, same ETag, wrong 304).
+    let key = source
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(profile.slug());
+    format!("W/\"{key}\"")
 }
 
 fn mime_for_profile(source_path: &str, profile: TranscodeProfile) -> &'static str {
@@ -346,7 +361,12 @@ mod tests {
         let hash: Vec<u8> = (0u8..16).collect();
         let t = test_track(hash, None);
         assert_eq!(
-            etag_for(&t, 999, TranscodeProfile::Original),
+            etag_for(
+                &t,
+                999,
+                TranscodeProfile::Original,
+                std::path::Path::new("")
+            ),
             "W/\"0001020304050607\""
         );
     }
@@ -356,7 +376,12 @@ mod tests {
         let mtime = Utc.with_ymd_and_hms(2024, 6, 15, 10, 30, 0).unwrap();
         let t = test_track(vec![1, 2, 3], Some(mtime));
         assert_eq!(
-            etag_for(&t, 4096, TranscodeProfile::Original),
+            etag_for(
+                &t,
+                4096,
+                TranscodeProfile::Original,
+                std::path::Path::new("")
+            ),
             format!("W/\"{}-4096\"", mtime.timestamp())
         );
     }
@@ -428,7 +453,12 @@ mod tests {
         let t = test_track(hash, None);
         // Byte-identical to what clients already have cached.
         assert_eq!(
-            etag_for(&t, 999, TranscodeProfile::Original),
+            etag_for(
+                &t,
+                999,
+                TranscodeProfile::Original,
+                std::path::Path::new("")
+            ),
             "W/\"0001020304050607\""
         );
     }
@@ -437,12 +467,32 @@ mod tests {
     fn etag_differs_per_profile() {
         let hash: Vec<u8> = (0u8..16).collect();
         let t = test_track(hash, None);
-        let original = etag_for(&t, 999, TranscodeProfile::Original);
-        let mp3 = etag_for(&t, 999, TranscodeProfile::Mp3_320);
-        let opus = etag_for(&t, 999, TranscodeProfile::Opus_128);
+
+        // `resolve_source` hands back the cache path it just wrote/found; its
+        // filename stem *is* the cache key
+        // (`{audio_hash}-{metadata_fingerprint}-{profile}`).
+        let mp3_source =
+            std::path::Path::new("/data/transcodes/00/0001020304050607-aabbccdd-mp3-320.mp3");
+        let opus_source =
+            std::path::Path::new("/data/transcodes/00/0001020304050607-eeff0011-opus-128.opus");
+
+        let original = etag_for(
+            &t,
+            999,
+            TranscodeProfile::Original,
+            std::path::Path::new(""),
+        );
+        let mp3 = etag_for(&t, 999, TranscodeProfile::Mp3_320, mp3_source);
+        let opus = etag_for(&t, 999, TranscodeProfile::Opus_128, opus_source);
 
         assert_ne!(original, mp3);
         assert_ne!(mp3, opus);
+
+        // Pin the actual strings: an inequality-only assertion would still pass
+        // if the encoded branch silently dropped the fingerprint and just
+        // suffixed the slug again, which is exactly the bug being fixed here.
+        assert_eq!(mp3, "W/\"0001020304050607-aabbccdd-mp3-320\"");
+        assert_eq!(opus, "W/\"0001020304050607-eeff0011-opus-128\"");
     }
 
     #[test]
