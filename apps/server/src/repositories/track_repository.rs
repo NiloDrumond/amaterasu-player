@@ -40,6 +40,14 @@ impl FromStr for TrackSortKey {
     }
 }
 
+/// Artist and album names for a track, used to tag transcoded output.
+/// Both are optional because a track may be filed under neither.
+#[derive(Debug, Clone, Default)]
+pub struct TrackTagContext {
+    pub artist_name: Option<String>,
+    pub album_title: Option<String>,
+}
+
 #[derive(Debug, Default)]
 pub struct TrackUpdate {
     pub title: Option<String>,
@@ -117,6 +125,31 @@ impl TrackRepository {
         .await?;
 
         Ok(track)
+    }
+
+    pub async fn find_tag_context(
+        executor: impl PgExecutor<'_>,
+        id: Uuid,
+    ) -> AppResult<TrackTagContext> {
+        let row = sqlx::query!(
+            r#"
+            SELECT ar.name AS "artist_name?", al.title AS "album_title?"
+            FROM tracks t
+            LEFT JOIN artists ar ON ar.id = t.artist_id
+            LEFT JOIN albums al ON al.id = t.album_id
+            WHERE t.id = $1
+            "#,
+            id
+        )
+        .fetch_optional(executor)
+        .await?;
+
+        Ok(row
+            .map(|r| TrackTagContext {
+                artist_name: r.artist_name,
+                album_title: r.album_title,
+            })
+            .unwrap_or_default())
     }
 
     pub async fn find_by_ids(executor: impl PgExecutor<'_>, ids: &[Uuid]) -> AppResult<Vec<Track>> {

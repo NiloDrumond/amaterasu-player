@@ -1,6 +1,6 @@
 use axum::{
     body::Body,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
 };
@@ -12,10 +12,13 @@ use uuid::Uuid;
 use crate::{
     auth::middleware::AuthUser,
     db::entities::Track,
+    dto::request::ProfileQuery,
     error::{AppError, AppResult},
+    repositories::track_repository::TrackTagContext,
     repositories::TrackRepository,
     state::AppState,
     streaming::range_parser::{parse_range, RangeError},
+    transcoding::{TrackTags, TranscodeProfile},
 };
 
 const HTTP_DATE_FMT: &str = "%a, %d %b %Y %H:%M:%S GMT";
@@ -24,13 +27,18 @@ pub async fn stream_track(
     State(state): State<AppState>,
     _auth: AuthUser,
     Path(id): Path<Uuid>,
+    Query(query): Query<ProfileQuery>,
     headers: HeaderMap,
 ) -> AppResult<Response> {
+    let profile = query.resolve()?;
+
     let track = TrackRepository::find_by_id(&state.db, id)
         .await?
         .ok_or(AppError::NotFound)?;
 
-    let mut file = tokio::fs::File::open(&track.file_path)
+    let source = resolve_source(&state, &track, profile).await?;
+
+    let mut file = tokio::fs::File::open(&source)
         .await
         .map_err(|_| AppError::NotFound)?;
 
@@ -40,14 +48,14 @@ pub async fn stream_track(
         .map_err(|e| AppError::Internal(anyhow::anyhow!(e)))?
         .len();
 
-    let etag = etag_for(&track, total);
+    let etag = etag_for(&track, total, profile);
     let last_modified = track.file_modified_at.map(format_http_date);
 
     if is_not_modified(&headers, &etag, track.file_modified_at) {
         return Ok(build_not_modified(&etag, last_modified.as_deref()));
     }
 
-    let mime = mime_for(&track.file_path);
+    let mime = mime_for_profile(&track.file_path, profile);
     let common = CommonHeaders {
         mime,
         etag: &etag,
@@ -167,7 +175,15 @@ fn mime_for(path: &str) -> &'static str {
     }
 }
 
-fn etag_for(track: &Track, total: u64) -> String {
+fn etag_for(track: &Track, total: u64, profile: TranscodeProfile) -> String {
+    // Passthrough keeps the historical format so existing client caches stay
+    // valid across this upgrade.
+    let suffix = if profile.is_passthrough() {
+        String::new()
+    } else {
+        format!("-{}", profile.slug())
+    };
+
     if track.audio_hash.len() >= 8 {
         let hex: String = track
             .audio_hash
@@ -175,14 +191,18 @@ fn etag_for(track: &Track, total: u64) -> String {
             .take(8)
             .map(|b| format!("{:02x}", b))
             .collect();
-        format!("W/\"{hex}\"")
+        format!("W/\"{hex}{suffix}\"")
     } else {
         let mtime = track
             .file_modified_at
             .map(|t| t.timestamp())
             .unwrap_or_default();
-        format!("W/\"{mtime}-{total}\"")
+        format!("W/\"{mtime}-{total}{suffix}\"")
     }
+}
+
+fn mime_for_profile(source_path: &str, profile: TranscodeProfile) -> &'static str {
+    profile.mime().unwrap_or_else(|| mime_for(source_path))
 }
 
 fn format_http_date(dt: DateTime<Utc>) -> String {
@@ -219,6 +239,45 @@ fn is_not_modified(
     }
 
     false
+}
+
+/// Maps a track plus profile onto a readable path: the library file itself for
+/// passthrough, or a cache entry (encoding it first if absent).
+pub(crate) async fn resolve_source(
+    state: &AppState,
+    track: &Track,
+    profile: TranscodeProfile,
+) -> AppResult<std::path::PathBuf> {
+    if profile.is_passthrough() {
+        return Ok(std::path::PathBuf::from(&track.file_path));
+    }
+
+    let context = TrackRepository::find_tag_context(&state.db, track.id).await?;
+    let tags = tags_for(track, &context);
+
+    state
+        .transcoder
+        .ensure(
+            std::path::Path::new(&track.file_path),
+            &track.audio_hash,
+            &tags,
+            profile,
+        )
+        .await
+        .map_err(|e| AppError::Internal(anyhow::anyhow!(e)))
+}
+
+/// `track.date` is a `NaiveDate`; ffmpeg wants a string, and ISO-8601 is what
+/// both ID3 and Vorbis comments expect.
+pub(crate) fn tags_for(track: &Track, context: &TrackTagContext) -> TrackTags {
+    TrackTags {
+        title: Some(track.title.clone()),
+        artist: context.artist_name.clone(),
+        album: context.album_title.clone(),
+        track_no: track.track_no,
+        disc: track.disc,
+        date: track.date.map(|d| d.to_string()),
+    }
 }
 
 #[cfg(test)]
@@ -286,7 +345,10 @@ mod tests {
     fn etag_for_uses_audio_hash_prefix_when_long_enough() {
         let hash: Vec<u8> = (0u8..16).collect();
         let t = test_track(hash, None);
-        assert_eq!(etag_for(&t, 999), "W/\"0001020304050607\"");
+        assert_eq!(
+            etag_for(&t, 999, TranscodeProfile::Original),
+            "W/\"0001020304050607\""
+        );
     }
 
     #[test]
@@ -294,7 +356,7 @@ mod tests {
         let mtime = Utc.with_ymd_and_hms(2024, 6, 15, 10, 30, 0).unwrap();
         let t = test_track(vec![1, 2, 3], Some(mtime));
         assert_eq!(
-            etag_for(&t, 4096),
+            etag_for(&t, 4096, TranscodeProfile::Original),
             format!("W/\"{}-4096\"", mtime.timestamp())
         );
     }
@@ -358,5 +420,40 @@ mod tests {
             .unwrap()
             .with_timezone(&Utc);
         assert_eq!(parsed.timestamp(), dt.timestamp());
+    }
+
+    #[test]
+    fn etag_for_original_is_unchanged_from_the_pre_transcode_format() {
+        let hash: Vec<u8> = (0u8..16).collect();
+        let t = test_track(hash, None);
+        // Byte-identical to what clients already have cached.
+        assert_eq!(
+            etag_for(&t, 999, TranscodeProfile::Original),
+            "W/\"0001020304050607\""
+        );
+    }
+
+    #[test]
+    fn etag_differs_per_profile() {
+        let hash: Vec<u8> = (0u8..16).collect();
+        let t = test_track(hash, None);
+        let original = etag_for(&t, 999, TranscodeProfile::Original);
+        let mp3 = etag_for(&t, 999, TranscodeProfile::Mp3_320);
+        let opus = etag_for(&t, 999, TranscodeProfile::Opus_128);
+
+        assert_ne!(original, mp3);
+        assert_ne!(mp3, opus);
+    }
+
+    #[test]
+    fn mime_prefers_the_profile_container_over_the_source_extension() {
+        assert_eq!(
+            mime_for_profile("/music/song.flac", TranscodeProfile::Mp3_320),
+            "audio/mpeg"
+        );
+        assert_eq!(
+            mime_for_profile("/music/song.flac", TranscodeProfile::Original),
+            "audio/flac"
+        );
     }
 }
