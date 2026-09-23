@@ -49,9 +49,23 @@ pub async fn stream_track(
         .len();
 
     let etag = etag_for(&track, total, profile, &source);
-    let last_modified = track.file_modified_at.map(format_http_date);
+    // `file_modified_at` is the *source* file's mtime, set only by the
+    // scanner. For passthrough it is a correct conditional-request
+    // validator: a tag edit doesn't change the source bytes. For an encoded
+    // profile it is not: a tag edit changes `metadata_fingerprint` (and
+    // therefore the ETag above) without touching the source mtime at all. A
+    // client that caches both validators and revalidates with both headers
+    // would otherwise fall through an ETag mismatch straight into an
+    // If-Modified-Since match and get a false 304 for stale tags — see
+    // `encoded_profile_does_not_fall_back_to_a_stale_if_modified_since`
+    // below. Restricting the conditional time to passthrough closes that,
+    // and since it's then never used to decide freshness for an encoded
+    // profile, the response stops advertising Last-Modified for one too —
+    // otherwise it would dangle as a validator the server no longer honours.
+    let conditional_time = conditional_time_for(profile, track.file_modified_at);
+    let last_modified = conditional_time.map(format_http_date);
 
-    if is_not_modified(&headers, &etag, track.file_modified_at) {
+    if is_not_modified(&headers, &etag, conditional_time) {
         return Ok(build_not_modified(&etag, last_modified.as_deref()));
     }
 
@@ -292,7 +306,24 @@ fn etag_for(
     let key = source
         .file_stem()
         .and_then(|s| s.to_str())
-        .unwrap_or(profile.slug());
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| {
+            // Unreachable today — `resolve_source` always yields a cache path
+            // with a filename — but a bare `profile.slug()` fallback would be
+            // a severe failure mode if it ever were reached: every track on
+            // the same profile would share one ETag (`W/"mp3-320"`), and
+            // clients would get cross-track 304s, silently playing the wrong
+            // song's cached audio. Folding in the audio hash keeps the
+            // fallback scoped to this track even though, lacking the cache
+            // key, it can't reflect the metadata fingerprint.
+            let hash: String = track
+                .audio_hash
+                .iter()
+                .take(16)
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            format!("{hash}-{}", profile.slug())
+        });
     format!("W/\"{key}\"")
 }
 
@@ -381,6 +412,20 @@ fn sanitize_filename_part(raw: &str) -> String {
 
 fn format_http_date(dt: DateTime<Utc>) -> String {
     dt.format(HTTP_DATE_FMT).to_string()
+}
+
+/// Only passthrough may use the source file's mtime as a conditional-request
+/// validator; an encoded profile's actual freshness is decided by the ETag
+/// (which folds in the metadata fingerprint), so its Last-Modified must not
+/// participate in revalidation at all.
+fn conditional_time_for(
+    profile: TranscodeProfile,
+    file_modified_at: Option<DateTime<Utc>>,
+) -> Option<DateTime<Utc>> {
+    profile
+        .is_passthrough()
+        .then_some(file_modified_at)
+        .flatten()
 }
 
 fn is_not_modified(
@@ -585,6 +630,61 @@ mod tests {
     }
 
     #[test]
+    fn conditional_time_for_passthrough_passes_through_file_modified_at() {
+        let modified = Utc.with_ymd_and_hms(2020, 1, 1, 12, 0, 0).unwrap();
+        assert_eq!(
+            conditional_time_for(TranscodeProfile::Original, Some(modified)),
+            Some(modified)
+        );
+    }
+
+    #[test]
+    fn conditional_time_for_encoded_profile_is_always_none() {
+        let modified = Utc.with_ymd_and_hms(2020, 1, 1, 12, 0, 0).unwrap();
+        assert_eq!(
+            conditional_time_for(TranscodeProfile::Mp3_320, Some(modified)),
+            None
+        );
+        assert_eq!(conditional_time_for(TranscodeProfile::Opus_128, None), None);
+    }
+
+    // Regression test for the bug this fix closes: a client that cached an
+    // encoded profile's ETag *and* Last-Modified, then sees a tag edit change
+    // the metadata fingerprint (and therefore the ETag) without touching the
+    // source file's mtime, sends both headers on revalidation. Per RFC 7232
+    // §6 the server should ignore If-Modified-Since once If-None-Match is
+    // present; before this fix, `is_not_modified` was handed the raw source
+    // mtime for every profile, so an ETag mismatch fell through to the IMS
+    // branch and produced a false 304 — the client kept serving stale tags
+    // forever. This exercises exactly the call `stream_track` makes:
+    // `is_not_modified(&headers, &etag, conditional_time_for(profile, ..))`.
+    #[test]
+    fn encoded_profile_does_not_fall_back_to_a_stale_if_modified_since() {
+        let modified = Utc.with_ymd_and_hms(2020, 1, 1, 12, 0, 0).unwrap();
+        // The client's cached (now-stale) Last-Modified exactly matches the
+        // untouched source mtime, so the IMS branch alone would say "not
+        // modified" if it were consulted.
+        let ims = format_http_date(modified);
+        let mut h = HeaderMap::new();
+        h.insert(
+            header::IF_MODIFIED_SINCE,
+            HeaderValue::from_str(&ims).unwrap(),
+        );
+        // The client's cached (now-stale) ETag, which no longer matches the
+        // fresh one the server just computed after the tag edit.
+        h.insert(
+            header::IF_NONE_MATCH,
+            HeaderValue::from_static("W/\"stale-cache-key\""),
+        );
+
+        let conditional_time = conditional_time_for(TranscodeProfile::Mp3_320, Some(modified));
+        assert!(
+            !is_not_modified(&h, "W/\"fresh-cache-key\"", conditional_time),
+            "an encoded profile must not honour If-Modified-Since when If-None-Match mismatches"
+        );
+    }
+
+    #[test]
     fn is_modified_when_newer_than_if_modified_since() {
         let modified = Utc.with_ymd_and_hms(2020, 1, 2, 12, 0, 0).unwrap();
         let ims = format_http_date(Utc.with_ymd_and_hms(2020, 1, 1, 0, 0, 0).unwrap());
@@ -652,6 +752,32 @@ mod tests {
         // suffixed the slug again, which is exactly the bug being fixed here.
         assert_eq!(mp3, "W/\"0001020304050607-aabbccdd-mp3-320\"");
         assert_eq!(opus, "W/\"0001020304050607-eeff0011-opus-128\"");
+    }
+
+    // Regression test for the fallback's failure mode: unreachable in
+    // practice (`resolve_source` always returns a cache path with a
+    // filename), but if `source.file_stem()` ever did return `None`, the
+    // fallback must not collapse to a bare profile slug — that would make
+    // every track on the same profile share one ETag and cross-serve 304s
+    // between different songs.
+    #[test]
+    fn etag_for_encoded_profile_falls_back_to_a_per_track_key_when_source_has_no_stem() {
+        let hash_a: Vec<u8> = (0u8..16).collect();
+        let hash_b: Vec<u8> = (16u8..32).collect();
+        let a = test_track(hash_a, None);
+        let b = test_track(hash_b, None);
+
+        let etag_a = etag_for(&a, 999, TranscodeProfile::Mp3_320, std::path::Path::new(""));
+        let etag_b = etag_for(&b, 999, TranscodeProfile::Mp3_320, std::path::Path::new(""));
+
+        // The bug this guards against: both would equal `W/"mp3-320"`.
+        assert_ne!(etag_a, "W/\"mp3-320\"");
+        assert_ne!(etag_b, "W/\"mp3-320\"");
+        assert_ne!(
+            etag_a, etag_b,
+            "different tracks must not share a fallback ETag"
+        );
+        assert!(etag_a.contains("mp3-320"));
     }
 
     #[test]

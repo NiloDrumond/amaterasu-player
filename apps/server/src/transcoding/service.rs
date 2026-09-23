@@ -2,12 +2,25 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
+use std::time::Duration;
 
 use tokio::sync::{Mutex, Semaphore};
 
 use crate::transcoding::cache::{cache_key, cache_path, metadata_fingerprint, TrackTags};
-use crate::transcoding::encoder::{EncodeFuture, EncodeRequest, Encoder};
+#[cfg(test)]
+use crate::transcoding::encoder::EncodeFuture;
+use crate::transcoding::encoder::{EncodeRequest, Encoder};
 use crate::transcoding::profile::TranscodeProfile;
+
+/// Bounds how long a single ffmpeg invocation may run before it's treated as
+/// hung and killed. Generous even for a long track on weak hardware — a
+/// 30-minute FLAC still finishes in roughly 3 minutes at a conservative 10x
+/// realtime — while bounding how long a stalled network mount or
+/// pathological input can hold a semaphore permit and a per-key mutex.
+/// Without this, one hang on a 2-core box (the concurrency floor on the
+/// stated arm64 target) can wedge all transcoding until the process is
+/// restarted, with nothing in the logs to say why.
+const ENCODE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
 /// Disambiguates `.part` files across encode attempts for the same key. A
 /// cancelled request (axum drops the handler future on client disconnect)
@@ -27,6 +40,9 @@ pub struct TranscodeService {
     /// One lock per cache key, so an album download runs one encode per track
     /// rather than one per concurrent request.
     inflight: StdMutex<HashMap<String, Arc<Mutex<()>>>>,
+    /// [`ENCODE_TIMEOUT`] in production; overridable in tests so the timeout
+    /// path doesn't require an actual 10-minute wait to exercise.
+    encode_timeout: Duration,
 }
 
 impl TranscodeService {
@@ -36,7 +52,14 @@ impl TranscodeService {
             encoder,
             permits: Arc::new(Semaphore::new(concurrency.max(1))),
             inflight: StdMutex::new(HashMap::new()),
+            encode_timeout: ENCODE_TIMEOUT,
         }
+    }
+
+    #[cfg(test)]
+    fn with_encode_timeout(mut self, timeout: Duration) -> Self {
+        self.encode_timeout = timeout;
+        self
     }
 
     /// Returns a path on disk holding `src` rendered in `profile`.
@@ -116,14 +139,27 @@ impl TranscodeService {
             tags: tags.clone(),
         };
 
-        match self.encoder.encode(&request).await {
-            Ok(()) => {
+        match tokio::time::timeout(self.encode_timeout, self.encoder.encode(&request)).await {
+            Ok(Ok(())) => {
                 tokio::fs::rename(&tmp, dst).await?;
                 Ok(())
             }
-            Err(e) => {
+            Ok(Err(e)) => {
                 let _ = tokio::fs::remove_file(&tmp).await;
                 Err(e)
+            }
+            Err(_) => {
+                // The timeout drops the encoder's future; `kill_on_drop(true)`
+                // on the underlying `Command` (encoder.rs) means that also
+                // kills the child process, so nothing is left running.
+                let _ = tokio::fs::remove_file(&tmp).await;
+                tracing::warn!(
+                    src = %src.display(),
+                    dst = %dst.display(),
+                    timeout = ?self.encode_timeout,
+                    "ffmpeg timed out; killing the child and discarding the partial encode"
+                );
+                anyhow::bail!("ffmpeg timed out after {:?}", self.encode_timeout)
             }
         }
     }
@@ -218,6 +254,28 @@ mod tests {
             Box::pin(async move {
                 tokio::fs::write(&req.dst, b"partial").await?;
                 anyhow::bail!("encoder exploded")
+            })
+        }
+    }
+
+    /// Sleeps past the caller's timeout for a request tagged `"hang"`, and
+    /// finishes instantly otherwise — lets one service exercise both a
+    /// timed-out encode and a normal one, so a test can prove a stuck permit
+    /// isn't left behind by the first.
+    struct HangingEncoder {
+        delay: std::time::Duration,
+    }
+
+    impl Encoder for HangingEncoder {
+        fn encode<'a>(&'a self, req: &'a EncodeRequest) -> EncodeFuture<'a> {
+            let delay = self.delay;
+            let hang = req.tags.title.as_deref() == Some("hang");
+            Box::pin(async move {
+                if hang {
+                    tokio::time::sleep(delay).await;
+                }
+                tokio::fs::write(&req.dst, b"encoded").await?;
+                Ok(())
             })
         }
     }
@@ -428,6 +486,72 @@ mod tests {
             leftovers.is_empty(),
             "a failed encode must not leave a .part file behind, found {leftovers:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_hung_encode_times_out_leaves_no_part_file_and_releases_its_permit() {
+        let dir = tempfile::tempdir().unwrap();
+        // Concurrency 1 makes a leaked permit observable: if `encode_to`
+        // didn't release it after the timeout, the second `ensure` below
+        // would wait forever for a permit that never comes back.
+        let svc = TranscodeService::new(
+            dir.path().to_path_buf(),
+            Arc::new(HangingEncoder {
+                delay: std::time::Duration::from_secs(60),
+            }),
+            1,
+        )
+        .with_encode_timeout(std::time::Duration::from_millis(50));
+
+        let src = dir.path().join("song.flac");
+        tokio::fs::write(&src, b"flac").await.unwrap();
+
+        let hang_tags = TrackTags {
+            title: Some("hang".into()),
+            ..Default::default()
+        };
+        let result = svc
+            .ensure(&src, &[1], &hang_tags, TranscodeProfile::Mp3_320)
+            .await;
+        let err = result.expect_err("a hung encode must be treated as a failure");
+        assert!(
+            err.to_string().contains("timed out"),
+            "unexpected error: {err}"
+        );
+
+        // No `.part` file left behind in the shard directory.
+        let key = cache_key(
+            &[1],
+            &metadata_fingerprint(&hang_tags),
+            TranscodeProfile::Mp3_320,
+        );
+        let expected = cache_path(dir.path(), &key, TranscodeProfile::Mp3_320);
+        if let Some(shard) = expected.parent().filter(|p| p.exists()) {
+            let leftovers: Vec<_> = std::fs::read_dir(shard)
+                .unwrap()
+                .filter_map(|e| e.ok())
+                .filter(|e| e.path().extension().is_some_and(|ext| ext == "part"))
+                .collect();
+            assert!(
+                leftovers.is_empty(),
+                "a timed-out encode must not leave a .part file behind, found {leftovers:?}"
+            );
+        }
+
+        // The permit must have come back: a second `ensure`, for a different
+        // key so it can't be served from cache, must complete rather than
+        // wait forever. Wrapping it in its own short timeout turns a stuck
+        // permit into a fast test failure instead of an actual hang.
+        let second = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            svc.ensure(&src, &[2], &TrackTags::default(), TranscodeProfile::Mp3_320),
+        )
+        .await;
+        assert!(
+            second.is_ok(),
+            "permit was not released after the encode timed out"
+        );
+        assert!(second.unwrap().is_ok());
     }
 
     #[tokio::test]
