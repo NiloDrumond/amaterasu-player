@@ -87,9 +87,11 @@ pub async fn stream_track(
 
 /// Serves a fully-tagged file for offline storage.
 ///
-/// Unlike `/stream` this defaults to a real encode rather than passthrough
-/// only when asked: the client chooses, and `Original` still yields the source
-/// file so a lossless download stays possible.
+/// Profile selection behaves exactly like `/stream` — a missing `profile`
+/// still resolves to `Original` passthrough via `ProfileQuery::resolve()` —
+/// but the response always carries `Content-Disposition: attachment` with a
+/// human-readable filename, so a client saves the bytes instead of playing
+/// them inline.
 pub async fn download_track(
     State(state): State<AppState>,
     _auth: AuthUser,
@@ -118,13 +120,7 @@ pub async fn download_track(
     let last_modified = track.file_modified_at.map(format_http_date);
     let mime = mime_for_profile(&track.file_path, profile);
 
-    let ext = profile.extension().unwrap_or_else(|| {
-        track
-            .file_path
-            .rsplit_once('.')
-            .map(|(_, e)| e)
-            .unwrap_or("audio")
-    });
+    let ext = extension_for(profile, &track.file_path);
     // The same context that tagged the file also names it, so the download's
     // filename matches its embedded metadata.
     let context = TrackRepository::find_tag_context(&state.db, track.id).await?;
@@ -302,6 +298,37 @@ fn etag_for(
 
 fn mime_for_profile(source_path: &str, profile: TranscodeProfile) -> &'static str {
     profile.mime().unwrap_or_else(|| mime_for(source_path))
+}
+
+/// The container extension for the download's filename: the profile's own
+/// extension when transcoding, or a sanitized guess from the source path
+/// when serving the original file verbatim.
+///
+/// `file_path` is a library filename, not user-entered metadata, but it's
+/// still attacker-controlled by anyone who can drop a file under the mounted
+/// `/music` volume — and it feeds the same `Content-Disposition` header as
+/// `content_disposition_filename`'s output, unquoted-string-terminator risk
+/// and all. `sanitize_extension` closes that.
+fn extension_for(profile: TranscodeProfile, file_path: &str) -> &str {
+    profile.extension().unwrap_or_else(|| {
+        sanitize_extension(file_path.rsplit_once('.').map(|(_, e)| e).unwrap_or(""))
+    })
+}
+
+/// Restricts a raw source-file extension to `[A-Za-z0-9]+` before it goes
+/// into a `Content-Disposition` header value.
+///
+/// `sanitize_filename_part` strips a blocklist of characters because titles
+/// and artist names need to stay readable for arbitrary human text. An
+/// extension has no such need — a real one is always plain alphanumerics —
+/// so an allowlist here is strictly tighter than reusing the blocklist would
+/// be, and it can't be bypassed by a character neither list anticipated.
+fn sanitize_extension(raw: &str) -> &str {
+    if !raw.is_empty() && raw.chars().all(|c| c.is_ascii_alphanumeric()) {
+        raw
+    } else {
+        "audio"
+    }
 }
 
 /// Builds a human-friendly, filesystem-safe filename for the download.
@@ -678,5 +705,44 @@ mod tests {
             content_disposition_filename("///", None, None, "mp3"),
             "track.mp3"
         );
+    }
+
+    #[test]
+    fn extension_for_original_sanitizes_a_hostile_source_extension() {
+        // A library filename is attacker-controlled by anyone who can drop a
+        // file under /music; a quote in the "extension" must never reach the
+        // Content-Disposition header unescaped.
+        let ext = extension_for(TranscodeProfile::Original, "track.mp3\"; foo=bar");
+        assert!(!ext.contains('"'));
+        assert!(!ext.contains(';'));
+        assert_eq!(ext, "audio");
+    }
+
+    #[test]
+    fn extension_for_original_keeps_a_clean_extension() {
+        assert_eq!(
+            extension_for(TranscodeProfile::Original, "track.flac"),
+            "flac"
+        );
+    }
+
+    #[test]
+    fn extension_for_encoded_profile_ignores_the_source_path_entirely() {
+        // A transcoded download's container comes from the profile, never
+        // from the (possibly hostile) source filename.
+        assert_eq!(
+            extension_for(TranscodeProfile::Mp3_320, "track.mp3\"; foo=bar"),
+            "mp3"
+        );
+    }
+
+    #[test]
+    fn sanitize_extension_rejects_anything_outside_ascii_alphanumerics() {
+        assert_eq!(sanitize_extension("mp3"), "mp3");
+        assert_eq!(sanitize_extension("FLAC"), "FLAC");
+        assert_eq!(sanitize_extension(""), "audio");
+        assert_eq!(sanitize_extension("mp3\""), "audio");
+        assert_eq!(sanitize_extension("mp3 "), "audio");
+        assert_eq!(sanitize_extension("m/p3"), "audio");
     }
 }
