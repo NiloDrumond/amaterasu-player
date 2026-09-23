@@ -170,11 +170,17 @@ ETags in `apps/server/src/handlers/stream_handlers.rs`. Invalidation is
 therefore free: re-tagging or replacing a source file changes the hash, and the
 stale entry ages out of the cache rather than being served.
 
-Entries are immutable once written, so `Cache-Control: private, immutable` is
-honest, and — critically — the existing Range/ETag/If-None-Match code path in
-`stream_handlers.rs` is reused verbatim once the file exists. Materialize,
-then serve exactly as today. This is what makes seeking work on a transcoded
-stream, and what makes transcoded streaming affordable at all.
+Disk entries are immutable once written, but the *URL* is not:
+`/stream?profile=mp3-320` is a stable URL whose content legitimately changes
+when a track's metadata is edited, so the response correctly keeps
+`Cache-Control: private, no-cache` rather than `immutable` — marking it
+immutable would pin stale tags in client caches indefinitely. The existing
+Range/ETag/If-None-Match code path in `stream_handlers.rs` is reused verbatim
+once the file exists, with the ETag derived from the cache key (which folds in
+a metadata fingerprint) so a tag edit still revalidates correctly instead of
+serving a false 304. Materialize, then serve exactly as today. This is what
+makes seeking work on a transcoded stream, and what makes transcoded streaming
+affordable at all.
 
 ### Single-flight and concurrency
 

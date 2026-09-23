@@ -619,21 +619,24 @@ pub struct TrackTags {
 /// Short digest of everything that ends up written into the output file's tags.
 ///
 /// Fields are length-prefixed so that ("ab", "c") and ("a", "bc") cannot
-/// produce the same digest.
+/// produce the same digest. Each field also carries an explicit presence
+/// discriminant, so `None` and `Some("")` — both of which would otherwise
+/// feed the hasher the same empty byte string — produce different digests.
 pub fn metadata_fingerprint(tags: &TrackTags) -> String {
     let mut hasher = Sha256::new();
 
-    let mut feed = |bytes: &[u8]| {
+    let mut feed = |present: bool, bytes: &[u8]| {
+        hasher.update([present as u8]);
         hasher.update((bytes.len() as u64).to_le_bytes());
         hasher.update(bytes);
     };
 
-    feed(tags.title.as_deref().unwrap_or_default().as_bytes());
-    feed(tags.artist.as_deref().unwrap_or_default().as_bytes());
-    feed(tags.album.as_deref().unwrap_or_default().as_bytes());
-    feed(tags.date.as_deref().unwrap_or_default().as_bytes());
-    feed(&tags.track_no.unwrap_or(-1).to_le_bytes());
-    feed(&tags.disc.unwrap_or(-1).to_le_bytes());
+    feed(tags.title.is_some(), tags.title.as_deref().unwrap_or_default().as_bytes());
+    feed(tags.artist.is_some(), tags.artist.as_deref().unwrap_or_default().as_bytes());
+    feed(tags.album.is_some(), tags.album.as_deref().unwrap_or_default().as_bytes());
+    feed(tags.date.is_some(), tags.date.as_deref().unwrap_or_default().as_bytes());
+    feed(tags.track_no.is_some(), &tags.track_no.unwrap_or(-1).to_le_bytes());
+    feed(tags.disc.is_some(), &tags.disc.unwrap_or(-1).to_le_bytes());
 
     let digest = hasher.finalize();
     hex_prefix(&digest, 8)
@@ -924,6 +927,12 @@ impl Encoder for FfmpegEncoder {
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::piped())
+                // Addition made during implementation, not in the original
+                // plan: if the calling future is dropped (client disconnect,
+                // cancelled request) while ffmpeg is still running, this
+                // kills the child instead of leaving it to keep writing the
+                // abandoned temp file.
+                .kill_on_drop(true)
                 .output()
                 .await
                 .map_err(|e| anyhow::anyhow!("failed to spawn {}: {e}", self.binary))?;
@@ -1279,6 +1288,7 @@ Prepend to `apps/server/src/transcoding/service.rs`:
 ```rust
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 
 use tokio::sync::{Mutex, Semaphore};
@@ -1286,6 +1296,15 @@ use tokio::sync::{Mutex, Semaphore};
 use crate::transcoding::cache::{cache_key, cache_path, metadata_fingerprint, TrackTags};
 use crate::transcoding::encoder::{EncodeFuture, EncodeRequest, Encoder};
 use crate::transcoding::profile::TranscodeProfile;
+
+/// Disambiguates `.part` files across encode attempts for the same key. A
+/// cancelled request (axum drops the handler future on client disconnect)
+/// can leave a straggling writer for one attempt while a retry starts
+/// another; giving every attempt its own temp name means the straggler can
+/// only ever corrupt its own abandoned file, never the one that gets renamed
+/// into place. Combined with the pid, this also keeps two server processes
+/// sharing a cache root from colliding.
+static ATTEMPT_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 pub struct TranscodeService {
     root: PathBuf,
@@ -1367,11 +1386,15 @@ impl TranscodeService {
 
         // Encode to a sibling temp file and rename, so a crashed or killed
         // ffmpeg can never leave a truncated file at the published path — a
-        // reader would happily serve it as a complete track.
-        let tmp = dst.with_extension(format!(
-            "{}.part",
-            dst.extension().and_then(|e| e.to_str()).unwrap_or("tmp")
-        ));
+        // reader would happily serve it as a complete track. The name is
+        // unique per attempt (pid + a process-local counter), not just per
+        // key: a per-key name here is a genuine corruption vector — a
+        // cancelled encode's orphaned writer and a retry would share one
+        // temp path, and the retry's rename could publish bytes interleaved
+        // with the straggler's.
+        let ext = dst.extension().and_then(|e| e.to_str()).unwrap_or("tmp");
+        let attempt = ATTEMPT_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let tmp = dst.with_extension(format!("{ext}.{}.{attempt}.part", std::process::id()));
 
         let request = EncodeRequest {
             src: src.to_path_buf(),
@@ -1483,6 +1506,17 @@ Expected: no errors, no new warnings.
   `select_for_eviction(entries: Vec<CacheEntry>, max_bytes: u64) -> Vec<PathBuf>`,
   `sweep(root: &Path, max_bytes: u64) -> std::io::Result<u64>` (returns bytes
   freed), and `transcode_cache_eviction_task(state: AppState, max_bytes: u64)`.
+
+**Addition made during implementation, not in the original plan:** a second
+sweep, `sweep_stale_parts(root: &Path) -> std::io::Result<u64>`, plus the
+`STALE_PART_THRESHOLD: Duration` constant (6 hours) it compares against. A
+`.part` file older than the threshold is an orphan — the writer that was
+producing it is gone (e.g. a cancelled request whose error-cleanup path in
+`TranscodeService::encode_to` never ran) — and is deleted; a fresh `.part`
+file, which is a live encode in progress, is left alone. It walks the same
+shard layout as `collect_entries` but inverts its filter, so the two sweeps
+can never touch the same file. Wired into the same background-task loop as
+`sweep` in `apps/server/src/tasks/transcode_tasks.rs`.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -2070,8 +2104,14 @@ immutable makes `Cache-Control: private, immutable` honest. That holds for the
 *disk path* but not for the *URL* — `/stream?profile=mp3-320` is a stable URL
 whose content legitimately changes when a track's metadata is edited. Marking it
 `immutable` would pin stale tags in client caches indefinitely. Keep the existing
-`private, no-cache` and let the profile-suffixed ETag drive revalidation, which
-costs one cheap 304 and is always correct.
+`private, no-cache` and let the ETag drive revalidation instead. What shipped:
+the ETag is derived from the cache file's stem, i.e. the full cache key
+`{audio_hash}-{metadata_fingerprint}-{profile}`, not just a `-{profile}` suffix
+on its own — a plain slug suffix would collide (same audio, same profile,
+different tags, same ETag) and hand out a false 304 for stale tags. Folding in
+the fingerprint means a tag edit changes the ETag along with the cache entry,
+so a stale client can never get a 304 for a representation it hasn't actually
+seen.
 
 - [ ] **Step 1: Write the failing tests**
 
