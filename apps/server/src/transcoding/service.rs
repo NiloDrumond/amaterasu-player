@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 
 use tokio::sync::{Mutex, Semaphore};
@@ -7,6 +8,15 @@ use tokio::sync::{Mutex, Semaphore};
 use crate::transcoding::cache::{cache_key, cache_path, metadata_fingerprint, TrackTags};
 use crate::transcoding::encoder::{EncodeFuture, EncodeRequest, Encoder};
 use crate::transcoding::profile::TranscodeProfile;
+
+/// Disambiguates `.part` files across encode attempts for the same key. A
+/// cancelled request (axum drops the handler future on client disconnect)
+/// can leave a straggling writer for one attempt while a retry starts
+/// another; giving every attempt its own temp name means the straggler can
+/// only ever corrupt its own abandoned file, never the one that gets renamed
+/// into place. Combined with the pid, this also keeps two server processes
+/// sharing a cache root from colliding.
+static ATTEMPT_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 pub struct TranscodeService {
     root: PathBuf,
@@ -63,13 +73,14 @@ impl TranscodeService {
         // Another caller may have finished while we waited for the lock.
         if tokio::fs::try_exists(&dst).await.unwrap_or(false) {
             touch(&dst).await;
-            self.release(&key);
+            drop(_guard);
+            self.release(&key, &lock);
             return Ok(dst);
         }
 
         let result = self.encode_to(src, &dst, tags, profile).await;
         drop(_guard);
-        self.release(&key);
+        self.release(&key, &lock);
         result.map(|_| dst)
     }
 
@@ -88,11 +99,15 @@ impl TranscodeService {
 
         // Encode to a sibling temp file and rename, so a crashed or killed
         // ffmpeg can never leave a truncated file at the published path — a
-        // reader would happily serve it as a complete track.
-        let tmp = dst.with_extension(format!(
-            "{}.part",
-            dst.extension().and_then(|e| e.to_str()).unwrap_or("tmp")
-        ));
+        // reader would happily serve it as a complete track. The name is
+        // unique per attempt (pid + a process-local counter), not just per
+        // key: if this future is dropped mid-encode (client disconnect) and
+        // a retry follows, the orphaned writer and the retry must never
+        // share a path, or the retry's rename could publish bytes interleaved
+        // with the straggler's.
+        let ext = dst.extension().and_then(|e| e.to_str()).unwrap_or("tmp");
+        let attempt = ATTEMPT_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let tmp = dst.with_extension(format!("{ext}.{}.{attempt}.part", std::process::id()));
 
         let request = EncodeRequest {
             src: src.to_path_buf(),
@@ -122,11 +137,21 @@ impl TranscodeService {
 
     /// Drops the per-key lock once we hold the only remaining reference, so the
     /// map stays proportional to in-flight work rather than to library size.
-    fn release(&self, key: &str) {
+    ///
+    /// Takes the caller's own `Arc` rather than trusting the caller to keep it
+    /// alive: gating on `Arc::ptr_eq` as well as the strong count means the
+    /// "2 = the map's reference plus mine" arithmetic is enforced by the type
+    /// signature, not by a convention that a future refactor (an early
+    /// `drop(lock)`, a `Drop` guard, a helper that forgets to thread the Arc
+    /// through) could silently break into `<= 1` semantics — which would
+    /// reclaim an entry a waiter still needs and let two encoders run
+    /// concurrently on the same key. The `ptr_eq` also means this can only
+    /// ever remove the lock it was handed, never a different one a later
+    /// caller installed under the same key.
+    fn release(&self, key: &str, mine: &Arc<Mutex<()>>) {
         let mut map = self.inflight.lock().expect("inflight map poisoned");
         if let Some(existing) = map.get(key) {
-            // 2 = the map's reference plus our caller's clone.
-            if Arc::strong_count(existing) <= 2 {
+            if Arc::ptr_eq(existing, mine) && Arc::strong_count(existing) <= 2 {
                 map.remove(key);
             }
         }
@@ -183,11 +208,17 @@ mod tests {
         }
     }
 
+    /// Writes a few bytes to the temp path before failing, the way a real
+    /// ffmpeg that dies partway through would leave a truncated `.part`
+    /// behind. Exercises the cleanup path, not just the error return.
     struct FailingEncoder;
 
     impl Encoder for FailingEncoder {
-        fn encode<'a>(&'a self, _req: &'a EncodeRequest) -> EncodeFuture<'a> {
-            Box::pin(async move { anyhow::bail!("encoder exploded") })
+        fn encode<'a>(&'a self, req: &'a EncodeRequest) -> EncodeFuture<'a> {
+            Box::pin(async move {
+                tokio::fs::write(&req.dst, b"partial").await?;
+                anyhow::bail!("encoder exploded")
+            })
         }
     }
 
@@ -273,7 +304,10 @@ mod tests {
         assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 
-    #[tokio::test]
+    // Multi-threaded so the 8 spawned tasks can genuinely run in parallel
+    // across OS threads, exercising the `StdMutex`-guarded inflight map under
+    // real contention rather than single-thread cooperative interleaving.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn concurrent_requests_for_one_key_encode_exactly_once() {
         let dir = tempfile::tempdir().unwrap();
         let calls = Arc::new(AtomicUsize::new(0));
@@ -370,18 +404,29 @@ mod tests {
             .await;
         assert!(result.is_err());
 
-        let expected = cache_path(
-            dir.path(),
-            &cache_key(
-                &[1],
-                &metadata_fingerprint(&TrackTags::default()),
-                TranscodeProfile::Mp3_320,
-            ),
+        let key = cache_key(
+            &[1],
+            &metadata_fingerprint(&TrackTags::default()),
             TranscodeProfile::Mp3_320,
         );
+        let expected = cache_path(dir.path(), &key, TranscodeProfile::Mp3_320);
         assert!(
             !expected.exists(),
             "a failed encode must not publish an entry"
+        );
+
+        // The FailingEncoder did write a partial file to its temp path — this
+        // is the actual regression check for atomic publication: a failure
+        // must never leave a `.part` sitting in the shard directory either.
+        let shard = expected.parent().unwrap();
+        let leftovers: Vec<_> = std::fs::read_dir(shard)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().extension().is_some_and(|ext| ext == "part"))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "a failed encode must not leave a .part file behind, found {leftovers:?}"
         );
     }
 
@@ -403,7 +448,7 @@ mod tests {
         assert!(result.is_err());
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn inflight_map_does_not_grow_without_bound() {
         let dir = tempfile::tempdir().unwrap();
         let calls = Arc::new(AtomicUsize::new(0));

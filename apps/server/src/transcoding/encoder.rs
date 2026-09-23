@@ -51,6 +51,10 @@ impl Encoder for FfmpegEncoder {
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::piped())
+                // If the calling future is dropped (client disconnect, cancelled
+                // request) while ffmpeg is still running, this kills the child
+                // instead of leaving it to keep writing the abandoned temp file.
+                .kill_on_drop(true)
                 .output()
                 .await
                 .map_err(|e| anyhow::anyhow!("failed to spawn {}: {e}", self.binary))?;
