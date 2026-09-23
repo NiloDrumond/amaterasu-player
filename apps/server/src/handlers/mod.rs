@@ -14,3 +14,4 @@ pub mod stream_handlers;
 pub mod tag_category_handlers;
 pub mod tag_handlers;
 pub mod tracks_handlers;
+pub mod transcode_handlers;

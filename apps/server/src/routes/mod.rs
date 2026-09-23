@@ -12,6 +12,7 @@ use crate::routes::search_routes::search_routes;
 use crate::routes::tag_category_routes::tag_category_routes;
 use crate::routes::tag_routes::tag_routes;
 use crate::routes::track_routes::tracks_routes;
+use crate::routes::transcode_routes::transcode_routes;
 use crate::state::AppState;
 use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{HeaderValue, Method, StatusCode};
@@ -40,6 +41,7 @@ mod search_routes;
 mod tag_category_routes;
 mod tag_routes;
 mod track_routes;
+mod transcode_routes;
 
 pub fn create_api_router(
     state: AppState,
@@ -57,6 +59,7 @@ pub fn create_api_router(
         .merge(album_collection_routes())
         .merge(artists_routes())
         .merge(tracks_routes())
+        .merge(transcode_routes())
         .merge(covers_routes())
         .merge(home_routes())
         .merge(playlist_routes())
