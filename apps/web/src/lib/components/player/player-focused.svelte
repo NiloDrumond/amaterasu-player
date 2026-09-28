@@ -58,7 +58,7 @@
 {#if player.focusedOpen && player.currentTrack}
 	<div
 		class={cn(
-			'fixed inset-0 z-[60] flex flex-col items-center justify-center gap-8 bg-background p-8',
+			'fixed inset-0 z-[60] flex flex-col items-center justify-center gap-4 bg-background p-4 pt-[calc(1rem+env(safe-area-inset-top))] pb-[calc(1rem+env(safe-area-inset-bottom))] md:gap-8 md:p-8 md:pt-8 md:pb-8',
 			idle && 'cursor-none',
 		)}
 		onmousemove={resetIdle}
@@ -72,7 +72,7 @@
 			size="icon"
 			variant="ghost"
 			class={cn(
-				'absolute top-6 right-6 transition-opacity duration-500',
+				'absolute top-[calc(1.5rem+env(safe-area-inset-top))] right-6 size-11 transition-opacity duration-500 md:top-6 md:size-9',
 				idle && 'pointer-events-none opacity-0',
 			)}
 			onclick={() => player.closeFocused()}
@@ -93,11 +93,11 @@
 
 		<div class="flex flex-col items-center gap-1 text-center">
 			<div class="flex items-center gap-2">
-				<span class="text-3xl font-semibold">{player.currentTrack.title}</span>
+				<span class="text-xl font-semibold md:text-3xl">{player.currentTrack.title}</span>
 				<FavoriteButton track={player.currentTrack} class="size-9 shrink-0" />
 			</div>
 			{#if player.currentTrack.artist}
-				<span class="text-lg text-muted-foreground">
+				<span class="text-base text-muted-foreground md:text-lg">
 					{player.currentTrack.artist.name}
 				</span>
 			{/if}
@@ -126,7 +126,9 @@
 				<PlayerControls />
 			</div>
 			<div class="flex items-center gap-2">
-				<PlayerVolume />
+				<div class="hidden md:flex">
+					<PlayerVolume />
+				</div>
 				{#if player.currentTrack}
 					<TrackActions track={player.currentTrack} />
 				{/if}
