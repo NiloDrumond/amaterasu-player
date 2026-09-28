@@ -2,6 +2,8 @@
 	import { albumsColumns } from '$lib/components/albums/columns.js';
 	import { tracksColumns } from '$lib/components/tracks/columns';
 	import DataTable from '$lib/components/ui/data-table/data-table.svelte';
+	import AlbumMobileRow from '$lib/components/albums/album-mobile-row.svelte';
+	import TrackMobileRow from '$lib/components/tracks/track-mobile-row.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -53,12 +55,20 @@
 		data={data.albums}
 		columns={artistAlbumColumns}
 		onRowClick={(row) => goto(`/albums/${row.id}`)}
-	/>
+	>
+		{#snippet mobileRow({ row })}
+			<AlbumMobileRow album={row} />
+		{/snippet}
+	</DataTable>
 
 	<DataTable
 		storageKey="artist:tracks"
 		data={data.tracks}
 		columns={artistTrackColumns}
 		onRowClick={(_, index) => player.playQueue(data.tracks, index)}
-	/>
+	>
+		{#snippet mobileRow({ row })}
+			<TrackMobileRow track={row} />
+		{/snippet}
+	</DataTable>
 </div>

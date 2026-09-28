@@ -168,7 +168,7 @@
 				<PlaylistRowContextMenu id={row.id} onDeleted={() => invalidateAll()} {trigger} />
 			{/snippet}
 			{#snippet mobileRow({ row })}
-				<PlaylistMobileRow playlist={row} />
+				<PlaylistMobileRow playlist={row} onDeleted={() => invalidateAll()} />
 			{/snippet}
 		</DataTable>
 	</div>

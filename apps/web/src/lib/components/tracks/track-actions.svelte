@@ -23,7 +23,7 @@
 <TagPickerDialog entity="track" entityId={track.id} bind:open={tagsOpen} />
 
 <div class="flex items-center justify-end gap-0.5">
-	<FavoriteButton {track} class="size-8" />
+	<FavoriteButton {track} class="size-11 md:size-8" />
 	<DropdownMenu.Root>
 		<DropdownMenu.Trigger>
 			{#snippet child({ props })}

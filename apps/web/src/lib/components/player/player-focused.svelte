@@ -72,7 +72,7 @@
 			size="icon"
 			variant="ghost"
 			class={cn(
-				'absolute top-[calc(1.5rem+env(safe-area-inset-top))] right-6 size-11 transition-opacity duration-500 md:top-6 md:size-9',
+				'absolute top-[calc(1.5rem+env(safe-area-inset-top))] right-6 size-11 transition-opacity duration-500 md:top-6 md:size-8',
 				idle && 'pointer-events-none opacity-0',
 			)}
 			onclick={() => player.closeFocused()}
@@ -88,12 +88,16 @@
 				class="aspect-square max-h-[60vh] w-auto rounded-lg object-cover shadow-2xl"
 			/>
 		{:else}
-			<div class="aspect-square h-[60vh] rounded-lg bg-muted shadow-2xl"></div>
+			<div
+				class="aspect-square max-h-[60vh] w-full max-w-[60vh] rounded-lg bg-muted shadow-2xl"
+			></div>
 		{/if}
 
 		<div class="flex flex-col items-center gap-1 text-center">
-			<div class="flex items-center gap-2">
-				<span class="text-xl font-semibold md:text-3xl">{player.currentTrack.title}</span>
+			<div class="flex max-w-full min-w-0 items-center gap-2">
+				<span class="min-w-0 truncate text-xl font-semibold md:text-3xl"
+					>{player.currentTrack.title}</span
+				>
 				<FavoriteButton track={player.currentTrack} class="size-9 shrink-0" />
 			</div>
 			{#if player.currentTrack.artist}
@@ -126,9 +130,18 @@
 				<PlayerControls />
 			</div>
 			<div class="flex items-center gap-2">
-				<div class="hidden md:flex">
+				<div class="hidden md:flex md:items-center md:gap-2">
 					<PlayerVolume />
 				</div>
+				<Button
+					size="icon"
+					variant="ghost"
+					onclick={() => player.toggleQueue()}
+					aria-label="Toggle queue"
+					aria-pressed={player.queueOpen}
+				>
+					<Icons.Playlist />
+				</Button>
 				{#if player.currentTrack}
 					<TrackActions track={player.currentTrack} />
 				{/if}

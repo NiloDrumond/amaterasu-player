@@ -193,7 +193,10 @@
 					<li
 						{...triggerProps}
 						data-state={isRowPlaying?.(row.original) ? 'playing' : undefined}
-						class={cn('group/row', onRowClick && 'cursor-pointer')}
+						class={cn(
+							'group/row data-[state=playing]:bg-accent/40',
+							onRowClick && 'cursor-pointer',
+						)}
 						onclick={onRowClick
 							? (e: MouseEvent) => handleRowClick(e, row.original, row.index)
 							: undefined}

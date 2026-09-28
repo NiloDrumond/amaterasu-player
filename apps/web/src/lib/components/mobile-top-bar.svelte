@@ -15,7 +15,7 @@
 	once the app runs full-bleed in the Capacitor shell.
 -->
 <header
-	class="sticky top-0 z-40 flex h-14 items-center gap-2 border-b bg-background px-2 pt-[env(safe-area-inset-top)] md:hidden"
+	class="sticky top-0 z-40 flex h-[calc(3.5rem+env(safe-area-inset-top))] items-center gap-2 border-b bg-background px-2 pt-[env(safe-area-inset-top)] md:hidden"
 >
 	<Sidebar.Trigger class="size-11" />
 	{#if title}

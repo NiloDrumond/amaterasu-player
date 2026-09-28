@@ -1,8 +1,9 @@
 <script lang="ts">
 	import type { PlaylistResponse } from '$lib/bindings/response/playlist/playlist-response';
+	import PlaylistActions from './playlist-actions.svelte';
 
-	type Props = { playlist: PlaylistResponse };
-	let { playlist }: Props = $props();
+	type Props = { playlist: PlaylistResponse; onDeleted?: () => void };
+	let { playlist, onDeleted }: Props = $props();
 
 	const count = $derived(Number(playlist.trackCount));
 </script>
@@ -14,5 +15,9 @@
 			{count}
 			{count === 1 ? 'track' : 'tracks'}{playlist.playlistType === 'dynamic' ? ' · dynamic' : ''}
 		</span>
+	</div>
+
+	<div class="shrink-0" data-no-focus>
+		<PlaylistActions id={playlist.id} {onDeleted} />
 	</div>
 </div>

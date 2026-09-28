@@ -221,7 +221,7 @@
 			{/snippet}
 		</DataTable>
 	{:else}
-		<div class="overflow-hidden rounded-md border">
+		<div class="overflow-x-auto rounded-md border">
 			<!-- Table header -->
 			<div
 				class="grid h-10 grid-cols-[40px_1fr_220px_180px_60px_50px] items-center gap-x-4 border-b bg-background px-2 text-xs font-medium text-foreground"

@@ -39,7 +39,7 @@
 				<div class="flex flex-col">
 					{#each filtered as c (c.id)}
 						<button
-							class="flex items-center gap-3 border-b px-2 py-2 text-left hover:bg-muted/50"
+							class="flex min-h-11 items-center gap-3 border-b px-2 py-2 text-left hover:bg-muted/50 md:min-h-0"
 							onclick={() => goto(`/collections/${c.id}`)}
 						>
 							<Icons.Collection class="size-4 text-muted-foreground" />

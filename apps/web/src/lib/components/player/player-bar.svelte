@@ -49,7 +49,7 @@
 
 {#if player.currentTrack}
 	<footer
-		class="fixed inset-x-0 bottom-0 z-50 flex h-20 cursor-pointer items-center gap-4 border-t bg-background px-4 pb-[env(safe-area-inset-bottom)]"
+		class="fixed inset-x-0 bottom-0 z-50 flex h-[calc(5rem+env(safe-area-inset-bottom))] cursor-pointer items-center gap-4 border-t bg-background px-4 pb-[env(safe-area-inset-bottom)]"
 		onclick={onBarClick}
 		onwheel={onVolumeWheel}
 		role="presentation"
