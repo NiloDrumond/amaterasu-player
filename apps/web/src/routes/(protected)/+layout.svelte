@@ -40,11 +40,13 @@
 
 <Sidebar.Provider>
 	<AppSidebar
-		class={player.currentTrack ? 'pb-20' : undefined}
+		class={player.currentTrack ? 'pb-[calc(5rem+env(safe-area-inset-bottom))]' : undefined}
 		user={data.user}
 		recentPlaylists={data.recentPlaylists}
 	/>
-	<Sidebar.Inset class={player.currentTrack ? 'pb-20' : undefined}>
+	<Sidebar.Inset
+		class={player.currentTrack ? 'pb-[calc(5rem+env(safe-area-inset-bottom))]' : undefined}
+	>
 		<MobileTopBar />
 		{@render children()}
 	</Sidebar.Inset>

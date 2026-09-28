@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { getPlayer } from '$lib/player/player.svelte';
+	import { setupMediaSession } from '$lib/player/media-session.svelte';
 	import { createVolumeWheelHandler } from '$lib/player/volume-wheel';
 	import { Button } from '$lib/components/ui/button';
 	import { formatMilliseconds } from '$lib/utils/date';
@@ -15,6 +16,8 @@
 	const player = getPlayer();
 	const onVolumeWheel = createVolumeWheelHandler(player);
 	let audioEl = $state<HTMLAudioElement | null>(null);
+
+	setupMediaSession(player, () => audioEl);
 
 	$effect(() => {
 		if (!audioEl) return;
@@ -46,7 +49,7 @@
 
 {#if player.currentTrack}
 	<footer
-		class="fixed inset-x-0 bottom-0 z-50 flex h-20 cursor-pointer items-center gap-4 border-t bg-background px-4"
+		class="fixed inset-x-0 bottom-0 z-50 flex h-20 cursor-pointer items-center gap-4 border-t bg-background px-4 pb-[env(safe-area-inset-bottom)]"
 		onclick={onBarClick}
 		onwheel={onVolumeWheel}
 		role="presentation"
@@ -85,14 +88,34 @@
 					</a>
 				{/if}
 			</div>
-			<FavoriteButton track={player.currentTrack} class="size-8 shrink-0" />
+			<FavoriteButton track={player.currentTrack} class="hidden size-8 shrink-0 md:flex" />
 		</div>
 
-		<div class="flex items-center gap-1">
+		<div class="hidden items-center gap-1 md:flex">
 			<PlayerControls />
 		</div>
 
-		<div class="flex flex-1 items-center justify-end gap-2">
+		<!--
+			Mobile transport: play/pause only. Skip lives in the full-screen view and
+			in the notification shade. `data-no-focus` keeps the footer's click
+			handler from also expanding the player when this button is tapped.
+		-->
+		<Button
+			size="icon"
+			variant="ghost"
+			class="size-11 shrink-0 md:hidden"
+			onclick={() => player.toggle()}
+			aria-label={player.isPlaying ? 'Pause' : 'Play'}
+			data-no-focus
+		>
+			{#if player.isPlaying}
+				<Icons.Pause />
+			{:else}
+				<Icons.Play />
+			{/if}
+		</Button>
+
+		<div class="hidden flex-1 items-center justify-end gap-2 md:flex">
 			<p class="text-xs text-muted-foreground tabular-nums">
 				<span class="w-12 text-right">
 					{formatMilliseconds(player.currentTime * 1000)}
