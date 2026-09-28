@@ -1,5 +1,6 @@
 <script lang="ts">
 	import AppSidebar from '$lib/components/app-sidebar.svelte';
+	import MobileTopBar from '$lib/components/mobile-top-bar.svelte';
 	import PlayerBar from '$lib/components/player/player-bar.svelte';
 	import CommandPalette from '$lib/components/search/command-palette.svelte';
 	import * as Sidebar from '$lib/components/ui/sidebar';
@@ -44,6 +45,7 @@
 		recentPlaylists={data.recentPlaylists}
 	/>
 	<Sidebar.Inset class={player.currentTrack ? 'pb-20' : undefined}>
+		<MobileTopBar />
 		{@render children()}
 	</Sidebar.Inset>
 </Sidebar.Provider>
