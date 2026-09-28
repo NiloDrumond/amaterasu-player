@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { artistsColumns } from '$lib/components/artists/columns.js';
 	import DataTable from '$lib/components/ui/data-table/data-table.svelte';
+	import ArtistMobileRow from '$lib/components/artists/artist-mobile-row.svelte';
 	import ArtistRowContextMenu from '$lib/components/artists/artist-row-context-menu.svelte';
 	import SearchInput from '$lib/components/filters/search-input.svelte';
 	import ShuffleButton from '$lib/components/filters/shuffle-button.svelte';
@@ -76,6 +77,9 @@
 		>
 			{#snippet rowContextMenu({ row, trigger })}
 				<ArtistRowContextMenu id={row.id} {trigger} />
+			{/snippet}
+			{#snippet mobileRow({ row })}
+				<ArtistMobileRow artist={row} />
 			{/snippet}
 		</DataTable>
 	</div>

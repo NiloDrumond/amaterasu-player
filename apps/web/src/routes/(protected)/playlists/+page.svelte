@@ -2,6 +2,7 @@
 	import { goto, invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
 	import DataTable from '$lib/components/ui/data-table/data-table.svelte';
+	import PlaylistMobileRow from '$lib/components/playlists/playlist-mobile-row.svelte';
 	import SearchInput from '$lib/components/filters/search-input.svelte';
 	import ShuffleButton from '$lib/components/filters/shuffle-button.svelte';
 	import { getPlayer } from '$lib/player/player.svelte';
@@ -165,6 +166,9 @@
 		>
 			{#snippet rowContextMenu({ row, trigger })}
 				<PlaylistRowContextMenu id={row.id} onDeleted={() => invalidateAll()} {trigger} />
+			{/snippet}
+			{#snippet mobileRow({ row })}
+				<PlaylistMobileRow playlist={row} />
 			{/snippet}
 		</DataTable>
 	</div>

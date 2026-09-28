@@ -3,6 +3,7 @@
 	import { page } from '$app/state';
 	import { albumsColumns } from '$lib/components/albums/columns.js';
 	import DataTable from '$lib/components/ui/data-table/data-table.svelte';
+	import AlbumMobileRow from '$lib/components/albums/album-mobile-row.svelte';
 	import AlbumRowContextMenu from '$lib/components/albums/album-row-context-menu.svelte';
 	import FilterBar from '$lib/components/filters/filter-bar.svelte';
 	import SearchInput from '$lib/components/filters/search-input.svelte';
@@ -82,6 +83,9 @@
 	>
 		{#snippet rowContextMenu({ row, trigger })}
 			<AlbumRowContextMenu id={row.id} {trigger} />
+		{/snippet}
+		{#snippet mobileRow({ row })}
+			<AlbumMobileRow album={row} />
 		{/snippet}
 	</DataTable>
 </div>
