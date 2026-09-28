@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { goto } from '$app/navigation';
+	import { afterNavigate, goto } from '$app/navigation';
 	import type { CurrentUserResponse } from '$lib/bindings/response/auth/current-user-response';
 	import type { RecentPlaylistResponse } from '$lib/bindings/response/playlist/recent-playlist-response';
 	import * as Sidebar from '$lib/components/ui/sidebar/index.js';
@@ -14,6 +14,18 @@
 	import { encodeFilter } from '$lib/utils/filter-url';
 	import type { FilterNode } from '$lib/bindings/filter/filter-node';
 	import { Icons } from './ui/icons';
+	import { useSidebar } from '$lib/components/ui/sidebar/index.js';
+
+	const sidebar = useSidebar();
+
+	// On a phone the sidebar is an overlay sheet, so leaving it open after a
+	// link is tapped hides the page the user just navigated to. Hooking
+	// navigation rather than each link covers the recent-playlists list and the
+	// command palette too, and needs no click handler on a non-interactive
+	// wrapper. Desktop's persistent sidebar is unaffected.
+	afterNavigate(() => {
+		if (sidebar.isMobile) sidebar.setOpenMobile(false);
+	});
 
 	// Links to the tracks page with the "favorited" filter pre-applied.
 	const FAVORITES_FILTER: FilterNode = {

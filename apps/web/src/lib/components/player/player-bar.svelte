@@ -96,6 +96,15 @@
 		</div>
 
 		<!--
+			Mobile-only favourite. The desktop instance stays in the left group
+			above; this one sits beside the transport where there is room, since
+			the list rows no longer carry one.
+		-->
+		<div class="shrink-0 md:hidden" data-no-focus>
+			<FavoriteButton track={player.currentTrack} class="size-11" />
+		</div>
+
+		<!--
 			Mobile transport: play/pause only. Skip lives in the full-screen view and
 			in the notification shade. `data-no-focus` keeps the footer's click
 			handler from also expanding the player when this button is tapped.

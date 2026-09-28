@@ -23,7 +23,12 @@
 <TagPickerDialog entity="track" entityId={track.id} bind:open={tagsOpen} />
 
 <div class="flex items-center justify-end gap-0.5">
-	<FavoriteButton {track} class="size-11 md:size-8" />
+	<!--
+		Hidden on mobile: in a list row it competed with the title for width and
+		clipped names badly. Favouriting stays reachable from the player bar and
+		the full-screen view, which both carry their own button.
+	-->
+	<FavoriteButton {track} class="hidden size-8 md:flex" />
 	<DropdownMenu.Root>
 		<DropdownMenu.Trigger>
 			{#snippet child({ props })}
