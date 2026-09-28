@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { tracksColumns } from '$lib/components/tracks/columns';
 	import DataTable from '$lib/components/ui/data-table/data-table.svelte';
+	import TrackMobileRow from '$lib/components/tracks/track-mobile-row.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { getPlayer } from '$lib/player/player.svelte';
 	import { formatMilliseconds } from '$lib/utils/date';
@@ -126,6 +127,9 @@
 	>
 		{#snippet groupHeader(disc)}
 			Disc {disc ?? '—'}
+		{/snippet}
+		{#snippet mobileRow({ row })}
+			<TrackMobileRow track={row} />
 		{/snippet}
 	</DataTable>
 </div>

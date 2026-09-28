@@ -2,6 +2,7 @@
 	import { tracksColumns } from '$lib/components/tracks/columns.js';
 	import DataTable from '$lib/components/ui/data-table/data-table.svelte';
 	import TrackRowContextMenu from '$lib/components/tracks/track-row-context-menu.svelte';
+	import TrackMobileRow from '$lib/components/tracks/track-mobile-row.svelte';
 	import FilterBar from '$lib/components/filters/filter-bar.svelte';
 	import SearchInput from '$lib/components/filters/search-input.svelte';
 	import SaveAsDynamicPlaylist from '$lib/components/filters/save-as-dynamic-playlist.svelte';
@@ -110,6 +111,9 @@
 		>
 			{#snippet rowContextMenu({ row, trigger })}
 				<TrackRowContextMenu track={row} {trigger} />
+			{/snippet}
+			{#snippet mobileRow({ row })}
+				<TrackMobileRow track={row} />
 			{/snippet}
 		</DataTable>
 	</div>

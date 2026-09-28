@@ -17,6 +17,7 @@
 	import TrackRowContextMenu from '$lib/components/tracks/track-row-context-menu.svelte';
 	import { tracksColumns } from '$lib/components/tracks/columns.js';
 	import DataTable from '$lib/components/ui/data-table/data-table.svelte';
+	import TrackMobileRow from '$lib/components/tracks/track-mobile-row.svelte';
 	import AudioVisualizer from '$lib/components/player/audio-visualizer.svelte';
 	import AlbumCell from '$lib/components/tracks/album-cell.svelte';
 	import FilterBar from '$lib/components/filters/filter-bar.svelte';
@@ -214,6 +215,9 @@
 		>
 			{#snippet rowContextMenu({ row, trigger })}
 				<TrackRowContextMenu track={row} {trigger} />
+			{/snippet}
+			{#snippet mobileRow({ row })}
+				<TrackMobileRow track={row} />
 			{/snippet}
 		</DataTable>
 	{:else}
