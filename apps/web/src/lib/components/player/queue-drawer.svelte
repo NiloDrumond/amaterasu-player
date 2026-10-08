@@ -62,7 +62,7 @@
 				{#each player.queue as item, i (item.track.id + '-' + i)}
 					{@const track = item.track}
 					<div
-						use:draggable={{ container: i.toString(), dragData: item }}
+						use:draggable={{ container: i.toString(), dragData: item, handle: '.drag-handle' }}
 						use:droppable={{ container: i.toString(), callbacks: { onDrop } }}
 						class={[
 							'flex cursor-pointer items-center gap-2 px-2 py-2 hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
@@ -73,7 +73,12 @@
 						onclick={(e) => onRowClick(e, i)}
 						onkeydown={(e) => onRowKeydown(e, i)}
 					>
-						<Icons.Grip class="hidden size-4 shrink-0 text-muted-foreground md:block" />
+						<div
+							class="drag-handle flex size-11 shrink-0 cursor-grab touch-none items-center justify-center text-muted-foreground active:cursor-grabbing md:size-6"
+							aria-hidden="true"
+						>
+							<Icons.Grip class="size-4" />
+						</div>
 						{#if track.album?.coverUrl}
 							<img src={track.album.coverUrl} alt="" class="size-10 shrink-0 rounded" />
 						{:else}

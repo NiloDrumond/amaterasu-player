@@ -215,6 +215,11 @@ export class PlayerState {
 
 	toggleQueue() {
 		this.queueOpen = !this.queueOpen;
+		// The queue and the full-screen view are mutually exclusive surfaces. On a
+		// phone the queue is only reachable from the full-screen player, so
+		// without this it opened on top of it — leaving the player bar hidden
+		// behind both and the transport unreachable.
+		if (this.queueOpen) this.focusedOpen = false;
 	}
 
 	openFocused() {
