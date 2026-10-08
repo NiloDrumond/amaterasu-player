@@ -36,10 +36,12 @@
 
 {#if player.queueOpen}
 	<aside
-		class="fixed top-0 right-0 bottom-20 z-40 flex w-96 flex-col border-l bg-background"
+		class="fixed top-0 right-0 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-[70] flex w-full flex-col bg-background md:w-96 md:border-l"
 		transition:fly={{ x: 400, duration: 200 }}
 	>
-		<header class="flex h-12 shrink-0 items-center justify-between border-b px-4">
+		<header
+			class="flex h-12 shrink-0 items-center justify-between border-b px-4 pt-[env(safe-area-inset-top)]"
+		>
 			<span class="font-medium">Queue</span>
 			<Button
 				size="icon"
@@ -71,7 +73,7 @@
 						onclick={(e) => onRowClick(e, i)}
 						onkeydown={(e) => onRowKeydown(e, i)}
 					>
-						<Icons.Grip class="size-4 shrink-0 text-muted-foreground" />
+						<Icons.Grip class="hidden size-4 shrink-0 text-muted-foreground md:block" />
 						{#if track.album?.coverUrl}
 							<img src={track.album.coverUrl} alt="" class="size-10 shrink-0 rounded" />
 						{:else}
@@ -84,6 +86,7 @@
 						<Button
 							size="icon"
 							variant="ghost"
+							class="size-11 shrink-0 md:size-8"
 							onclick={() => player.removeAt(i)}
 							aria-label="Remove"
 						>
