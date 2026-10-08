@@ -1,10 +1,19 @@
 <script lang="ts">
+	import type { Snippet } from 'svelte';
 	import type { TrackResponse } from '$lib/bindings/response/track/track-response';
 	import { formatMilliseconds } from '$lib/utils/date';
 	import TrackActions from './track-actions.svelte';
 
-	type Props = { track: TrackResponse };
-	let { track }: Props = $props();
+	type Props = {
+		track: TrackResponse;
+		/**
+		 * Replaces the default track actions menu. A manual playlist passes its
+		 * own so the row offers "remove from playlist" rather than acting on the
+		 * track globally.
+		 */
+		actions?: Snippet;
+	};
+	let { track, actions }: Props = $props();
 
 	// `artist` and `album` are both nullable on TrackResponse, and `coverUrl` is
 	// nullable on the album — a track can legitimately have none of them.
@@ -39,6 +48,10 @@
 	</span>
 
 	<div class="shrink-0" data-no-focus>
-		<TrackActions {track} />
+		{#if actions}
+			{@render actions()}
+		{:else}
+			<TrackActions {track} />
+		{/if}
 	</div>
 </div>

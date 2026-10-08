@@ -52,6 +52,17 @@
 		 * screens opt out.
 		 */
 		mobileRow?: Snippet<[{ row: TData; index: number }]>;
+		/**
+		 * Extra attributes spread onto each row element — including Svelte
+		 * attachments created with `createAttachmentKey()`, which is how a screen
+		 * attaches behaviour this component knows nothing about (manual playlists
+		 * use it for drag-to-reorder).
+		 *
+		 * Applied to both the table row and the mobile list item. An attachment
+		 * that depends on an element the mobile row does not render — a drag
+		 * handle, say — simply never activates there.
+		 */
+		rowProps?: (row: TData) => Record<string | symbol, unknown>;
 	};
 
 	let {
@@ -68,6 +79,7 @@
 		groupBy,
 		groupHeader,
 		mobileRow,
+		rowProps,
 	}: DataTableProps<TData, TValue> = $props();
 
 	const isMobile = new IsMobile();
@@ -199,6 +211,7 @@
 				{#snippet mobileTrigger({ props: triggerProps }: { props: Record<string, unknown> })}
 					<li
 						{...triggerProps}
+						{...rowProps?.(row.original)}
 						data-state={isRowPlaying?.(row.original) ? 'playing' : undefined}
 						class={cn(
 							'group/row data-[state=playing]:bg-accent/40',
@@ -310,6 +323,7 @@
 					{#snippet rowTrigger({ props: triggerProps }: { props: Record<string, unknown> })}
 						<Table.Row
 							{...triggerProps}
+							{...rowProps?.(row.original)}
 							data-state={isRowPlaying?.(row.original)
 								? 'playing'
 								: row.getIsSelected()
