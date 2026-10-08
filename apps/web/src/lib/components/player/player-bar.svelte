@@ -96,33 +96,31 @@
 		</div>
 
 		<!--
-			Mobile-only favourite. The desktop instance stays in the left group
-			above; this one sits beside the transport where there is room, since
-			the list rows no longer carry one.
-		-->
-		<div class="shrink-0 md:hidden" data-no-focus>
-			<FavoriteButton track={player.currentTrack} class="size-11" />
-		</div>
+			Mobile controls, grouped so the footer's `gap-4` applies once — between
+			the track text and this pair — rather than also pushing these two
+			buttons apart. The desktop favourite stays in the left group above;
+			this one is here because the list rows no longer carry one.
 
-		<!--
-			Mobile transport: play/pause only. Skip lives in the full-screen view and
-			in the notification shade. `data-no-focus` keeps the footer's click
-			handler from also expanding the player when this button is tapped.
+			Transport is play/pause only: skip lives in the full-screen view and in
+			the notification shade. `data-no-focus` keeps the footer's click handler
+			from also expanding the player when either button is tapped.
 		-->
-		<Button
-			size="icon"
-			variant="ghost"
-			class="size-11 shrink-0 md:hidden"
-			onclick={() => player.toggle()}
-			aria-label={player.isPlaying ? 'Pause' : 'Play'}
-			data-no-focus
-		>
-			{#if player.isPlaying}
-				<Icons.Pause />
-			{:else}
-				<Icons.Play />
-			{/if}
-		</Button>
+		<div class="flex shrink-0 items-center gap-0.5 md:hidden" data-no-focus>
+			<FavoriteButton track={player.currentTrack} class="size-11" />
+			<Button
+				size="icon"
+				variant="ghost"
+				class="size-11 shrink-0"
+				onclick={() => player.toggle()}
+				aria-label={player.isPlaying ? 'Pause' : 'Play'}
+			>
+				{#if player.isPlaying}
+					<Icons.Pause />
+				{:else}
+					<Icons.Play />
+				{/if}
+			</Button>
+		</div>
 
 		<div class="hidden flex-1 items-center justify-end gap-2 md:flex">
 			<p class="text-xs text-muted-foreground tabular-nums">

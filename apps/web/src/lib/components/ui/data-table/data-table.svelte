@@ -185,7 +185,14 @@
 	const showGroups = $derived(!!groupKeys && new Set(groupKeys).size > 1);
 </script>
 
-<div class="rounded-md border">
+<!--
+	The mobile list goes full-bleed: `-mx-4` cancels the page container's `p-4`,
+	since the rows carry their own padding and paying for both leaves too much
+	whitespace on a narrow screen. Rounded corners and side borders are dropped
+	with it — they read as mistakes butted against the screen edge. Desktop and
+	the admin tables keep the inset card, since `useMobileList` is false for both.
+-->
+<div class={cn('border', useMobileList ? '-mx-4 border-x-0' : 'rounded-md')}>
 	{#if useMobileList}
 		<ul class="divide-y">
 			{#each rows as row (row.id)}
