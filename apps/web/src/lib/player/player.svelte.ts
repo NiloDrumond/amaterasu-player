@@ -224,14 +224,22 @@ export class PlayerState {
 
 	openFocused() {
 		this.focusedOpen = true;
+		// The mirror of toggleQueue's guard above. The drawer renders at a higher
+		// z-index than the full-screen view, so reopening the view underneath an
+		// open queue left a panel covering it and a dead strip along the bottom
+		// where the player bar was hidden behind both.
+		this.queueOpen = false;
 	}
 
 	closeFocused() {
 		this.focusedOpen = false;
 	}
 
+	// Delegates rather than flipping the flag, so the keyboard shortcut that
+	// calls this inherits the mutual exclusion instead of bypassing it.
 	toggleFocused() {
-		this.focusedOpen = !this.focusedOpen;
+		if (this.focusedOpen) this.closeFocused();
+		else this.openFocused();
 	}
 
 	jumpTo(i: number) {
