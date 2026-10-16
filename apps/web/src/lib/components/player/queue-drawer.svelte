@@ -74,7 +74,7 @@
 						onkeydown={(e) => onRowKeydown(e, i)}
 					>
 						<div
-							class="drag-handle flex size-11 shrink-0 cursor-grab touch-none items-center justify-center text-muted-foreground active:cursor-grabbing md:size-6"
+							class="drag-handle flex size-10 shrink-0 cursor-grab touch-none items-center justify-center text-muted-foreground active:cursor-grabbing md:size-6"
 							aria-hidden="true"
 						>
 							<Icons.Grip class="size-4" />
@@ -91,7 +91,7 @@
 						<Button
 							size="icon"
 							variant="ghost"
-							class="size-11 shrink-0 md:size-8"
+							class="size-10 shrink-0 md:size-8"
 							onclick={() => player.removeAt(i)}
 							aria-label="Remove"
 						>
