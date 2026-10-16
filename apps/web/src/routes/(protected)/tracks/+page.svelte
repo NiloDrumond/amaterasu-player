@@ -66,7 +66,7 @@
 	<p>{data.error.message}</p>
 {:else}
 	<div class="flex flex-col gap-3 p-4">
-		<h1 class="tracking-widest uppercase">Tracks</h1>
+		<h1 class="hidden tracking-widest uppercase md:block">Tracks</h1>
 		<FilterBar entity="tracks" {filter} onChange={onFilterChange}>
 			{#snippet leading()}
 				<SearchInput

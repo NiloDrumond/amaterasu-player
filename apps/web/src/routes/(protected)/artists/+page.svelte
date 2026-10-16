@@ -38,7 +38,7 @@
 	<p>{data.error.message}</p>
 {:else}
 	<div class="flex flex-col gap-3 p-4">
-		<h1 class="tracking-widest uppercase">Artists</h1>
+		<h1 class="hidden tracking-widest uppercase md:block">Artists</h1>
 		<div class="flex flex-row flex-wrap items-center gap-2">
 			<SearchInput
 				value={page.url.searchParams.get('q') ?? ''}

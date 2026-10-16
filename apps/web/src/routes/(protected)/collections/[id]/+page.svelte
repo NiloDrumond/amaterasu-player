@@ -12,8 +12,11 @@
 	import { Icons } from '$lib/components/ui/icons';
 	import { toast } from 'svelte-sonner';
 	import type { FilterNode } from '$lib/bindings/filter/filter-node';
+	import DetailHero from '$lib/components/detail-hero.svelte';
+	import { usePageItem } from '$lib/state/page-heading.svelte';
 
 	let { data } = $props();
+	usePageItem(() => data.collection.name);
 
 	// Writable derived: tracks the server filter; `onFilterChange` assigns
 	// optimistically before the round-trip resolves.
@@ -40,23 +43,16 @@
 	}
 </script>
 
-<div class="flex flex-col gap-6 p-6">
-	<div class="flex flex-row items-end gap-6">
-		<div
-			class="flex size-48 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground"
-		>
+<div class="flex flex-col gap-6 p-4 md:p-6">
+	<DetailHero
+		eyebrow="Album Collection"
+		title={data.collection.name}
+		meta={`${String(data.albums.total)} albums`}
+	>
+		{#snippet art()}
 			<Icons.Collection class="size-16 opacity-30" />
-		</div>
-		<div class="flex min-w-0 flex-col gap-1">
-			<p class="text-xs font-medium tracking-widest text-muted-foreground uppercase">
-				Album Collection
-			</p>
-			<h1 class="truncate text-3xl">{data.collection.name}</h1>
-			<p class="text-sm text-muted-foreground">
-				{`${String(data.albums.total)} albums`}
-			</p>
-		</div>
-	</div>
+		{/snippet}
+	</DetailHero>
 
 	<div class="flex flex-col gap-2">
 		<p class="text-xs tracking-widest text-muted-foreground uppercase">Filters</p>

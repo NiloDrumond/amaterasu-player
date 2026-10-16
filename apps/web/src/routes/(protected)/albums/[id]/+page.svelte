@@ -10,8 +10,11 @@
 	import AddToPlaylistDialog from '$lib/components/playlists/add-to-playlist-dialog.svelte';
 	import TagPickerDialog from '$lib/components/tags/tag-picker-dialog.svelte';
 	import { page } from '$app/state';
+	import DetailHero from '$lib/components/detail-hero.svelte';
+	import { usePageItem } from '$lib/state/page-heading.svelte';
 
 	let { data } = $props();
+	usePageItem(() => data.album.title);
 	const player = getPlayer();
 	const isAdmin = $derived(page.data.user?.role === 'admin');
 
@@ -40,24 +43,20 @@
 	const duration = $derived(formatMilliseconds(Number(data.album.totalDurationMs)));
 </script>
 
-<div class="flex flex-col gap-6 p-6">
-	<div class="flex flex-row items-end gap-6">
-		{#if data.album.coverUrl}
-			<img
-				src={data.album.coverUrl}
-				alt={data.album.title}
-				class="size-48 shrink-0 rounded-lg object-cover shadow-lg"
-			/>
-		{:else}
-			<div
-				class="flex size-48 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground"
-			>
+<div class="flex flex-col gap-6 p-4 md:p-6">
+	<DetailHero
+		eyebrow="Album"
+		title={data.album.title}
+		meta={[year, `${String(data.album.trackCount)} tracks`, duration].filter(Boolean).join(' · ')}
+	>
+		{#snippet art()}
+			{#if data.album.coverUrl}
+				<img src={data.album.coverUrl} alt={data.album.title} class="size-full object-cover" />
+			{:else}
 				<Icons.Music class="size-16 opacity-30" />
-			</div>
-		{/if}
-		<div class="flex min-w-0 flex-col gap-1">
-			<p class="text-xs font-medium tracking-widest text-muted-foreground uppercase">Album</p>
-			<h1 class="truncate text-3xl">{data.album.title}</h1>
+			{/if}
+		{/snippet}
+		{#snippet secondary()}
 			{#if data.album.artist}
 				<a
 					href="/artists/{data.album.artist.id}"
@@ -66,11 +65,8 @@
 					{data.album.artist.name}
 				</a>
 			{/if}
-			<p class="text-sm text-muted-foreground">
-				{[year, `${String(data.album.trackCount)} tracks`, duration].filter(Boolean).join(' · ')}
-			</p>
-		</div>
-	</div>
+		{/snippet}
+	</DetailHero>
 
 	<div class="flex flex-row flex-wrap items-center gap-2">
 		<Button onclick={play} class="gap-2">

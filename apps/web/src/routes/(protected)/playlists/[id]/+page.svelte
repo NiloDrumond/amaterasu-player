@@ -24,8 +24,11 @@
 	import SearchInput from '$lib/components/filters/search-input.svelte';
 	import { getTextSearch, setTextSearch } from '$lib/utils/filter-url';
 	import { Icons } from '$lib/components/ui/icons';
+	import DetailHero from '$lib/components/detail-hero.svelte';
+	import { usePageItem } from '$lib/state/page-heading.svelte';
 
 	let { data } = $props();
+	usePageItem(() => data.playlist.name);
 	const player = getPlayer();
 
 	const isDynamic = $derived(data.playlist.playlistType === 'dynamic');
@@ -142,33 +145,25 @@
 	}
 </script>
 
-<div class="flex flex-col gap-6 p-6">
-	<!-- Hero -->
-	<div class="flex flex-row items-end gap-6">
-		<div
-			class="flex size-48 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground"
-		>
+<div class="flex flex-col gap-6 p-4 md:p-6">
+	<DetailHero
+		eyebrow={isDynamic ? 'Dynamic Playlist' : 'Playlist'}
+		title={data.playlist.name}
+		meta={[`${trackCount} tracks`, duration].filter(Boolean).join(' · ')}
+	>
+		{#snippet art()}
 			{#if isDynamic}
 				<Icons.Sparkle class="size-16 opacity-30" />
 			{:else}
 				<Icons.Playlist class="size-16 opacity-30" />
 			{/if}
-		</div>
-		<div class="flex min-w-0 flex-col gap-1">
-			<p class="text-xs font-medium tracking-widest text-muted-foreground uppercase">
-				{isDynamic ? 'Dynamic Playlist' : 'Playlist'}
-			</p>
-			<h1 class="flex items-center gap-2 truncate text-3xl">
-				{#if isDynamic}
-					<Icons.Sparkle class="size-6 shrink-0" />
-				{/if}
-				<span class="truncate">{data.playlist.name}</span>
-			</h1>
-			<p class="text-sm text-muted-foreground">
-				{[`${trackCount} tracks`, duration].filter(Boolean).join(' · ')}
-			</p>
-		</div>
-	</div>
+		{/snippet}
+		{#snippet titleIcon()}
+			{#if isDynamic}
+				<Icons.Sparkle class="size-6 shrink-0" />
+			{/if}
+		{/snippet}
+	</DetailHero>
 
 	{#if isDynamic}
 		<div class="flex flex-col gap-2">

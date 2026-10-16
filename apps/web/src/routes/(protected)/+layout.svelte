@@ -11,9 +11,11 @@
 	} from '$lib/player/player-persistence.svelte';
 	import { usePlayerShortcuts } from '$lib/shortcuts/player-shortcuts.svelte';
 	import { getVolume, initUserPreferences, setVolume } from '$lib/state/user-preferences.svelte';
+	import { setPageHeading } from '$lib/state/page-heading.svelte';
 
 	let { data, children } = $props();
 	const player = setPlayer();
+	setPageHeading();
 	usePlayerShortcuts(player);
 	// svelte-ignore state_referenced_locally
 	initUserPreferences(data.user.preferences);

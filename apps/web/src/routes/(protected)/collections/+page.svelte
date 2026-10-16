@@ -19,7 +19,7 @@
 	<p>{data.error.message}</p>
 {:else}
 	<div class="flex flex-col gap-3 p-4">
-		<h1 class="tracking-widest uppercase">Album Collections</h1>
+		<h1 class="hidden tracking-widest uppercase md:block">Album Collections</h1>
 		{#if data.collections.length === 0}
 			<p class="text-sm text-muted-foreground">
 				No collections yet. Filter the Albums page and click <strong>Save as collection</strong> to create
