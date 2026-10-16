@@ -1,4 +1,5 @@
 import { browser } from '$app/environment';
+import { getApiBase } from '$lib/config';
 import { logger } from './logger';
 
 export type Result<T> =
@@ -22,7 +23,9 @@ export async function api<T>(
 			fetchOptions.body = JSON.stringify(options.body);
 		}
 
-		const res = await fetch(url, fetchOptions);
+		// Callers pass origin-relative paths; the base decides which server
+		// that is. An empty base leaves the path exactly as it was.
+		const res = await fetch(`${getApiBase()}${url}`, fetchOptions);
 
 		if (!res.ok) {
 			let errorMessage: string;

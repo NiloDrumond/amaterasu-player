@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { setApiBase } from '$lib/config';
 import { api } from './api';
 
 function makeFetch(status: number, body: unknown): typeof fetch {
@@ -57,5 +58,32 @@ describe('api', () => {
 		expect(result.data).toBeNull();
 		expect(result.error).toBe('Network error');
 		expect(result.status).toBeNull();
+	});
+
+	it('leaves the request URL alone when the base is empty', async () => {
+		setApiBase('');
+		const mockFetch = vi.fn().mockResolvedValue({
+			ok: true,
+			status: 200,
+			json: () => Promise.resolve(null),
+		}) as unknown as typeof fetch;
+
+		await api(mockFetch, '/api/test');
+
+		expect(mockFetch).toHaveBeenCalledWith('/api/test', {});
+	});
+
+	it('prefixes the configured base onto the request URL', async () => {
+		setApiBase('https://music.example.com');
+		const mockFetch = vi.fn().mockResolvedValue({
+			ok: true,
+			status: 200,
+			json: () => Promise.resolve(null),
+		}) as unknown as typeof fetch;
+
+		await api(mockFetch, '/api/test');
+
+		expect(mockFetch).toHaveBeenCalledWith('https://music.example.com/api/test', {});
+		setApiBase('');
 	});
 });
