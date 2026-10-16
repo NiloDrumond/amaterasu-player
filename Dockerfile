@@ -64,9 +64,6 @@ RUN apt-get update && apt-get install -y \
     libswscale6 \
     && rm -rf /var/lib/apt/lists/*
 
-COPY --from=web-builder /usr/local/bin/bun /usr/local/bin/bun
-RUN ln -s /usr/local/bin/bun /usr/local/bin/bunx
-
 RUN mkdir -p /data /music /run/nginx
 
 COPY --from=rust-builder /app/target/release/amaterasu-server /usr/local/bin/amaterasu-server
@@ -83,7 +80,6 @@ ENV LOG_DIR=/data/logs
 ENV LIBRARY_PATH=/music
 ENV TRUST_PROXY_HEADERS=true
 ENV MUSICBRAINZ_ENABLED=false
-ENV ORIGIN=http://127.0.0.1:3000
 
 EXPOSE 3000
 VOLUME ["/data", "/music"]
