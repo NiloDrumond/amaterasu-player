@@ -6,8 +6,10 @@ exercises the `index.html` fallback.
 
 ## Already verified automatically
 
-These were checked by machine during implementation and do not need a manual
-pass. Everything else below does.
+These were checked by machine during implementation, so they do not need a
+manual pass unless a bullet says otherwise — one of them records a check that
+only held before the app became client-rendered, and still needs confirming in
+a browser. Everything else below needs a manual pass.
 
 - The static bundle builds to `apps/web/build/` as `_app/`, `index.html` and
   `robots.txt`, with no `index.js` server entry.
@@ -132,5 +134,6 @@ you change the Dockerfile, the nginx config or the entrypoint.
 
 - [ ] Two processes, no `bun`.
 - [ ] `/health` returns success.
-- [ ] A deep link returns 200 and renders the route.
+- [ ] A deep link returns 200 and the SPA shell. (That it then *renders* the
+      route is a browser check — see the Routes table's Cold load column.)
 - [ ] `/api/auth/me` returns 401, not 404.
