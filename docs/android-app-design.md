@@ -92,6 +92,71 @@ the native-Kotlin option — rejected on cost during design — is back on the
 table, having been reconsidered before P1–P5 were invested in rather than
 after.
 
+### Outcome — RESOLVED, Capacitor confirmed viable
+
+Run in three rounds: Chromium on Android over the LAN, then a throwaway
+Capacitor shell, then the same shell with a media-session plugin.
+
+**Background playback needs a foreground service, and that is enough.** In a
+plain browser, audio died after 2–3 minutes backgrounded under Android's
+default battery optimisation, and survived only when the browser was manually
+set to Unrestricted. In the Capacitor shell with a foreground service
+(`mediaPlayback` type) holding the process, playback ran 15+ minutes
+backgrounded with the screen off, auto-advancing between tracks, on **default**
+battery settings. Audio focus, the becoming-noisy pause, and queue
+auto-advance all behaved correctly.
+
+**This kills the PWA-only fallback.** Battery policy belongs to the browser, and
+no product can ask users to set their whole browser to Unrestricted. A packaged
+app gets its own policy and, more importantly, the foreground service Android
+actually sanctions for this. The original packaging decision is reinforced, not
+invalidated.
+
+**Android System WebView does NOT surface `navigator.mediaSession` to the OS.**
+Chrome does; the WebView does not. The web Media Session API alone produces no
+lockscreen or notification controls inside a packaged app. This needs a plugin,
+and the plugin landscape matters:
+
+| Plugin | Verdict |
+|---|---|
+| `@jofr/capacitor-media-session` | Abandoned (last publish Aug 2024), and GPL-3.0 |
+| `capacitor-media-session` | Abandoned 2022 |
+| `@capawesome-team/capacitor-media-session` | Maintained, but paid (Insiders) |
+| **`@capgo/capacitor-media-session`** | **Chosen: MPL-2.0, actively maintained, tracks Capacitor majors** |
+
+With that plugin, metadata, artwork, lockscreen and notification transport
+controls and the position scrubber all work. It also fixed a defect seen in the
+browser round: the native session persists across track changes, where the web
+API's notification was torn down and rebuilt every time the `<audio>` `src`
+swapped.
+
+### Findings P5/P6 depend on
+
+- **`setActionHandler` takes two arguments**, `(options, handler)`. A function
+  cannot cross the Capacitor bridge inside a serialized options object — fold
+  the handler in and it is silently dropped, producing a notification with
+  correct metadata and no buttons at all. This cost a debugging round.
+- **`apps/web` needs no native dependency.** The player module feature-detects
+  `window.Capacitor.Plugins.MediaSession` and falls back to
+  `navigator.mediaSession`, so the browser build is untouched. P6 may still
+  prefer the npm package for its types once the SPA is bundled.
+- **`navigator.mediaSession` requires a secure context.** Over plain HTTP on a
+  LAN address it does not exist, so browser-based testing needs Chrome's
+  "Insecure origins treated as secure" flag or the result is a false negative.
+- **Capacitor 8 requires Node >= 22.**
+- Android template targets `compileSdk`/`targetSdk` 36, `minSdk` 24.
+- A dev shell pointed at a LAN address needs `server.cleartext: true`, or the
+  WebView fails silently with a blank screen.
+- The foreground service needs `FOREGROUND_SERVICE`,
+  `FOREGROUND_SERVICE_MEDIA_PLAYBACK` and `POST_NOTIFICATIONS`. Without the
+  notification grant the service has no visible notification, which is exactly
+  what Android kills.
+
+**Still unverified:** iOS (out of scope), and whether the plugin's own service
+makes a separate keep-alive service redundant — the spike ran both deliberately,
+to keep background playback constant while testing media controls. P6 should
+try the plugin alone first.
+
 ## P1 — SPA conversion
 
 Convert the frontend from SSR to a static single-page app.
