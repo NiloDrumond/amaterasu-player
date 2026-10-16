@@ -1,9 +1,9 @@
 import { extractPaginationFromUrl } from '$lib/utils/pagination';
-import type { PageServerLoad } from './$types';
+import type { PageLoad } from './$types';
 import { getArtists } from '$lib/services/artist-service';
 import { error } from '@sveltejs/kit';
 
-export const load: PageServerLoad = async ({ fetch, url }) => {
+export const load: PageLoad = async ({ fetch, url }) => {
 	const { limit, offset, page } = extractPaginationFromUrl(url);
 	const { data: artists, error: errorMessage } = await getArtists(fetch, { limit, offset });
 

@@ -1,5 +1,5 @@
 import { error } from '@sveltejs/kit';
-import type { PageServerLoad } from './$types';
+import type { PageLoad } from './$types';
 import { getArtist, getArtistAlbums, getArtistTracks } from '$lib/services/artist-service';
 import type { AlbumResponse } from '$lib/bindings/response/album/album-response';
 import type { ArtistResponse } from '$lib/bindings/response/artist/artist-response';
@@ -10,7 +10,7 @@ type LoadData = {
 	albums: AlbumResponse[];
 	tracks: TrackResponse[];
 };
-export const load: PageServerLoad = async ({ fetch, params }): Promise<LoadData> => {
+export const load: PageLoad = async ({ fetch, params }): Promise<LoadData> => {
 	const [artistResult, albumsResult, tracksResult] = await Promise.all([
 		getArtist(fetch, params.id),
 		getArtistAlbums(fetch, params.id),

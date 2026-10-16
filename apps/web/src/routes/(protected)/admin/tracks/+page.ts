@@ -1,9 +1,9 @@
 import { extractPaginationFromUrl } from '$lib/utils/pagination';
-import type { PageServerLoad } from './$types';
+import type { PageLoad } from './$types';
 import { getTracks } from '$lib/services/track-service';
 import { error } from '@sveltejs/kit';
 
-export const load: PageServerLoad = async ({ fetch, url }) => {
+export const load: PageLoad = async ({ fetch, url }) => {
 	const { limit, offset, page } = extractPaginationFromUrl(url);
 	const { data: tracks, error: errorMessage } = await getTracks(fetch, { limit, offset });
 

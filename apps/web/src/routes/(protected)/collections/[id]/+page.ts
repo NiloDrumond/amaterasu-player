@@ -1,9 +1,9 @@
 import { error } from '@sveltejs/kit';
 import { extractPaginationFromUrl } from '$lib/utils/pagination';
 import { getCollection, getCollectionAlbums } from '$lib/services/album-collection-service';
-import type { PageServerLoad } from './$types';
+import type { PageLoad } from './$types';
 
-export const load: PageServerLoad = async ({ fetch, params, url }) => {
+export const load: PageLoad = async ({ fetch, params, url }) => {
 	const { limit, offset, page } = extractPaginationFromUrl(url);
 	const [collectionRes, albumsRes] = await Promise.all([
 		getCollection(fetch, params.id),

@@ -1,9 +1,9 @@
 import { extractPaginationFromUrl, extractSortFromUrl } from '$lib/utils/pagination';
-import type { PageServerLoad } from './$types';
+import type { PageLoad } from './$types';
 import { getPlaylists } from '$lib/services/playlist-service';
 import { error } from '@sveltejs/kit';
 
-export const load: PageServerLoad = async ({ fetch, url }) => {
+export const load: PageLoad = async ({ fetch, url }) => {
 	const { limit, offset, page } = extractPaginationFromUrl(url);
 	const { sort, dir, seed } = extractSortFromUrl(url);
 	const q = url.searchParams.get('q');

@@ -1,4 +1,4 @@
-import type { PageServerLoad } from './$types';
+import type { PageLoad } from './$types';
 import { error } from '@sveltejs/kit';
 import { getReviewQueue } from '$lib/services/admin-service';
 import { getReviewQueueMbSuggestions } from '$lib/services/musicbrainz-service';
@@ -6,7 +6,7 @@ import type { MetadataSuggestionResponse } from '$lib/bindings/response/admin/me
 
 const PAGE_SIZE = 20;
 
-export const load: PageServerLoad = async ({ fetch, url }) => {
+export const load: PageLoad = async ({ fetch, url }) => {
 	const offset = Math.max(0, Number(url.searchParams.get('offset') ?? '0') || 0);
 	const { data, error: err } = await getReviewQueue(fetch, { offset, limit: PAGE_SIZE });
 	if (err || !data) error(500, err ?? 'Failed to load review queue');

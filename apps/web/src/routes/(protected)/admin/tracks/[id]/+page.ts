@@ -1,8 +1,8 @@
-import type { PageServerLoad } from './$types';
+import type { PageLoad } from './$types';
 import { error } from '@sveltejs/kit';
 import { getAdminTrack, getAdminAlbum, getAdminArtist } from '$lib/services/admin-service';
 
-export const load: PageServerLoad = async ({ fetch, params }) => {
+export const load: PageLoad = async ({ fetch, params }) => {
 	const { data: track, error: trackErr } = await getAdminTrack(fetch, params.id);
 	if (trackErr || !track) error(404, trackErr ?? 'Track not found');
 

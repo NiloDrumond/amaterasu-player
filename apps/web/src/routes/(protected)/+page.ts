@@ -1,4 +1,4 @@
-import type { PageServerLoad } from './$types';
+import type { PageLoad } from './$types';
 import {
 	getForgottenFavorites,
 	getListenAgain,
@@ -16,7 +16,7 @@ type LoadData = {
 	recentlyAdded: AlbumResponse[];
 };
 
-export const load: PageServerLoad = async ({ fetch }): Promise<LoadData> => {
+export const load: PageLoad = async ({ fetch }): Promise<LoadData> => {
 	const [pinned, listenAgain, forgotten, recentlyAdded] = await Promise.all([
 		getPinnedPlaylists(fetch),
 		getListenAgain(fetch, 20),

@@ -1,9 +1,9 @@
-import type { PageServerLoad } from './$types';
+import type { PageLoad } from './$types';
 import { error } from '@sveltejs/kit';
 import { getAdminAlbum, getAdminArtist } from '$lib/services/admin-service';
 import { getAlbumTracks } from '$lib/services/album-service';
 
-export const load: PageServerLoad = async ({ fetch, params }) => {
+export const load: PageLoad = async ({ fetch, params }) => {
 	const { data: album, error: err } = await getAdminAlbum(fetch, params.id);
 	if (err || !album) error(404, err ?? 'Album not found');
 

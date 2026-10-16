@@ -1,5 +1,5 @@
 import { extractPaginationFromUrl, extractSortFromUrl } from '$lib/utils/pagination';
-import type { PageServerLoad } from './$types';
+import type { PageLoad } from './$types';
 import { getArtists } from '$lib/services/artist-service';
 import type { GetArtistsResponse } from '$lib/bindings/response/artist/get-artists-response';
 import { error } from '@sveltejs/kit';
@@ -15,7 +15,7 @@ type LoadData =
 			error: { status: number; message: string };
 			page: number;
 	  };
-export const load: PageServerLoad = async ({ fetch, url }): Promise<LoadData> => {
+export const load: PageLoad = async ({ fetch, url }): Promise<LoadData> => {
 	const { limit, offset, page } = extractPaginationFromUrl(url);
 	const { sort, dir, seed } = extractSortFromUrl(url);
 	const q = url.searchParams.get('q');
