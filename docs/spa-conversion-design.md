@@ -40,6 +40,16 @@ P1 itself leaves it set to same-origin.
 regression across every route, and a diff that mixes conversion with features
 cannot be reviewed for that.
 
+**The loads convert before the render mode flips.** Universal loads work under
+SSR — they run on the server for the initial render and on the client
+thereafter — so every load can be converted while the app still renders
+server-side, leaving it working throughout. `ssr = false` does not work that
+way: it stops server loads running during render and has their data fetched
+from `__data.json` endpoints a static build does not serve, so flipping first
+would leave every page dataless. `hooks.server.ts` therefore survives until
+the flip, because its cookie forwarding still serves the universal loads'
+server-side fetches during the transition.
+
 ## What the exploration found
 
 Three findings change the plan recorded in `docs/android-app-design.md`, which
@@ -59,8 +69,16 @@ in an app that is JavaScript-only by then anyway.
 as `/api/tracks/{id}/stream`. Making the API base URL configurable at the
 `api()` helper does not touch either: a root-relative URL in an `<img src>`
 resolves against the *app* origin, not the API's. There are 36 such references
-across 19 files. They are harmless while the base is same-origin and break
-every cover and every stream the moment it is not.
+across 15 files, but only 16 are resolution points: 14 `<img src>` bindings,
+the Media Session artwork at `media-session.svelte.ts:93`, and `streamUrl`.
+The rest are prop declarations, destructuring and pass-throughs that carry the
+value without consuming it. They are harmless while the base is same-origin
+and break every cover and every stream the moment it is not.
+
+One `<img>` must be left alone: `mb-suggestion-list.svelte:74` renders
+external MusicBrainz Cover Art Archive URLs, already absolute. That is the
+concrete reason `mediaUrl()` has to pass an absolute URL through untouched
+rather than prefixing blindly.
 
 **The conversion is otherwise unusually clean.** There are no `+server.ts`
 endpoints, no existing universal loads, and all API traffic funnels through a
@@ -169,6 +187,8 @@ exist. The checklist is the test for P1; Playwright is a follow-up.
 | `src/routes/+layout.ts` | `ssr = false`, `prerender = false` |
 | `src/lib/config.ts` | API base (runtime, default `''`), `setApiBase()`, `mediaUrl()` |
 | `src/lib/config.test.ts` | `mediaUrl()` behaviour: empty base, non-empty base, already-absolute input |
+| `src/lib/services/auth-redirect.ts` | `safeRedirect()`, extracted from the login action being deleted so the sanitization has a tested home |
+| `src/lib/services/auth-redirect.test.ts` | Same-site path allowed; absolute and protocol-relative rejected |
 | `docs/spa-conversion-checklist.md` | The per-route verification checklist |
 
 ### Renamed, bodies unchanged
@@ -190,7 +210,8 @@ exist. The checklist is the test for P1; Playwright is a follow-up.
 | `src/lib/player/player.svelte.ts` | `streamUrl` through `mediaUrl()` |
 | `src/app.html` | Minimal inline shell inside the body container, replaced on hydration |
 | `(auth)/login/login-form.svelte` | Drop `use:enhance` for an `onsubmit` calling `signIn()`, keeping the existing `redirectTo` sanitization |
-| 19 files, 36 references | `coverUrl` through `mediaUrl()` |
+| 12 files, 14 `<img src>` bindings | Cover URLs through `mediaUrl()` |
+| `src/lib/player/media-session.svelte.ts:93` | Artwork URL through `mediaUrl()` |
 | `Dockerfile` | Drop the `bun` binary copy, the `bunx` symlink and `ENV ORIGIN`; `/app/build` is now static assets |
 | `infra/docker/nginx.conf` | `location /` serves `root /app/web` with `try_files $uri $uri/ /index.html`; drop `upstream web`, the `$connection_upgrade` map and the SSR-motivated `proxy_buffer_size` bump |
 | `infra/docker/entrypoint.sh` | Drop the Bun process; `wait -n` on two PIDs |
@@ -253,7 +274,7 @@ healthcheck.
 
 **In.** Render-mode change, the 23 load-file renames (20 page loads and the
 three layout guards), the login rewrite, `lib/config.ts` with the base and
-`mediaUrl()`, all 36 cover sites plus `streamUrl`, the cold-start shell,
+`mediaUrl()`, the 16 media-URL resolution points, the cold-start shell,
 Dockerfile, nginx, entrypoint, the checklist, and the correction to
 `docs/android-app-design.md`.
 
@@ -269,5 +290,5 @@ serve from a local store, and P6 needs both plus the configurable base.
 
 P0 is resolved and recorded in `docs/android-app-design.md`. P2 and P3 are
 complete and independent of this work — P2 touched components and routes'
-markup, not their loads, so the two do not overlap beyond the `coverUrl` sites,
-which P1 edits mechanically.
+markup, not their loads, so the two do not overlap beyond the cover-URL
+bindings, which P1 edits mechanically.
