@@ -5,42 +5,35 @@
 	import { formatMilliseconds } from '$lib/utils/date';
 	import { cn } from '$lib/utils';
 	import { useShortcut } from '$lib/shortcuts/shortcuts.svelte';
+	import { IdleTimer } from '$lib/player/idle-timer.svelte';
 	import PlayerControls from './player-controls.svelte';
 	import PlayerVolume from './player-volume.svelte';
 	import PlayerSeek from './player-seek.svelte';
 	import TrackActions from '$lib/components/tracks/track-actions.svelte';
 	import FavoriteButton from '$lib/components/tracks/favorite-button.svelte';
 	import { Button } from '$lib/components/ui/button';
+	import MarqueeText from '$lib/components/ui/marquee-text.svelte';
 	import { Icons } from '$lib/components/ui/icons';
 
 	const player = getPlayer();
 	const onVolumeWheel = createVolumeWheelHandler(player);
 
 	const IDLE_MS = 5000;
-	let idle = $state(false);
-	let timer: ReturnType<typeof setTimeout> | null = null;
-
-	function resetIdle() {
-		idle = false;
-		if (timer) clearTimeout(timer);
-		timer = setTimeout(() => (idle = true), IDLE_MS);
-	}
-
-	function clearIdle() {
-		idle = false;
-		if (timer) {
-			clearTimeout(timer);
-			timer = null;
-		}
-	}
+	// Controls only fade during playback. Paused, the view is something you are
+	// looking at rather than listening to — and the one control you reach for
+	// next is the transport that would have faded out.
+	const idleTimer = new IdleTimer(IDLE_MS, () => player.focusedOpen && player.isPlaying);
+	const idle = $derived(idleTimer.idle);
 
 	$effect(() => {
-		if (!player.focusedOpen) {
-			clearIdle();
+		// Reading both here is what makes pausing bring the controls straight back
+		// rather than leaving them hidden until the next pointer movement.
+		if (!player.focusedOpen || !player.isPlaying) {
+			idleTimer.stop();
 			return;
 		}
-		resetIdle();
-		return () => clearIdle();
+		idleTimer.poke();
+		return () => idleTimer.stop();
 	});
 
 	useShortcut({
@@ -61,8 +54,8 @@
 			'fixed inset-0 z-[60] flex flex-col items-center justify-center gap-4 bg-background p-4 pt-[calc(1rem+env(safe-area-inset-top))] pb-[calc(1rem+env(safe-area-inset-bottom))] md:gap-8 md:p-8 md:pt-8 md:pb-8',
 			idle && 'cursor-none',
 		)}
-		onmousemove={resetIdle}
-		onpointerdown={resetIdle}
+		onmousemove={() => idleTimer.poke()}
+		onpointerdown={() => idleTimer.poke()}
 		onclick={onBackdropClick}
 		onwheel={onVolumeWheel}
 		role="presentation"
@@ -72,7 +65,7 @@
 			size="icon"
 			variant="ghost"
 			class={cn(
-				'absolute top-[calc(1.5rem+env(safe-area-inset-top))] right-6 size-11 transition-opacity duration-500 md:top-6 md:size-8',
+				'absolute top-[calc(1.5rem+env(safe-area-inset-top))] right-6 size-10 transition-opacity duration-500 md:top-6 md:size-8',
 				idle && 'pointer-events-none opacity-0',
 			)}
 			onclick={() => player.closeFocused()}
@@ -93,11 +86,19 @@
 			></div>
 		{/if}
 
-		<div class="flex flex-col items-center gap-1 text-center">
+		<!--
+			`max-w-full` on this column is load-bearing. With `align-items: center`
+			above, its width is shrink-to-fit, whose floor is its min-content size —
+			and nothing inside reduces that below the title's full width. Uncapped it
+			grows past the screen, so the row's own `max-w-full` has nothing smaller
+			to clamp to and the title neither truncates nor scrolls.
+		-->
+		<div class="flex max-w-full flex-col items-center gap-1 text-center">
 			<div class="flex max-w-full min-w-0 items-center gap-2">
-				<span class="min-w-0 truncate text-xl font-semibold md:text-3xl"
-					>{player.currentTrack.title}</span
-				>
+				<MarqueeText
+					text={player.currentTrack.title}
+					class="min-w-0 text-xl font-semibold md:text-3xl"
+				/>
 				<FavoriteButton track={player.currentTrack} class="size-9 shrink-0" />
 			</div>
 			{#if player.currentTrack.artist}

@@ -11,6 +11,7 @@
 	import PlayerSeek from './player-seek.svelte';
 	import TrackActions from '$lib/components/tracks/track-actions.svelte';
 	import FavoriteButton from '$lib/components/tracks/favorite-button.svelte';
+	import MarqueeText from '$lib/components/ui/marquee-text.svelte';
 	import { Icons } from '$lib/components/ui/icons';
 
 	const player = getPlayer();
@@ -77,7 +78,7 @@
 				</a>
 			{/if}
 			<div class="flex min-w-0 flex-col">
-				<span class="truncate font-medium">{player.currentTrack.title}</span>
+				<MarqueeText text={player.currentTrack.title} class="font-medium" />
 				{#if player.currentTrack.artist}
 					<a
 						href="/artists/{player.currentTrack.artist.id}"
@@ -88,7 +89,6 @@
 					</a>
 				{/if}
 			</div>
-			<FavoriteButton track={player.currentTrack} class="hidden size-8 shrink-0 md:flex" />
 		</div>
 
 		<div class="hidden items-center gap-1 md:flex">
@@ -98,19 +98,19 @@
 		<!--
 			Mobile controls, grouped so the footer's `gap-4` applies once — between
 			the track text and this pair — rather than also pushing these two
-			buttons apart. The desktop favourite stays in the left group above;
-			this one is here because the list rows no longer carry one.
+			buttons apart. Mobile-only: on desktop the favourite is the one inside
+			`TrackActions` over on the right, so a second one here was a duplicate.
 
 			Transport is play/pause only: skip lives in the full-screen view and in
 			the notification shade. `data-no-focus` keeps the footer's click handler
 			from also expanding the player when either button is tapped.
 		-->
 		<div class="flex shrink-0 items-center gap-0.5 md:hidden" data-no-focus>
-			<FavoriteButton track={player.currentTrack} class="size-11" />
+			<FavoriteButton track={player.currentTrack} class="size-10" />
 			<Button
 				size="icon"
 				variant="ghost"
-				class="size-11 shrink-0"
+				class="size-10 shrink-0"
 				onclick={() => player.toggle()}
 				aria-label={player.isPlaying ? 'Pause' : 'Play'}
 			>
