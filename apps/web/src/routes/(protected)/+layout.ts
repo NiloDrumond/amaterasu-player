@@ -1,4 +1,4 @@
-import type { LayoutServerLoad } from './$types';
+import type { LayoutLoad } from './$types';
 import { error, redirect } from '@sveltejs/kit';
 import { getCurrentUser } from '$lib/services/auth-service';
 import { getRecentPlaylists } from '$lib/services/playlist-service';
@@ -9,7 +9,7 @@ type LoadData = {
 	user: CurrentUserResponse;
 	recentPlaylists: RecentPlaylistResponse[];
 };
-export const load: LayoutServerLoad = async ({ fetch, url }): Promise<LoadData> => {
+export const load: LayoutLoad = async ({ fetch, url }): Promise<LoadData> => {
 	const { data: user, error: errorMessage, status } = await getCurrentUser(fetch);
 	// Only a genuine 401 means "not logged in" — redirect to the login page.
 	// Any other failure (e.g. a transient 429 from the rate limiter, or a 5xx)
