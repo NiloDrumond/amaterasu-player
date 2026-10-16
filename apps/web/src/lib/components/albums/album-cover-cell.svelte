@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { mediaUrl } from '$lib/config';
 	import { page } from '$app/state';
 	import { getPlayer } from '$lib/player/player.svelte';
 	import AudioVisualizer from '$lib/components/player/audio-visualizer.svelte';
@@ -17,7 +18,7 @@
 
 <a href={`${base}/${id}`} class="flex flex-row items-center gap-2">
 	<span class="relative inline-block size-8 shrink-0">
-		<img class="size-8" src={coverUrl ?? undefined} alt={title} />
+		<img class="size-8" src={mediaUrl(coverUrl)} alt={title} />
 		{#if isPlaying}
 			<span class="absolute inset-0 flex items-center justify-center bg-black/65">
 				<AudioVisualizer class="h-4 w-5" />

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { mediaUrl } from '$lib/config';
 	import { getPlayer } from '$lib/player/player.svelte';
 	import { createVolumeWheelHandler } from '$lib/player/volume-wheel';
 	import { fade } from 'svelte/transition';
@@ -76,7 +77,7 @@
 
 		{#if player.currentTrack.album?.coverUrl}
 			<img
-				src={player.currentTrack.album.coverUrl}
+				src={mediaUrl(player.currentTrack.album.coverUrl)}
 				alt=""
 				class="aspect-square max-h-[60vh] w-auto rounded-lg object-cover shadow-2xl"
 			/>

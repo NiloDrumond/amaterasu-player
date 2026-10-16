@@ -1,3 +1,4 @@
+import { mediaUrl } from '$lib/config';
 import type { PlayerState } from './player.svelte';
 
 /**
@@ -90,7 +91,7 @@ export function setupMediaSession(player: PlayerState, getAudio: () => HTMLAudio
 			return;
 		}
 
-		const cover = track.album?.coverUrl;
+		const cover = mediaUrl(track.album?.coverUrl);
 		// Chrome picks artwork by size, so a single unsized entry is often ignored.
 		const artwork = cover
 			? ['96x96', '256x256', '512x512'].map((sizes) => ({ src: cover, sizes }))

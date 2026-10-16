@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { mediaUrl } from '$lib/config';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import { Field, FieldGroup, FieldLabel } from '$lib/components/ui/field';
@@ -134,7 +135,11 @@
 			title="Click to upload a new cover"
 		>
 			{#if album.coverUrl}
-				<img src={album.coverUrl} alt="cover for {album.title}" class="size-full object-cover" />
+				<img
+					src={mediaUrl(album.coverUrl)}
+					alt="cover for {album.title}"
+					class="size-full object-cover"
+				/>
 			{:else}
 				<span
 					class="flex size-full items-center justify-center text-[10px] font-medium tracking-wide text-muted-foreground uppercase"

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { mediaUrl } from '$lib/config';
 	import { Button } from '$lib/components/ui/button';
 	import TrackEditForm from '$lib/components/admin/track-edit-form.svelte';
 	import AlbumEditForm from '$lib/components/admin/album-edit-form.svelte';
@@ -219,7 +220,7 @@
 					>
 						{#if group.album.coverUrl}
 							<img
-								src={group.album.coverUrl}
+								src={mediaUrl(group.album.coverUrl)}
 								alt="cover for {group.album.title}"
 								class="size-full object-cover"
 							/>

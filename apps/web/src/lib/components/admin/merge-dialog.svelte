@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { mediaUrl } from '$lib/config';
 	import * as Dialog from '$lib/components/ui/dialog/index.js';
 	import { Button } from '$lib/components/ui/button/index.js';
 	import { Input } from '$lib/components/ui/input/index.js';
@@ -294,7 +295,11 @@
 										{#if isCover}
 											{@const url = (target as AdminAlbumResponse).coverUrl}
 											{#if url}
-												<img src={url} alt="" class="h-16 w-16 rounded border object-cover" />
+												<img
+													src={mediaUrl(url)}
+													alt=""
+													class="h-16 w-16 rounded border object-cover"
+												/>
 											{:else}
 												<span class="text-muted-foreground">—</span>
 											{/if}
@@ -315,7 +320,11 @@
 										{#if isCover}
 											{@const url = (source as AdminAlbumResponse | null)?.coverUrl}
 											{#if url}
-												<img src={url} alt="" class="h-16 w-16 rounded border object-cover" />
+												<img
+													src={mediaUrl(url)}
+													alt=""
+													class="h-16 w-16 rounded border object-cover"
+												/>
 											{:else}
 												<span class="text-muted-foreground">—</span>
 											{/if}
@@ -360,7 +369,7 @@
 										? ((source as AdminAlbumResponse | null)?.coverUrl ?? null)
 										: ((target as AdminAlbumResponse).coverUrl ?? null)}
 								{#if url}
-									<img src={url} alt="" class="h-10 w-10 rounded border object-cover" />
+									<img src={mediaUrl(url)} alt="" class="h-10 w-10 rounded border object-cover" />
 								{:else}
 									<span class="font-mono">—</span>
 								{/if}

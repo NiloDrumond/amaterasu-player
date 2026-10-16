@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { mediaUrl } from '$lib/config';
 	import type { Snippet } from 'svelte';
 	import { Icons } from '$lib/components/ui/icons';
 
@@ -26,7 +27,7 @@
 {#snippet inner()}
 	<div class="relative aspect-square w-full overflow-hidden bg-muted">
 		{#if coverUrl}
-			<img src={coverUrl} alt="" loading="lazy" class="size-full object-cover" />
+			<img src={mediaUrl(coverUrl)} alt="" loading="lazy" class="size-full object-cover" />
 		{:else}
 			<div class="flex size-full items-center justify-center text-muted-foreground">
 				<Fallback class="size-10" />

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { mediaUrl } from '$lib/config';
 	import type { AlbumResponse } from '$lib/bindings/response/album/album-response';
 	import AlbumActions from './album-actions.svelte';
 
@@ -13,7 +14,7 @@
 
 <div class="flex items-center gap-3 px-3 py-2">
 	{#if album.coverUrl}
-		<img src={album.coverUrl} alt="" class="size-10 shrink-0 rounded object-cover" />
+		<img src={mediaUrl(album.coverUrl)} alt="" class="size-10 shrink-0 rounded object-cover" />
 	{:else}
 		<div class="size-10 shrink-0 rounded bg-muted"></div>
 	{/if}

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { mediaUrl } from '$lib/config';
 	import { getPlayer } from '$lib/player/player.svelte';
 	import { setupMediaSession } from '$lib/player/media-session.svelte';
 	import { createVolumeWheelHandler } from '$lib/player/volume-wheel';
@@ -74,7 +75,7 @@
 		<div class="flex min-w-0 flex-1 items-center gap-3">
 			{#if player.currentTrack.album?.coverUrl && player.currentTrack.album}
 				<a href="/albums/{player.currentTrack.album.id}" class="shrink-0" data-no-focus>
-					<img src={player.currentTrack.album.coverUrl} class="size-12 rounded" alt="" />
+					<img src={mediaUrl(player.currentTrack.album.coverUrl)} class="size-12 rounded" alt="" />
 				</a>
 			{/if}
 			<div class="flex min-w-0 flex-col">

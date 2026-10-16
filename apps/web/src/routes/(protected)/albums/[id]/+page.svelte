@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { mediaUrl } from '$lib/config';
 	import { tracksColumns } from '$lib/components/tracks/columns';
 	import DataTable from '$lib/components/ui/data-table/data-table.svelte';
 	import TrackMobileRow from '$lib/components/tracks/track-mobile-row.svelte';
@@ -51,7 +52,11 @@
 	>
 		{#snippet art()}
 			{#if data.album.coverUrl}
-				<img src={data.album.coverUrl} alt={data.album.title} class="size-full object-cover" />
+				<img
+					src={mediaUrl(data.album.coverUrl)}
+					alt={data.album.title}
+					class="size-full object-cover"
+				/>
 			{:else}
 				<Icons.Music class="size-16 opacity-30" />
 			{/if}

@@ -1,5 +1,6 @@
 import type { TrackResponse } from '$lib/bindings/response/track/track-response';
 import { scrobbleTrack } from '$lib/services/track-service';
+import { mediaUrl } from '$lib/config';
 import { shuffle } from '$lib/utils/shuffle';
 import { getContext, setContext } from 'svelte';
 
@@ -66,7 +67,7 @@ export class PlayerState {
 	currentTrack = $derived<TrackResponse | null>(this.currentItem?.track ?? null);
 	currentOrigin = $derived<PlaybackContext>(this.currentItem?.origin ?? {});
 	streamUrl = $derived<string | null>(
-		this.currentTrack ? `/api/tracks/${this.currentTrack.id}/stream` : null,
+		this.currentTrack ? mediaUrl(`/api/tracks/${this.currentTrack.id}/stream`) : null,
 	);
 	hasNext = $derived(
 		this.index < this.queue.length - 1 || (this.repeatMode === 'all' && this.queue.length > 0),

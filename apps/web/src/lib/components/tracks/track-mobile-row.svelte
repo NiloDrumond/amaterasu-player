@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { mediaUrl } from '$lib/config';
 	import type { Snippet } from 'svelte';
 	import type { TrackResponse } from '$lib/bindings/response/track/track-response';
 	import { formatMilliseconds } from '$lib/utils/date';
@@ -22,7 +23,11 @@
 
 <div class="flex items-center gap-3 px-3 py-2">
 	{#if track.album?.coverUrl}
-		<img src={track.album.coverUrl} alt="" class="size-10 shrink-0 rounded object-cover" />
+		<img
+			src={mediaUrl(track.album.coverUrl)}
+			alt=""
+			class="size-10 shrink-0 rounded object-cover"
+		/>
 	{:else}
 		<div class="size-10 shrink-0 rounded bg-muted"></div>
 	{/if}

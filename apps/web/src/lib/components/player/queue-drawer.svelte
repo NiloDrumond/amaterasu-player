@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { mediaUrl } from '$lib/config';
 	import { getPlayer } from '$lib/player/player.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { draggable, droppable, type DragDropState } from '@thisux/sveltednd';
@@ -80,7 +81,7 @@
 							<Icons.Grip class="size-4" />
 						</div>
 						{#if track.album?.coverUrl}
-							<img src={track.album.coverUrl} alt="" class="size-10 shrink-0 rounded" />
+							<img src={mediaUrl(track.album.coverUrl)} alt="" class="size-10 shrink-0 rounded" />
 						{:else}
 							<div class="size-10 shrink-0 rounded bg-muted"></div>
 						{/if}
