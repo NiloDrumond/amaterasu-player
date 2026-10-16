@@ -20,8 +20,16 @@ pass. Everything else below does.
 - Hashed assets under `/_app/` serve correctly, so nginx can read `/app/web`.
 - The container runs two processes, `amaterasu-server` and `nginx`. `bun` is not
   installed in the runtime image at all.
-- Signed out, `/`, `/albums` and `/admin` each redirect to
-  `/login?redirectTo=<that path>`, and `/login` itself returns 200.
+- The guard logic builds the right redirect target. Checked at the commit where
+  the guards became universal loads, while the app was still server-rendered:
+  signed out, `/`, `/albums`, `/admin`, `/artists`, `/collections`,
+  `/playlists`, `/tags`, `/tracks`, `/admin/users` and `/search` each returned
+  HTTP 303 with `location: /login?redirectTo=<that path>`, and `/login`
+  returned 200. **This is not a check of the shipped configuration.** The app
+  now renders client-side, so the same redirect happens in the browser and
+  cannot be seen with `curl` — nginx serves the same shell for every path.
+  Confirming it in a browser is the first flow row below, and it has not been
+  done.
 - `safeRedirect` rejects every off-site input it was tested with, including
   `//evil.example`, `https://evil.example/phish`, `/\evil.example`,
   `/\/evil.example` and tab/CR/LF variants, while preserving a legitimate
@@ -30,11 +38,19 @@ pass. Everything else below does.
   errors and 0 warnings and lint clean.
 
 An unknown path is the one place the container and the dev preview differ:
-nginx's `try_files` returns 200 and the SPA shell, and the client router renders
-its own 404, whereas `vite preview` knows the route manifest and returns a 404
-itself. Both are correct; don't read the 200 as a misconfiguration.
+nginx's `try_files` returns 200 and the SPA shell, whereas `vite preview` knows
+the route manifest and returns a 404 itself. The shell is then *expected* to
+render the app's own 404 page — that part is unverified, so confirm it while you
+walk the routes. Either status is correct at the HTTP level; don't read the 200
+as a misconfiguration.
 
 ## Routes
+
+Columns: **Data** — the load returned what the page needs. **Renders** — the
+page draws without an error or an empty state. **Pagination/sort** — the
+controls change the result set and survive a reload. **Covers** — cover art
+images load. **Cold load** — pasting the URL into a fresh tab renders that
+route. Mark each cell `ok`, or write what went wrong.
 
 | Route | Data | Renders | Pagination/sort | Covers | Cold load |
 |---|---|---|---|---|---|
@@ -66,9 +82,11 @@ itself. Both are correct; don't read the 200 as a misconfiguration.
 `/search` and `/admin` had no server load before the conversion, so they
 should be entirely unaffected. They are listed to prove it.
 
-Every row still needs a signed-in pass. The automated checks above confirm each
-route *resolves* and its guard fires, but not that it renders its data — that
-needs credentials, so it is the one thing only you can do.
+Every row still needs a signed-in pass. All the automated checks establish for
+these routes is that the container serves the SPA shell for a cold deep link to
+each of them. Whether the client router then resolves the route, whether its
+guard fires, and whether it renders its data are all unverified — they need a
+browser and credentials, so they are the thing only you can do.
 
 ## Flows
 
@@ -77,10 +95,11 @@ needs credentials, so it is the one thing only you can do.
 - [ ] Login with the right password lands on `redirectTo`.
 - [ ] `/login?redirectTo=//evil.example` then signing in lands on `/`.
 - [ ] Visiting `/login` while signed in redirects to `/`.
-- [ ] A non-admin visiting `/admin` gets 403.
+- [ ] A non-admin visiting `/admin` gets 403 (needs a non-admin account).
 - [ ] Logout returns to `/login`.
-- [ ] **A 429 does not log you out.** Trip the rate limiter by reloading hard
-      and repeatedly; confirm the app shows an error rather than bouncing to
+- [ ] **A 429 does not log you out.** Do this on a non-admin route such as
+      `/albums`; the admin area has a known gap, covered by the next row. Trip
+      the rate limiter by reloading hard and repeatedly; confirm the app shows an error rather than bouncing to
       `/login`. This is the regression that stays invisible until it happens
       to a real user.
 - [ ] **Known gap, admin area only:** `(protected)/admin/+layout.ts` redirects to
@@ -92,6 +111,9 @@ needs credentials, so it is the one thing only you can do.
       where before that branch was only reachable from the server's localhost hop.
       Expect this to fail; it needs its own fix after P1. The sibling guard at
       `(protected)/+layout.ts` handles it correctly and is what the row above tests.
+      To see it: load `/admin` while the API is returning 429 or is stopped.
+      Record the result and tick the box either way — this one does **not**
+      block the merge, it is tracked as a follow-up fix.
 - [ ] Playback: a track streams, and the visualizer animates. The visualizer
       is the tell that the analyser graph survived the `streamUrl` change,
       since `attachAudio()` routes all output through it.
@@ -103,7 +125,10 @@ needs credentials, so it is the one thing only you can do.
 - [ ] The boot placeholder appears and then disappears; no `#boot` element
       remains in the DOM.
 
-## Container
+## Container (spot-check)
+
+All four were verified automatically against a built image; re-run them only if
+you change the Dockerfile, the nginx config or the entrypoint.
 
 - [ ] Two processes, no `bun`.
 - [ ] `/health` returns success.
