@@ -161,10 +161,12 @@ try the plugin alone first.
 
 Convert the frontend from SSR to a static single-page app.
 
-- Each of the 21 `+page.server.ts` files becomes `+page.ts`. Pagination and
+- Twenty of the 21 `+page.server.ts` files become `+page.ts`. Pagination and
   sort already travel through `url.searchParams`
   (`apps/web/src/lib/utils/pagination.ts`), which behaves identically in a
-  universal load.
+  universal load. The 21st, `(auth)/login/+page.server.ts`, is a form action
+  rather than a load: form actions need a server, so it becomes a client-side
+  submit instead of a rename.
 - `ssr = false` and `prerender = false` at the root layout; `adapter-static`
   with `fallback: 'index.html'` replaces `svelte-adapter-bun`.
 - The three `+layout.server.ts` files — `(auth)`, `(protected)` and
@@ -177,7 +179,14 @@ Convert the frontend from SSR to a static single-page app.
   SSR error forwarding to `/api/client-logs` is already duplicated by the
   client-side logger.
 - The API base URL becomes configurable rather than implicitly same-origin, so
-  the packaged app can point at an arbitrary server.
+  the packaged app can point at an arbitrary server. It is a **runtime** value,
+  not a build-time environment variable: the web deployment is always
+  same-origin, and the packaged app's value is whatever address the user
+  enters, which is unknown at build time.
+- The server keeps emitting origin-relative media URLs — it is reachable at
+  more than one address, so it cannot know its own. The client resolves them
+  through `mediaUrl()` at 16 sites: 14 `<img src>` bindings, the Media Session
+  artwork, and the player's `streamUrl`.
 - `Dockerfile` drops the Bun runtime stage and the `bun` binary copy; nginx
   serves the static bundle from `/app/web` with SPA fallback, and
   `infra/docker/entrypoint.sh` no longer starts a Bun process.
@@ -190,6 +199,10 @@ cookie-forwarding workaround — stops existing.
 Mitigation: P1 ships alone, and every route is walked against a per-route
 checklist before merge. This is not unit-testable in any meaningful way; the
 checklist is the test.
+
+Specified in `docs/spa-conversion-design.md`, planned in
+`docs/spa-conversion-plan.md`, verified against
+`docs/spa-conversion-checklist.md`.
 
 ## P2 — Mobile responsive UI
 
