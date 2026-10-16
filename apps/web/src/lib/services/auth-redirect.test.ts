@@ -19,4 +19,17 @@ describe('safeRedirect', () => {
 		// `//evil.example` starts with a slash but is another origin.
 		expect(safeRedirect('//evil.example')).toBe('/');
 	});
+
+	it('rejects a backslash that the URL parser treats as a slash', () => {
+		expect(safeRedirect('/\\evil.example')).toBe('/');
+		expect(safeRedirect('/\\/evil.example')).toBe('/');
+	});
+
+	it('rejects a tab that the URL parser strips', () => {
+		expect(safeRedirect('/\t/evil.example')).toBe('/');
+	});
+
+	it('rejects a bare relative target', () => {
+		expect(safeRedirect('albums/123')).toBe('/');
+	});
 });
