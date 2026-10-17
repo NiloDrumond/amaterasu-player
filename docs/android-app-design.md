@@ -170,8 +170,9 @@ Convert the frontend from SSR to a static single-page app.
 - `ssr = false` and `prerender = false` at the root layout; `adapter-static`
   with `fallback: 'index.html'` replaces `svelte-adapter-bun`.
 - The three `+layout.server.ts` files — `(auth)`, `(protected)` and
-  `(protected)/admin` — collapse into client-side guards, the protected one
-  holding the current user in a store. It must tolerate an unreachable server
+  `(protected)/admin` — collapse into client-side guards (`+layout.ts` files with their bodies unchanged); the
+  protected one returns the current user as layout data rather than holding it
+  in a session store. It must tolerate an unreachable server
   once P5 lands (see *Offline auth*).
 - `apps/web/src/hooks.server.ts` is deleted outright. Its cookie-forwarding and
   `X-Forwarded-*` propagation exist only to serve SSR fetches; with no server
@@ -187,7 +188,8 @@ Convert the frontend from SSR to a static single-page app.
   more than one address, so it cannot know its own. The client resolves them
   through `mediaUrl()` at 16 sites: 14 `<img src>` bindings, the Media Session
   artwork, and the player's `streamUrl`.
-- `Dockerfile` drops the Bun runtime stage and the `bun` binary copy; nginx
+- `Dockerfile` drops the `bun` binary copy into the runtime image (the `oven/bun` builder
+  stage necessarily remains); nginx
   serves the static bundle from `/app/web` with SPA fallback, and
   `infra/docker/entrypoint.sh` no longer starts a Bun process.
 

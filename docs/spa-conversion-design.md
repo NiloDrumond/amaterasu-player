@@ -81,9 +81,16 @@ concrete reason `mediaUrl()` has to pass an absolute URL through untouched
 rather than prefixing blindly.
 
 **The conversion is otherwise unusually clean.** There are no `+server.ts`
-endpoints, no existing universal loads, and all API traffic funnels through a
-single `api()` helper in `lib/services/api.ts` — one chokepoint for the base
-URL, already under test. `extractPaginationFromUrl` and `extractSortFromUrl`
+endpoints, no existing universal loads, and almost all API traffic funnels
+through a single `api()` helper in `lib/services/api.ts` — one chokepoint for
+the base URL, already under test. Four sites bypass it, all correct today and
+three of them predating P1: `(auth)/+layout.ts:5` (`fetch('/api/auth/me')`),
+`(protected)/playlists/+page.svelte:38` (`/api/playlists`),
+`lib/services/admin-service.ts:180` (a multipart cover upload), and
+`lib/services/logger.ts:22,78` plus its `sendBeacon` (`/api/client-logs`,
+deliberately raw so error reporting cannot loop). A later sub-project that
+wires an auth header into `api()` must handle these explicitly or it will
+silently miss them. `extractPaginationFromUrl` and `extractSortFromUrl`
 read only `url.searchParams`, so they behave identically in a universal load.
 And `hooks.client.ts` already registers a `handleError` that reports through
 `logger.captureError`, so deleting the server hook's error-forwarding half

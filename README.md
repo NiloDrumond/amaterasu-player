@@ -161,11 +161,12 @@ MP3, FLAC, WAV, OGG, OGA, Opus, M4A, M4B, AAC, WMA, AIFF, AIF, ALAC
 
 ## Architecture
 
-The container runs three processes behind an internal nginx reverse proxy:
+The container runs two processes:
 
-- **nginx** (port 3000, exposed as 4534) — routes `/api/*` and `/health` to the Rust server, everything else to SvelteKit
+- **nginx** (port 3000, exposed as 4534) — serves the static SPA bundle from disk (unmatched paths fall back to `index.html` for client-side routing) and proxies `/api/*`, `/health` and `/admin/logs` to the Rust server
 - **Rust server** (internal port 8080) — API, audio streaming, library scanning, Grafana proxy
-- **SvelteKit + Bun** (internal port 3001) — server-side rendered frontend
+
+The frontend is a SvelteKit app built to static files; Bun is only a build-stage tool and is not present at runtime.
 
 ## Database
 
