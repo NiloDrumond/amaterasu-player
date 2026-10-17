@@ -8,6 +8,10 @@ export type Result<T> =
 
 type Fetch = typeof fetch;
 
+function httpFallback(res: Response): string {
+	return res.statusText || `HTTP ${res.status}`;
+}
+
 export async function api<T>(
 	fetch: Fetch,
 	url: string,
@@ -31,9 +35,12 @@ export async function api<T>(
 			let errorMessage: string;
 			try {
 				const body = await res.json();
-				errorMessage = typeof body.error === 'string' ? body.error : res.statusText;
+				// `statusText` is empty over HTTP/2 and HTTP/3, which have no
+				// reason phrase — and an empty error string reads as success at
+				// every `if (error)` call site, so never return one.
+				errorMessage = (typeof body.error === 'string' && body.error) || httpFallback(res);
 			} catch {
-				errorMessage = res.statusText;
+				errorMessage = httpFallback(res);
 			}
 
 			// Server-side failures are actionable; client 4xx (auth, validation)

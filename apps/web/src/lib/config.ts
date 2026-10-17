@@ -16,7 +16,7 @@ export function getApiBase(): string {
 export function setApiBase(base: string): void {
 	// Normalise here rather than at every join site, so callers can
 	// concatenate without thinking about it.
-	apiBase = base.replace(/\/$/, '');
+	apiBase = base.trim().replace(/\/+$/, '');
 }
 
 /** Already-resolved URLs: absolute, protocol-relative, or inline data. */

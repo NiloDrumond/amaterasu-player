@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { setApiBase } from '$lib/config';
 import { api } from './api';
 
@@ -12,6 +12,8 @@ function makeFetch(status: number, body: unknown): typeof fetch {
 }
 
 describe('api', () => {
+	afterEach(() => setApiBase(''));
+
 	it('returns data on ok response', async () => {
 		const fetch = makeFetch(200, { id: '1', name: 'Test' });
 		const result = await api<{ id: string; name: string }>(fetch, '/api/test');
@@ -61,7 +63,6 @@ describe('api', () => {
 	});
 
 	it('leaves the request URL alone when the base is empty', async () => {
-		setApiBase('');
 		const mockFetch = vi.fn().mockResolvedValue({
 			ok: true,
 			status: 200,
@@ -84,6 +85,34 @@ describe('api', () => {
 		await api(mockFetch, '/api/test');
 
 		expect(mockFetch).toHaveBeenCalledWith('https://music.example.com/api/test', {});
-		setApiBase('');
+	});
+
+	it('falls back to a status string when statusText is empty, as on HTTP/2', async () => {
+		// HTTP/2 has no reason phrase, so statusText is ''. An empty error
+		// string would read as success at every `if (error)` call site.
+		const mockFetch = vi.fn().mockResolvedValue({
+			ok: false,
+			status: 429,
+			statusText: '',
+			json: () => Promise.reject(new Error('not json')),
+		}) as unknown as typeof fetch;
+
+		const result = await api(mockFetch, '/api/test');
+
+		expect(result.error).toBe('HTTP 429');
+		expect(result.status).toBe(429);
+	});
+
+	it('never returns an empty error string when the body has an empty error field', async () => {
+		const mockFetch = vi.fn().mockResolvedValue({
+			ok: false,
+			status: 500,
+			statusText: '',
+			json: () => Promise.resolve({ error: '' }),
+		}) as unknown as typeof fetch;
+
+		const result = await api(mockFetch, '/api/test');
+
+		expect(result.error).toBe('HTTP 500');
 	});
 });

@@ -18,6 +18,11 @@ describe('getApiBase', () => {
 		setApiBase('https://music.example.com/');
 		expect(getApiBase()).toBe('https://music.example.com');
 	});
+
+	it('trims whitespace and strips any number of trailing slashes', () => {
+		setApiBase('  https://music.example.com//  ');
+		expect(getApiBase()).toBe('https://music.example.com');
+	});
 });
 
 describe('mediaUrl', () => {
