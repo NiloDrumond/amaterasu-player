@@ -7,9 +7,14 @@
 	const offline = $derived(page.error?.offline === true);
 	const connectivity = getConnectivity();
 
-	// Reconnecting recovers without a tap.
+	// Reconnecting recovers without a tap. React to an offline -> online
+	// transition only: a page that mounts while already "online" (LAN up, server
+	// down) must sit still and wait for "Try again", not retry in a loop.
+	let wasOnline = connectivity.online;
 	$effect(() => {
-		if (offline && connectivity.online) void invalidateAll();
+		const online = connectivity.online;
+		if (offline && online && !wasOnline) void invalidateAll();
+		wasOnline = online;
 	});
 </script>
 
