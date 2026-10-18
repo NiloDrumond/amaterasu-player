@@ -371,6 +371,13 @@ solves the easy half of the problem.
 - Media Session API for lockscreen and notification metadata and transport
   controls.
 
+Media Session landed early, with the P0 spike: `apps/web/src/lib/player/media-session.svelte.ts`
+already covers metadata, artwork, position state and transport handlers, with
+the Capacitor bridge and the `navigator.mediaSession` fallback.
+
+Planned in `docs/pwa-shell-plan.md`, verified against
+`docs/pwa-shell-checklist.md`.
+
 ## P5 — Offline store and downloads
 
 ### Two stores, split by data shape
