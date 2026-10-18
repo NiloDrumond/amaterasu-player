@@ -20,6 +20,13 @@ describe('routeFor', () => {
 		expect(route('/admin/logs', 'GET', true)).toBe('bypass');
 	});
 
+	it('matches server-owned prefixes on a / boundary only', () => {
+		// Collapsing the boundary to a bare startsWith would keep every other
+		// test green while bypassing client routes like these.
+		expect(route('/healthcheck.png')).toBe('network');
+		expect(route('/admin/logsomething')).toBe('network');
+	});
+
 	it('bypasses non-GET requests', () => {
 		expect(route('/api/auth/sign-in', 'POST')).toBe('bypass');
 	});

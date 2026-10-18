@@ -63,6 +63,7 @@ function; the rows below cover everything around it.
 - [ ] Playback works and seeking inside a track still works (Range requests reach the server).
 - [ ] `/admin/logs` still renders the proxied Grafana view.
 - [ ] A rate-limited `/admin` reload shows 429 on `/admin` rather than bouncing (the regression Task 4 fixes).
+- [ ] Over plain HTTP on a LAN address (not `localhost`), sign-in, browsing and playback work normally, and the missing worker (no Service workers entry, no install prompt) is the documented secure-context behaviour rather than a surprise.
 - [ ] Media Session metadata is still populated after the worker lands (it is pre-existing; this is a regression check).
 
 ## Defects found during the walkthrough

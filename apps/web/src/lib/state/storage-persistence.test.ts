@@ -25,6 +25,26 @@ describe('requestPersistentStorage', () => {
 		expect(storage.persist).toHaveBeenCalledTimes(1);
 	});
 
+	it('resolves false rather than rejecting when persisted() rejects', async () => {
+		const storage = {
+			persisted: vi.fn(async () => {
+				throw new Error('denied');
+			}),
+			persist: vi.fn(async () => true),
+		};
+		await expect(requestPersistentStorage(storage)).resolves.toBe(false);
+	});
+
+	it('resolves false rather than rejecting when persist() rejects', async () => {
+		const storage = {
+			persisted: vi.fn(async () => false),
+			persist: vi.fn(async () => {
+				throw new Error('denied');
+			}),
+		};
+		await expect(requestPersistentStorage(storage)).resolves.toBe(false);
+	});
+
 	it('returns false when the request is refused', async () => {
 		const storage = fakeStorage(false, false);
 		await expect(requestPersistentStorage(storage)).resolves.toBe(false);

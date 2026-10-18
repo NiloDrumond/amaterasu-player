@@ -13,12 +13,21 @@ const ASSETS = new Set<string>([...build, ...files]);
 sw.addEventListener('install', (event) => {
 	event.waitUntil(
 		(async () => {
-			const cache = await caches.open(CACHE);
-			await cache.addAll([...build, ...files]);
-			// `build` and `files` do not include the SPA fallback document;
-			// without it a cold offline launch has no shell to render.
-			await cache.add(new Request(SHELL, { cache: 'reload' }));
-			await sw.skipWaiting();
+			try {
+				const cache = await caches.open(CACHE);
+				await cache.addAll([...build, ...files]);
+				// `build` and `files` do not include the SPA fallback document;
+				// without it a cold offline launch has no shell to render.
+				await cache.add(new Request(SHELL, { cache: 'reload' }));
+				await sw.skipWaiting();
+			} catch (err) {
+				// A rejected precache leaves the worker uninstalled, so offline
+				// never works and nothing says why. Log it, then rethrow: the
+				// install must still fail closed so the previous worker keeps
+				// serving.
+				console.error('[sw] precache failed; offline support is not installed', err);
+				throw err;
+			}
 		})(),
 	);
 });
@@ -26,17 +35,36 @@ sw.addEventListener('install', (event) => {
 sw.addEventListener('activate', (event) => {
 	event.waitUntil(
 		(async () => {
+			// Only purge this app's own stale shell caches. Cache Storage is
+			// shared across the origin, so deleting every other key would
+			// destroy anything else stored there, such as downloaded audio.
 			for (const key of await caches.keys()) {
-				if (key !== CACHE) await caches.delete(key);
+				if (key !== CACHE && key.startsWith('cache-')) await caches.delete(key);
 			}
 			await sw.clients.claim();
 		})(),
 	);
 });
 
-async function cacheFirst(request: Request): Promise<Response> {
+async function cacheFirst(event: FetchEvent): Promise<Response> {
+	const request = event.request;
 	const cache = await caches.open(CACHE);
-	return (await cache.match(request)) ?? fetch(request);
+	const cached = await cache.match(request);
+	if (cached) return cached;
+	const response = await fetch(request);
+	// Browser storage is evictable and persistence is not requested until P5,
+	// so one evicted precached chunk would break offline for that route until
+	// the next deploy. Repair it on a miss. This is the one deliberate,
+	// narrow exception to "only install writes to the cache": only a 200 of
+	// type `basic` is stored, never a non-ok, opaque or redirect response.
+	// The write is off the response path and its failure is swallowed: under
+	// storage pressure (QuotaExceededError) a failed or slow put must not fail
+	// a request that already has its response, so it degrades to the old
+	// miss -> fetch -> return behaviour.
+	if (response.status === 200 && response.type === 'basic') {
+		event.waitUntil(cache.put(request, response.clone()).catch(() => {}));
+	}
+	return response;
 }
 
 async function networkFirstShell(request: Request): Promise<Response> {
@@ -75,7 +103,7 @@ sw.addEventListener('fetch', (event) => {
 		case 'bypass':
 			return;
 		case 'asset':
-			event.respondWith(cacheFirst(request));
+			event.respondWith(cacheFirst(event));
 			return;
 		case 'navigate':
 			event.respondWith(networkFirstShell(request));

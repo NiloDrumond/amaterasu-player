@@ -22,7 +22,7 @@
 	{#if offline}
 		<p class="text-xl font-semibold">You're offline</p>
 		<p class="max-w-md text-sm text-muted-foreground">
-			Can't reach the server. This page will reload when you're back online.
+			Can't reach the server. Try again once you're connected.
 		</p>
 		<!-- P5: add the Downloads link here. -->
 		<Button variant="outline" size="sm" onclick={() => invalidateAll()}>Try again</Button>

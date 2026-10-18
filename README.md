@@ -137,6 +137,8 @@ The user agent string is required by [MusicBrainz API policy](https://musicbrain
 
 The session cookie's `Secure` flag follows the request scheme automatically: it's set over **HTTPS** (hardened) and omitted over plain **HTTP**, so logging in works on a LAN/localhost over HTTP too. For anything beyond your local network, use HTTPS — a `Secure` cookie over a real domain is what you want.
 
+The installable and offline features (service worker, install prompt) need a secure context: HTTPS or `localhost`. Over plain HTTP on a LAN address the worker never registers, with no error, and the app simply keeps working as a normal web app.
+
 ## Monitoring (optional)
 
 Add Loki + Grafana for structured logging and prebuilt dashboards. The overlay is self-contained — download it plus the two dashboard JSON files into the same folder as your `docker-compose.yml`:

@@ -2,6 +2,7 @@
 	"name": "Amaterasu Player",
 	"short_name": "Amaterasu",
 	"description": "Self-hosted music library and player",
+	"id": "/",
 	"start_url": "/",
 	"scope": "/",
 	"display": "standalone",

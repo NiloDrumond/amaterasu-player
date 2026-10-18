@@ -3,7 +3,10 @@ export type Route = 'bypass' | 'asset' | 'navigate' | 'network';
 /**
  * Paths nginx proxies to the Rust API. The worker must never answer these:
  * `/admin/logs` is a proxied page rather than a client route, and `/api/`
- * carries Range-requested audio. Keep in step with the nginx locations.
+ * carries Range-requested audio. These mirror the nginx locations but are not
+ * identical: nginx matches bare prefixes (`location /health` also matches
+ * `/healthz`), while this matches on a `/` boundary. The worker is deliberately
+ * the stricter side, so it never claims a client route nginx would proxy.
  */
 export const SERVER_OWNED_PREFIXES = ['/api/', '/health', '/admin/logs'] as const;
 

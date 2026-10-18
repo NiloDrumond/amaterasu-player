@@ -64,7 +64,7 @@ line names the test that pins it and the task that owns it.
 
 ## What P4 is not
 
-P5 owns downloads. Two consequences the spec's P4 bullets imply but do not
+P5 owns downloads. Three consequences the spec's P4 bullets imply but do not
 spell out, settled here so no task invents them:
 
 - **`requestPersistentStorage()` ships with no call site.** The spec requests
@@ -73,6 +73,17 @@ spell out, settled here so no task invents them:
 - **The offline state has no Downloads link yet.** The spec's "pointing at
   Downloads" needs a route P5 creates. P4's panel offers a retry and an
   explanation; P5 adds the link in the same component.
+- **The offline state replaces the whole protected layout.**
+  `(protected)/+layout.ts` throws, so SvelteKit renders the root error page and
+  unmounts the sidebar and the player bar with it. That is not a regression:
+  the previous `error(500, …)` did the same. But P4 turns it from an incident
+  into a routine state, and it makes "P5 adds the Downloads link in the same
+  component" a link to a route that cannot render: `/downloads` will live under
+  `(protected)`, whose guard throws offline. A `(protected)/+error.svelte`
+  cannot fix it, because SvelteKit handles a failure in a layout's own `load`
+  at the boundary above that layout. P5 needs the protected guard to resolve
+  offline, with a cached user, and let the page render its own offline state
+  inside the shell, or offline playback from downloads has no shell to play in.
 
 ## File Structure
 
