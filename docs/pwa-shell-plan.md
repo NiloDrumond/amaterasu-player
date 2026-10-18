@@ -55,7 +55,9 @@ line names the test that pins it and the task that owns it.
    `status === null` → `offline` with no connectivity input at all.
 4. **Offline on `/login`.** The `(auth)` guard calls the API too; offline it
    must render the offline state rather than erroring or looping. Pinned by
-   Task 4's `(auth)` guard test.
+   Task 4's classifier test plus Task 7's checklist row for a cold offline
+   `/login` — load functions are not unit tested anywhere in this repo, and
+   P4 is not the place to build that harness.
 5. **Non-GET and proxied paths must bypass the worker.** A cached POST or a
    swallowed `/admin/logs` proxy response is silent breakage. Pinned by Task 3's
    `routeFor` tests for `POST`, `/health` and `/admin/logs`.
@@ -80,7 +82,7 @@ spell out, settled here so no task invents them:
 | `apps/web/src/lib/state/connectivity.test.ts` | Store transitions against a fake source |
 | `apps/web/src/lib/services/auth-guard.ts` | `classifyGuardResult` — the one place a guard failure is interpreted |
 | `apps/web/src/lib/services/auth-guard.test.ts` | 401 / network / 429 / 5xx classification |
-| `apps/web/src/lib/service-worker/strategy.ts` | `routeFor(url, method, isNavigation)` — pure request routing policy |
+| `apps/web/src/lib/service-worker/strategy.ts` | `routeFor(url, method, isNavigation, isPrecached)` — pure request routing policy |
 | `apps/web/src/lib/service-worker/strategy.test.ts` | Bypass, asset, navigate and network cases |
 | `apps/web/src/service-worker.ts` | Install/activate/fetch wiring; owns no policy |
 | `apps/web/src/lib/state/storage-persistence.ts` | `requestPersistentStorage()` |
@@ -142,7 +144,10 @@ Expected: FAIL — module not found.
 Two sources in the same file, picked by `createConnectivitySource()`:
 
 - `browserSource()` — `navigator.onLine`, plus `online`/`offline` window
-  listeners.
+  listeners. It must tolerate a missing `window`/`navigator`: report online
+  and hand back a no-op teardown. Tests run under `environment: 'node'`,
+  where `navigator.onLine` does not exist and `window` does not either, so
+  without the guard the singleton test throws.
 - `capacitorSource()` — returns `null` unless
   `globalThis.Capacitor?.Plugins?.Network` exists. Its `isOnline()` falls back
   to `navigator.onLine` until the first status resolves, because the plugin's
@@ -261,12 +266,25 @@ git commit -m "feat(web): add the web manifest and app icon set"
 - Produces:
   ```ts
   export type Route = 'bypass' | 'asset' | 'navigate' | 'network';
-  export function routeFor(url: URL, method: string, isNavigation: boolean): Route;
+  export function routeFor(
+      url: URL,
+      method: string,
+      isNavigation: boolean,
+      isPrecached: (pathname: string) => boolean,
+  ): Route;
+  ```
+  `isPrecached` is how the policy stays pure: the worker owns the asset list
+  (`$service-worker`'s `build` and `files`), the policy only asks whether a
+  path is in it. A prefix guess would misclassify every file in `static/`.
+  ```ts
   ```
 
 - [ ] **Step 1: Write the failing tests**
 
-`strategy.test.ts`, with `routeFor(new URL(path, 'http://localhost'), method, isNav)`:
+`strategy.test.ts`, with
+`routeFor(new URL(path, 'http://localhost'), method, isNav, precached)` where
+`precached` is a fake backed by a `Set` holding `/_app/immutable/x.js` and
+`/icon-192.png`:
 
 ```ts
 it('bypasses every /api/ request')                  // '/api/tracks/1/stream' → 'bypass'
@@ -289,8 +307,8 @@ Expected: FAIL — module not found.
 - [ ] **Step 3: Implement `routeFor`**
 
 Order matters: non-GET and the three server-owned prefixes (`/api/`,
-`/health`, `/admin/logs`) lose first, then navigations, then the asset
-prefixes, then everything else. Keep the prefixes in one exported constant so
+`/health`, `/admin/logs`) lose first, then navigations, then `isPrecached`,
+then everything else. Keep the prefixes in one exported constant so
 Task 6's nginx locations and this list stay legible side by side.
 
 - [ ] **Step 4: Run the tests to verify they pass**
@@ -310,8 +328,9 @@ Start with the typing preamble SvelteKit documents, or `svelte-check` fails on
 const sw = self as unknown as ServiceWorkerGlobalScope;
 ```
 
-Then, with `build`, `files`, `version`, `base` from `$service-worker` and
-`dev` from `$app/environment`:
+Then, with `build`, `files`, `version` and `base` from `$service-worker`
+(and `import.meta.env.DEV` for the dev guard — plain Vite, so it does not
+depend on `$app/environment` resolving inside a worker bundle):
 
 - `CACHE = \`cache-${version}\``.
 - **install:** `cache.addAll([...build, ...files])`, then explicitly
@@ -321,9 +340,10 @@ Then, with `build`, `files`, `version`, `base` from `$service-worker` and
   Finish with `sw.skipWaiting()`.
 - **activate:** delete every cache key that is not `CACHE`, then
   `sw.clients.claim()`.
-- **fetch:** return immediately when `dev` — in dev Vite serves the assets and
+- **fetch:** return immediately when `import.meta.env.DEV` — in dev Vite serves the assets and
   caching them breaks HMR. Otherwise switch on
-  `routeFor(url, event.request.method, event.request.mode === 'navigate')`:
+  `routeFor(url, event.request.method, event.request.mode === 'navigate', (p) => ASSETS.has(p))`,
+    where `ASSETS` is a `Set` of the precached paths:
   - `bypass` — return without calling `respondWith`.
   - `asset` — cache first, network as fallback.
   - `navigate` — network first; on failure serve the cached `${base}/`. This is
@@ -515,14 +535,11 @@ git commit -m "feat(web): add a persistent-storage request helper"
 - [ ] **Step 1: Add the manifest MIME type**
 
 nginx's bundled `mime.types` has no entry for `.webmanifest`, so it would be
-served as `application/octet-stream`. Inside the `http` block, after the
-`include`:
-
-```nginx
-types {
-    application/manifest+json  webmanifest;
-}
-```
+served as `application/octet-stream`. Set it on the manifest's own location in
+the next step with `default_type application/manifest+json;` rather than a
+second `types` block in `http`: a same-context `types` block risks replacing
+the included map wholesale, which would serve every stylesheet and bundle as
+`application/octet-stream`. One exact-match location cannot.
 
 - [ ] **Step 2: Keep the worker and manifest out of the HTTP cache**
 
@@ -537,6 +554,7 @@ location = /service-worker.js {
 
 location = /manifest.webmanifest {
     root /app/web;
+    default_type application/manifest+json;
     add_header Cache-Control "no-cache";
 }
 ```
@@ -586,6 +604,7 @@ seen in a browser against the built image, not the dev server:
 - [ ] Offline cold launch: with the network off, a fresh tab on `/albums` renders the app and the offline panel, not the browser's error page.
 - [ ] Reconnecting recovers the route without a tap.
 - [ ] "Try again" recovers the route while still offline → stays on the offline panel, no error page.
+- [ ] Offline, a cold load of `/login` renders the sign-in form rather than an error page.
 - [ ] Online, `/login` still signs in, and `/albums` still loads: the worker is not intercepting `/api/`.
 - [ ] Playback works and seeking inside a track still works (Range requests reach the server).
 - [ ] `/admin/logs` still renders the proxied Grafana view.
