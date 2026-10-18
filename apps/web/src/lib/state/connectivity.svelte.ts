@@ -68,22 +68,32 @@ function capacitorSource(): ConnectivitySource | null {
 	// until it resolves we answer from the WebView's own flag.
 	let known: boolean | null = null;
 	// If it rejects we keep falling back: a plugin that cannot report status is
-	// not evidence that we are offline.
-	plugin
+	// not evidence that we are offline. A change event that lands first wins,
+	// since it is newer than the status request.
+	const initial: Promise<boolean | null> = plugin
 		.getStatus()
-		.then((status) => (known = status.connected))
-		.catch(() => {});
+		.then((status) => (known ??= status.connected))
+		.catch(() => null);
 
 	return {
 		isOnline: () => known ?? browserSource().isOnline(),
 		subscribe(onChange) {
+			let stopped = false;
 			const handle = plugin.addListener('networkStatusChange', (status) => {
 				known = status.connected;
 				onChange(status.connected);
 			});
+			// The store has already read isOnline() by now, so a native status that
+			// differs from the WebView's flag has to be pushed once it arrives.
+			void initial.then((connected) => {
+				if (!stopped && connected !== null) onChange(connected);
+			});
 			// The handle arrives asynchronously, so the teardown has to wait for it.
 			// If registering or removing failed there is no listener left to undo.
-			return () => void handle.then((h) => h.remove()).catch(() => {});
+			return () => {
+				stopped = true;
+				void handle.then((h) => h.remove()).catch(() => {});
+			};
 		},
 	};
 }

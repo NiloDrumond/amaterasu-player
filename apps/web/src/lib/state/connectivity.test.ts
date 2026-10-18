@@ -96,6 +96,29 @@ describe('Capacitor connectivity source', () => {
 		expect(new Connectivity(source).online).toBe(false);
 	});
 
+	it('pushes a status that resolves after start() into the store', async () => {
+		let resolve!: (status: Status) => void;
+		installPlugin(() => new Promise<Status>((r) => (resolve = r)));
+		const connectivity = new Connectivity(createConnectivitySource());
+		connectivity.start();
+		expect(connectivity.online).toBe(true);
+
+		resolve({ connected: false });
+		await vi.waitFor(() => expect(connectivity.online).toBe(false));
+	});
+
+	it('does not let a late status overwrite a newer change event', async () => {
+		let resolve!: (status: Status) => void;
+		const fake = installPlugin(() => new Promise<Status>((r) => (resolve = r)));
+		const connectivity = new Connectivity(createConnectivitySource());
+		connectivity.start();
+
+		fake.emit(false);
+		resolve({ connected: true });
+		await new Promise((r) => setTimeout(r, 10));
+		expect(connectivity.online).toBe(false);
+	});
+
 	it('updates on networkStatusChange', () => {
 		const fake = installPlugin(async () => ({ connected: true }));
 		const connectivity = new Connectivity(createConnectivitySource());
