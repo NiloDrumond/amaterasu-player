@@ -30,8 +30,9 @@
 		if (!audioEl) return;
 		// Depend on streamUrl so track switches re-issue play() against the new src;
 		// changing `src` silently pauses the element without firing a pause event.
-		// eslint-disable-next-line @typescript-eslint/no-unused-expressions
-		player.streamUrl;
+		// It is null while the next track resolves, and play() then would restart
+		// the old resource (an ended element plays from the top), so wait for it.
+		if (!player.streamUrl) return;
 		if (player.isPlaying) {
 			audioEl.play().catch(() => {
 				player.isPlaying = false;

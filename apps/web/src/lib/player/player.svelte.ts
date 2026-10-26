@@ -1,8 +1,13 @@
 import type { TrackResponse } from '$lib/bindings/response/track/track-response';
 import { scrobbleTrack } from '$lib/services/track-service';
-import { mediaUrl } from '$lib/config';
+import { getOfflineStorage } from '$lib/offline/offline-storage';
+import {
+	remoteStreamUrl,
+	resolveStreamUrl,
+	type ResolvedUrl,
+} from '$lib/offline/resolve-stream-url';
 import { shuffle } from '$lib/utils/shuffle';
-import { getContext, setContext } from 'svelte';
+import { getContext, onDestroy, setContext } from 'svelte';
 
 export type RepeatMode = 'off' | 'all' | 'one';
 
@@ -37,6 +42,22 @@ const VISUALIZER_BIN_START = 1;
 const VISUALIZER_BIN_END = 20;
 const VISUALIZER_DECAY = 0.85;
 
+export type StreamUrlResolver = (track: TrackResponse) => Promise<ResolvedUrl>;
+
+/**
+ * Reaches for the offline stores inside the call, never at construction, and
+ * falls back to the stream on any error: `PlayerState` is built under node by
+ * the unit tests, where there is no IndexedDB, OPFS or object URL.
+ */
+async function resolveFromOfflineStorage(track: TrackResponse): Promise<ResolvedUrl> {
+	try {
+		const { store, blobs } = getOfflineStorage();
+		return await resolveStreamUrl(track, store, blobs);
+	} catch {
+		return { url: remoteStreamUrl(track.id), isLocal: false };
+	}
+}
+
 function toItems(tracks: TrackResponse[], origin: PlaybackContext): QueueItem[] {
 	return tracks.map((track) => ({ track, origin }));
 }
@@ -62,17 +83,71 @@ export class PlayerState {
 	private analyser: AnalyserNode | null = null;
 	private freqBuffer: Uint8Array<ArrayBuffer> | null = null;
 	private rafId: number | null = null;
+	#resolve: StreamUrlResolver;
+	/** The track `streamUrl` was resolved for, or is resolving for. */
+	#urlTrackId: string | null = null;
+	/** Bumped per track change, so a late resolution can tell it is stale. */
+	#resolution = 0;
+	/** The object URL in `streamUrl`, when it is one this player must revoke. */
+	#ownedUrl: string | null = null;
+
+	constructor(resolve: StreamUrlResolver = resolveFromOfflineStorage) {
+		this.#resolve = resolve;
+	}
 
 	currentItem = $derived<QueueItem | null>(this.queue[this.index] ?? null);
 	currentTrack = $derived<TrackResponse | null>(this.currentItem?.track ?? null);
 	currentOrigin = $derived<PlaybackContext>(this.currentItem?.origin ?? {});
-	streamUrl = $derived<string | null>(
-		this.currentTrack ? mediaUrl(`/api/tracks/${this.currentTrack.id}/stream`) : null,
-	);
+	/**
+	 * Resolved, not derived: local bytes when the track is downloaded, the
+	 * server's stream otherwise. Null while the current track is resolving.
+	 */
+	streamUrl = $state<string | null>(null);
 	hasNext = $derived(
 		this.index < this.queue.length - 1 || (this.repeatMode === 'all' && this.queue.length > 0),
 	);
 	hasPrev = $derived(this.index > 0);
+
+	/**
+	 * Runs after anything that can change the current track. Assigning `src`
+	 * restarts the element, so the URL is assigned once per track change, after
+	 * resolution, and never swapped later.
+	 */
+	async #resolveCurrentUrl() {
+		const track = this.currentTrack;
+		const trackId = track?.id ?? null;
+		// Keyed on the track, not the URL: a local resolution mints a new object
+		// URL every time, so comparing URLs would reassign the same bytes.
+		if (trackId === this.#urlTrackId) return;
+		this.#urlTrackId = trackId;
+		const resolution = ++this.#resolution;
+		this.#releaseUrl();
+		if (!track) return;
+		const resolved = await this.#resolve(track);
+		if (resolution !== this.#resolution) {
+			// The track changed while this one resolved; a newer resolution owns
+			// `streamUrl`. Drop this URL, and free it if it was ours to free.
+			if (resolved.isLocal) URL.revokeObjectURL(resolved.url);
+			return;
+		}
+		this.streamUrl = resolved.url;
+		if (resolved.isLocal) this.#ownedUrl = resolved.url;
+	}
+
+	/** Frees the object URL this player holds. Called when its component unmounts. */
+	destroy() {
+		// Bumping the resolution also drops, and revokes, one still in flight.
+		this.#resolution++;
+		this.#urlTrackId = null;
+		this.#releaseUrl();
+	}
+
+	/** Clears `streamUrl`, revoking it only if this player created it. */
+	#releaseUrl() {
+		if (this.#ownedUrl) URL.revokeObjectURL(this.#ownedUrl);
+		this.#ownedUrl = null;
+		this.streamUrl = null;
+	}
 
 	playQueue(tracks: TrackResponse[], startIndex: number, origin: PlaybackContext = {}) {
 		if (tracks.length === 0) return;
@@ -93,6 +168,7 @@ export class PlayerState {
 		this.isPlaying = true;
 		this.stopAfterCurrent = false;
 		this.resetScrobble();
+		void this.#resolveCurrentUrl();
 	}
 
 	toggle() {
@@ -114,6 +190,7 @@ export class PlayerState {
 		} else {
 			this.isPlaying = false;
 		}
+		void this.#resolveCurrentUrl();
 	}
 
 	prev() {
@@ -123,6 +200,7 @@ export class PlayerState {
 			this.isPlaying = true;
 			this.resetScrobble();
 		}
+		void this.#resolveCurrentUrl();
 	}
 
 	onEnded() {
@@ -161,6 +239,7 @@ export class PlayerState {
 			}
 			this.originalQueue = null;
 		}
+		void this.#resolveCurrentUrl();
 	}
 
 	cycleRepeatMode() {
@@ -188,6 +267,7 @@ export class PlayerState {
 		this.currentTime = 0;
 		this.stopAfterCurrent = false;
 		this.resetScrobble();
+		void this.#resolveCurrentUrl();
 	}
 
 	toggleStopAfterCurrent() {
@@ -249,6 +329,7 @@ export class PlayerState {
 		this.currentTime = 0;
 		this.isPlaying = true;
 		this.resetScrobble();
+		void this.#resolveCurrentUrl();
 	}
 
 	removeAt(i: number) {
@@ -267,6 +348,7 @@ export class PlayerState {
 			this.currentTime = 0;
 			this.resetScrobble();
 		}
+		void this.#resolveCurrentUrl();
 	}
 
 	reorder(from: number, to: number) {
@@ -281,6 +363,7 @@ export class PlayerState {
 			const found = next.findIndex((it) => it.track.id === currentId);
 			if (found !== -1) this.index = found;
 		}
+		void this.#resolveCurrentUrl();
 	}
 
 	playNext(tracks: TrackResponse[], origin: PlaybackContext = {}) {
@@ -288,11 +371,13 @@ export class PlayerState {
 		const insertAt = this.index + 1;
 		const items = toItems(tracks, origin);
 		this.queue = [...this.queue.slice(0, insertAt), ...items, ...this.queue.slice(insertAt)];
+		void this.#resolveCurrentUrl();
 	}
 
 	playLater(tracks: TrackResponse[], origin: PlaybackContext = {}) {
 		if (tracks.length === 0) return;
 		this.queue = [...this.queue, ...toItems(tracks, origin)];
+		void this.#resolveCurrentUrl();
 	}
 
 	/**
@@ -385,7 +470,9 @@ export class PlayerState {
 }
 
 export function setPlayer(): PlayerState {
-	return setContext(PLAYER_KEY, new PlayerState());
+	const player = new PlayerState();
+	onDestroy(() => player.destroy());
+	return setContext(PLAYER_KEY, player);
 }
 
 export function getPlayer(): PlayerState {
