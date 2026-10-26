@@ -1,0 +1,126 @@
+import type { OfflineStore } from './offline-store';
+import type { CoverRecord, DownloadGroupRecord, DownloadRecord } from './records';
+
+export const DB_NAME = 'amaterasu-offline';
+export const DB_VERSION = 1;
+
+const DOWNLOADS = 'downloads';
+const GROUPS = 'download_groups';
+const COVERS = 'covers';
+// Unused until the outbox lands. Created in v1 so that plan ships without a
+// version bump and an upgrade path: the IndexedDB equivalent of a
+// backward-compatible migration.
+const OUTBOX = 'outbox';
+
+function openDatabase(): Promise<IDBDatabase> {
+	return new Promise((resolve, reject) => {
+		const request = indexedDB.open(DB_NAME, DB_VERSION);
+		request.onupgradeneeded = () => {
+			const db = request.result;
+			if (!db.objectStoreNames.contains(DOWNLOADS)) {
+				db.createObjectStore(DOWNLOADS, { keyPath: 'trackId' });
+			}
+			if (!db.objectStoreNames.contains(GROUPS)) {
+				db.createObjectStore(GROUPS, { keyPath: 'id' });
+			}
+			if (!db.objectStoreNames.contains(COVERS)) {
+				db.createObjectStore(COVERS, { keyPath: 'key' });
+			}
+			if (!db.objectStoreNames.contains(OUTBOX)) {
+				db.createObjectStore(OUTBOX, { keyPath: 'id', autoIncrement: true });
+			}
+		};
+		request.onsuccess = () => resolve(request.result);
+		request.onerror = () => reject(request.error);
+		// Another tab holds an older version open. Rejecting beats hanging forever.
+		request.onblocked = () => reject(new Error('The offline database is open in another tab'));
+	});
+}
+
+/**
+ * `OfflineStore` over IndexedDB.
+ *
+ * Browser-only and without a unit test: vitest runs in node, which has no
+ * `indexedDB`, and the repo carries no fake for it. svelte-check proves the
+ * types line up; the offline checklist proves the behaviour.
+ */
+export class IdbOfflineStore implements OfflineStore {
+	#db: Promise<IDBDatabase> | null = null;
+
+	#open(): Promise<IDBDatabase> {
+		// One connection shared by every call, opened on first use. A failed open
+		// is forgotten so the next call can try again.
+		this.#db ??= openDatabase().catch((error) => {
+			this.#db = null;
+			throw error;
+		});
+		return this.#db;
+	}
+
+	/**
+	 * Runs `work` in one transaction and resolves with its request's result once
+	 * the transaction commits, not merely when the request succeeds: a put is
+	 * not durable until `oncomplete`.
+	 */
+	async #run<T>(
+		storeName: string,
+		mode: IDBTransactionMode,
+		work: (store: IDBObjectStore) => IDBRequest<T>,
+	): Promise<T> {
+		const db = await this.#open();
+		return new Promise((resolve, reject) => {
+			const tx = db.transaction(storeName, mode);
+			const request = work(tx.objectStore(storeName));
+			tx.oncomplete = () => resolve(request.result);
+			tx.onerror = () => reject(tx.error);
+			tx.onabort = () => reject(tx.error ?? new Error('Transaction aborted'));
+		});
+	}
+
+	async getDownload(trackId: string): Promise<DownloadRecord | null> {
+		const found = await this.#run<DownloadRecord | undefined>(DOWNLOADS, 'readonly', (s) =>
+			s.get(trackId),
+		);
+		return found ?? null;
+	}
+
+	async putDownload(record: DownloadRecord): Promise<void> {
+		await this.#run(DOWNLOADS, 'readwrite', (s) => s.put(record));
+	}
+
+	async deleteDownload(trackId: string): Promise<void> {
+		await this.#run(DOWNLOADS, 'readwrite', (s) => s.delete(trackId));
+	}
+
+	listDownloads(): Promise<DownloadRecord[]> {
+		return this.#run<DownloadRecord[]>(DOWNLOADS, 'readonly', (s) => s.getAll());
+	}
+
+	async getGroup(id: string): Promise<DownloadGroupRecord | null> {
+		const found = await this.#run<DownloadGroupRecord | undefined>(GROUPS, 'readonly', (s) =>
+			s.get(id),
+		);
+		return found ?? null;
+	}
+
+	async putGroup(group: DownloadGroupRecord): Promise<void> {
+		await this.#run(GROUPS, 'readwrite', (s) => s.put(group));
+	}
+
+	async deleteGroup(id: string): Promise<void> {
+		await this.#run(GROUPS, 'readwrite', (s) => s.delete(id));
+	}
+
+	listGroups(): Promise<DownloadGroupRecord[]> {
+		return this.#run<DownloadGroupRecord[]>(GROUPS, 'readonly', (s) => s.getAll());
+	}
+
+	async getCover(key: string): Promise<Blob | null> {
+		const found = await this.#run<CoverRecord | undefined>(COVERS, 'readonly', (s) => s.get(key));
+		return found?.blob ?? null;
+	}
+
+	async putCover(record: CoverRecord): Promise<void> {
+		await this.#run(COVERS, 'readwrite', (s) => s.put(record));
+	}
+}
