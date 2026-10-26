@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TrackResponse } from '$lib/bindings/response/track/track-response';
-import type { ResolvedUrl } from '$lib/offline/resolve-stream-url';
+import { remoteStreamUrl, type ResolvedUrl } from '$lib/offline/resolve-stream-url';
 import { PlayerState } from './player.svelte';
 
 function track(id: string): TrackResponse {
@@ -48,6 +48,16 @@ describe('PlayerState stream URL', () => {
 		player.playQueue([track('a'), track('b')], 1);
 
 		await vi.waitFor(() => expect(player.streamUrl).toBe('remote:b'));
+	});
+
+	it('streams the track when the resolver rejects', async () => {
+		const player = new PlayerState(async () => {
+			throw new ReferenceError('indexedDB is not defined');
+		});
+
+		player.playQueue([track('a')], 0);
+
+		await vi.waitFor(() => expect(player.streamUrl).toBe(remoteStreamUrl('a')));
 	});
 
 	it('resolving twice for the same track yields one assignment', async () => {

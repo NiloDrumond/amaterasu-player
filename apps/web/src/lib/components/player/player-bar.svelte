@@ -30,11 +30,19 @@
 		if (!audioEl) return;
 		// Depend on streamUrl so track switches re-issue play() against the new src;
 		// changing `src` silently pauses the element without firing a pause event.
-		// It is null while the next track resolves, and play() then would restart
-		// the old resource (an ended element plays from the top), so wait for it.
-		if (!player.streamUrl) return;
+		// It is null while the next track resolves. Removing the attribute alone
+		// leaves the old resource playing (and seekable to 0 by the track change),
+		// so unload it explicitly, then wait for the new URL to play.
+		if (!player.streamUrl) {
+			audioEl.removeAttribute('src');
+			audioEl.load();
+			return;
+		}
 		if (player.isPlaying) {
-			audioEl.play().catch(() => {
+			audioEl.play().catch((error: unknown) => {
+				// AbortError is our own load() or pause() interrupting a pending
+				// play, as on a quick skip; only a refusal to play means stopped.
+				if (error instanceof DOMException && error.name === 'AbortError') return;
 				player.isPlaying = false;
 			});
 		} else {
