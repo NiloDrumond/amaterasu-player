@@ -1,0 +1,21 @@
+import type { CoverRecord, DownloadGroupRecord, DownloadRecord } from './records';
+
+/**
+ * Where offline metadata lives. Consumers take this interface, never an
+ * implementation, so the download queue and the player are tested against
+ * `MemoryOfflineStore` while the browser gets `IdbOfflineStore`.
+ *
+ * Reads of an unknown key resolve `null`, never `undefined`.
+ */
+export interface OfflineStore {
+	getDownload(trackId: string): Promise<DownloadRecord | null>;
+	putDownload(record: DownloadRecord): Promise<void>;
+	deleteDownload(trackId: string): Promise<void>;
+	listDownloads(): Promise<DownloadRecord[]>;
+	getGroup(id: string): Promise<DownloadGroupRecord | null>;
+	putGroup(group: DownloadGroupRecord): Promise<void>;
+	deleteGroup(id: string): Promise<void>;
+	listGroups(): Promise<DownloadGroupRecord[]>;
+	getCover(key: string): Promise<Blob | null>;
+	putCover(record: CoverRecord): Promise<void>;
+}
