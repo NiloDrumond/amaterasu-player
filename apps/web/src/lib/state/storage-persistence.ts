@@ -2,9 +2,8 @@
  * Asks the browser to make this origin's storage persistent, so it is not
  * evicted under disk pressure.
  *
- * No call site yet, on purpose: persistence is requested on the first download,
- * and downloads arrive with P5. P4 ships this helper uncalled so P5 can use it
- * without designing the storage side again.
+ * Called by the download queue right before the first download's first byte,
+ * never at boot: browsers grant persistence on engagement.
  */
 
 /**

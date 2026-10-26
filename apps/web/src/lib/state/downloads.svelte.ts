@@ -1,0 +1,179 @@
+import type { TrackResponse } from '$lib/bindings/response/track/track-response';
+import type { TranscodeProfile } from '$lib/bindings/response/transcode/transcode-profile';
+import { mediaUrl } from '$lib/config';
+import type { BlobStore } from '$lib/offline/blob-store';
+import { getOfflineStorage } from '$lib/offline/offline-storage';
+import type { OfflineStore } from '$lib/offline/offline-store';
+import type { DownloadStatus } from '$lib/offline/records';
+import { requestPersistentStorage } from './storage-persistence';
+
+export type DownloadDeps = {
+	store: OfflineStore;
+	blobs: BlobStore;
+	fetch: typeof fetch;
+	requestPersistence: () => Promise<boolean>;
+};
+
+const MAX_CONCURRENT = 2;
+// Transcode selection is a later plan; the record carries the profile so it
+// can vary without a schema change.
+const PROFILE: TranscodeProfile = 'original';
+
+type Job = { track: TrackResponse; groupId: string | null };
+
+/**
+ * The download queue: fetches tracks to the device, at most two at a time, and
+ * records each one once its bytes have landed.
+ *
+ * Dependencies are injected, as `Connectivity`'s source is, so the queue is
+ * tested against in-memory stores; `getDownloads()` is the only place that
+ * reaches for the real ones.
+ */
+export class Downloads {
+	/** Fraction downloaded, 0..1, per track id. */
+	progress = $state<Record<string, number>>({});
+
+	#statuses = $state<Record<string, DownloadStatus>>({});
+	#deps: DownloadDeps;
+	#pending: Job[] = [];
+	#active = 0;
+	#persistence: Promise<boolean> | null = null;
+
+	constructor(deps: DownloadDeps) {
+		this.#deps = deps;
+		void this.#hydrate();
+	}
+
+	/** Learns what earlier sessions downloaded, so their buttons read `done`. */
+	async #hydrate(): Promise<void> {
+		let records;
+		try {
+			records = await this.#deps.store.listDownloads();
+		} catch {
+			// Unreadable storage leaves every track undownloaded, which is what it is.
+			return;
+		}
+		for (const record of records) {
+			// A status set since construction is newer than what the store held.
+			this.#statuses[record.trackId] ??= record.status;
+		}
+	}
+
+	statusOf(trackId: string): DownloadStatus | null {
+		return this.#statuses[trackId] ?? null;
+	}
+
+	enqueueTrack(track: TrackResponse, groupId?: string): void {
+		const status = this.statusOf(track.id);
+		if (status !== null && status !== 'error') return;
+		this.#statuses[track.id] = 'queued';
+		this.#pending.push({ track, groupId: groupId ?? null });
+		this.#pump();
+	}
+
+	async remove(trackId: string): Promise<void> {
+		const { store, blobs } = this.#deps;
+		const record = await store.getDownload(trackId);
+		await store.deleteDownload(trackId);
+		await blobs.delete(record?.blobKey ?? blobKeyFor(trackId));
+		delete this.#statuses[trackId];
+		delete this.progress[trackId];
+	}
+
+	#pump(): void {
+		while (this.#active < MAX_CONCURRENT) {
+			const job = this.#pending.shift();
+			if (!job) return;
+			this.#active++;
+			void this.#run(job).finally(() => {
+				this.#active--;
+				this.#pump();
+			});
+		}
+	}
+
+	async #run({ track, groupId }: Job): Promise<void> {
+		const { store, blobs, fetch } = this.#deps;
+		const id = track.id;
+		this.#statuses[id] = 'downloading';
+		this.progress[id] = 0;
+
+		try {
+			// Enqueued before #hydrate() had read the store: a track an earlier
+			// session finished is not fetched again.
+			const existing = await store.getDownload(id);
+			if (existing?.status === 'done' && existing.blobKey && (await blobs.has(existing.blobKey))) {
+				this.progress[id] = 1;
+				this.#statuses[id] = 'done';
+				return;
+			}
+
+			// Asked once, right before the first byte rather than at boot: browsers
+			// grant persistence on engagement, and a download is the engagement.
+			// Concurrent first downloads share the one request.
+			await (this.#persistence ??= this.#deps.requestPersistence());
+
+			const response = await fetch(mediaUrl(`/api/tracks/${id}/download?profile=${PROFILE}`));
+			if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
+			const total = Number(response.headers.get('Content-Length')) || 0;
+			const blobKey = blobKeyFor(id);
+			let bytes = 0;
+			await blobs.put(blobKey, response.body, (written) => {
+				bytes = written;
+				if (total > 0) this.progress[id] = Math.min(written / total, 1);
+			});
+
+			// Only now, with every byte stored, does the record say `done`. Written
+			// earlier, an interrupted download would list as available and play a
+			// truncated file.
+			await store.putDownload({
+				trackId: id,
+				status: 'done',
+				profile: PROFILE,
+				bytes,
+				blobKey,
+				groupId,
+				track,
+			});
+			this.progress[id] = 1;
+			this.#statuses[id] = 'done';
+		} catch (error) {
+			// No blob key: the blob store's contract leaves nothing behind a failed
+			// put, and the record must not point at bytes that are not there.
+			await store
+				.putDownload({
+					trackId: id,
+					status: 'error',
+					profile: PROFILE,
+					bytes: 0,
+					blobKey: null,
+					groupId,
+					track,
+					error: error instanceof Error ? error.message : String(error),
+				})
+				.catch(() => {});
+			delete this.progress[id];
+			this.#statuses[id] = 'error';
+		}
+	}
+}
+
+function blobKeyFor(trackId: string): string {
+	return `track:${trackId}`;
+}
+
+let instance: Downloads | null = null;
+
+export function getDownloads(): Downloads {
+	if (!instance) {
+		const { store, blobs } = getOfflineStorage();
+		instance = new Downloads({
+			store,
+			blobs,
+			// Bound: an unbound `fetch` called as a method throws "Illegal invocation".
+			fetch: (...args) => fetch(...args),
+			requestPersistence: () => requestPersistentStorage(),
+		});
+	}
+	return instance;
+}
