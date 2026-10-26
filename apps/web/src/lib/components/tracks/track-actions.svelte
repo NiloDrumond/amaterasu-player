@@ -7,11 +7,16 @@
 	import type { TrackResponse } from '$lib/bindings/response/track/track-response';
 	import TrackActionItems from './track-action-items.svelte';
 	import FavoriteButton from './favorite-button.svelte';
+	import DownloadButton from '$lib/components/offline/download-button.svelte';
+	import { getDownloads } from '$lib/state/downloads.svelte';
+	import { cn } from '$lib/utils';
 
 	let { track }: { track: TrackResponse } = $props();
 
 	let addToPlaylistOpen = $state(false);
 	let tagsOpen = $state(false);
+
+	const downloaded = $derived(getDownloads().statusOf(track.id) !== null);
 </script>
 
 <AddToPlaylistDialog
@@ -29,6 +34,12 @@
 		the full-screen view, which both carry their own button.
 	-->
 	<FavoriteButton {track} class="hidden size-8 md:flex" />
+	<!--
+		Same width trade-off on mobile, so there it only appears once a download
+		exists, to show its progress or that it is done. Starting one on a phone
+		goes through the menu.
+	-->
+	<DownloadButton {track} class={cn('size-8', downloaded ? 'flex' : 'hidden md:flex')} />
 	<DropdownMenu.Root>
 		<DropdownMenu.Trigger>
 			{#snippet child({ props })}

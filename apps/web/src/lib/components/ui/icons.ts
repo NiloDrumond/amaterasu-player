@@ -31,6 +31,9 @@ import FolderPlusIcon from 'phosphor-svelte/lib/FolderPlusIcon';
 import ArrowSquareOutIcon from 'phosphor-svelte/lib/ArrowSquareOutIcon';
 import HeartIcon from 'phosphor-svelte/lib/HeartIcon';
 import PushPinIcon from 'phosphor-svelte/lib/PushPinIcon';
+import DownloadSimpleIcon from 'phosphor-svelte/lib/DownloadSimpleIcon';
+import CheckCircleIcon from 'phosphor-svelte/lib/CheckCircleIcon';
+import WarningCircleIcon from 'phosphor-svelte/lib/WarningCircleIcon';
 
 // Lucide fallbacks (no clean phosphor equivalent)
 import ListStartIcon from '@lucide/svelte/icons/list-start';
@@ -58,6 +61,9 @@ export const Icons = {
 	Sidebar: SidebarIcon,
 	Heart: HeartIcon,
 	Pin: PushPinIcon,
+	Download: DownloadSimpleIcon,
+	Downloaded: CheckCircleIcon,
+	Warning: WarningCircleIcon,
 
 	// Player controls
 	Play: PlayIcon,
