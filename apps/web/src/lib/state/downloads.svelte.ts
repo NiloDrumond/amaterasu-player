@@ -144,21 +144,13 @@ export class Downloads {
 			});
 			this.progress[id] = 1;
 			this.#statuses[id] = 'done';
-		} catch (error) {
-			// No blob key: the blob store's contract leaves nothing behind a failed
-			// put, and the record must not point at bytes that are not there.
-			await store
-				.putDownload({
-					trackId: id,
-					status: 'error',
-					profile: PROFILE,
-					bytes: 0,
-					blobKey: null,
-					groupId,
-					track,
-					error: error instanceof Error ? error.message : String(error),
-				})
-				.catch(() => {});
+		} catch {
+			// A failure leaves no record: the store is the offline library, and holds
+			// only tracks whose bytes are there. The blob store's contract already
+			// left nothing behind the failed put. Deleting also clears a `done` record
+			// whose blob had gone missing, and error records from earlier builds.
+			// The `error` status lives in memory only, enough to offer a retry.
+			await store.deleteDownload(id).catch(() => {});
 			delete this.progress[id];
 			this.#statuses[id] = 'error';
 		}

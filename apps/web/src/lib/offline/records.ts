@@ -16,11 +16,10 @@ export type DownloadRecord = {
 	status: DownloadStatus;
 	profile: TranscodeProfile;
 	bytes: number;
-	/** Null until the bytes land, and on failure. */
+	/** Null until the bytes land. */
 	blobKey: string | null;
 	groupId: string | null;
 	track: TrackResponse;
-	error?: string;
 };
 
 /** A set of tracks downloaded together, keyed `album:{uuid}` or `playlist:{uuid}`. */

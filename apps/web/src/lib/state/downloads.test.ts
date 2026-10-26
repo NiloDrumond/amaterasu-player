@@ -96,10 +96,9 @@ describe('Downloads', () => {
 		downloads.enqueueTrack(track('a'));
 		await vi.waitFor(() => expect(downloads.statusOf('a')).toBe('error'));
 
-		// Never `done`: a record claiming bytes that are not there would list the
-		// track as available and play silence.
-		const failed = await deps.store.getDownload('a');
-		expect(failed).toMatchObject({ status: 'error', blobKey: null });
+		// No record at all: the store is the offline library, and a record claiming
+		// bytes that are not there would list the track as available.
+		expect(await deps.store.getDownload('a')).toBeNull();
 
 		downloads.enqueueTrack(track('a'));
 		await vi.waitFor(() => expect(downloads.statusOf('a')).toBe('done'));
