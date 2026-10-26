@@ -30,11 +30,12 @@ export class OpfsBlobStore implements BlobStore {
 	): Promise<void> {
 		const dir = await this.#directory();
 		const name = fileName(key);
-		const handle = await dir.getFileHandle(name, { create: true });
-		const writable = await handle.createWritable();
-		let written = 0;
 		const reader = body.getReader();
+		let writable: FileSystemWritableFileStream | null = null;
+		let written = 0;
 		try {
+			const handle = await dir.getFileHandle(name, { create: true });
+			writable = await handle.createWritable();
 			for (;;) {
 				const { done, value } = await reader.read();
 				if (done) break;
@@ -46,8 +47,10 @@ export class OpfsBlobStore implements BlobStore {
 		} catch (error) {
 			// `getFileHandle({ create: true })` already left an empty file. Remove it
 			// so a failed write leaves nothing under the key, as the contract says.
-			await writable.abort().catch(() => {});
+			await writable?.abort().catch(() => {});
 			await dir.removeEntry(name).catch(() => {});
+			// Stop pulling the network body we will never store.
+			await reader.cancel(error).catch(() => {});
 			throw error;
 		}
 	}

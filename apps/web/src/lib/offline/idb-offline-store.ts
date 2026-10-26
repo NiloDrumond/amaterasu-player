@@ -30,10 +30,14 @@ function openDatabase(): Promise<IDBDatabase> {
 				db.createObjectStore(OUTBOX, { keyPath: 'id', autoIncrement: true });
 			}
 		};
-		request.onsuccess = () => resolve(request.result);
+		request.onsuccess = () => {
+			const db = request.result;
+			// Step aside when another tab opens a newer version, or that tab's
+			// upgrade stays blocked for as long as this one is open.
+			db.onversionchange = () => db.close();
+			resolve(db);
+		};
 		request.onerror = () => reject(request.error);
-		// Another tab holds an older version open. Rejecting beats hanging forever.
-		request.onblocked = () => reject(new Error('The offline database is open in another tab'));
 	});
 }
 

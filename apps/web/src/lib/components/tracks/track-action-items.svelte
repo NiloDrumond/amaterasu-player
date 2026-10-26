@@ -36,7 +36,7 @@
 	{#if downloadStatus === 'done'}
 		<DropdownMenu.Item onclick={() => downloads.remove(track.id)}>Remove Download</DropdownMenu.Item
 		>
-	{:else if downloadStatus === null || downloadStatus === 'error'}
+	{:else if downloads.canDownload(track.id)}
 		<DropdownMenu.Item onclick={() => downloads.enqueueTrack(track)}>Download</DropdownMenu.Item>
 	{/if}
 	{#if isAdmin}

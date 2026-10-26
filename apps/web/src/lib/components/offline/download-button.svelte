@@ -37,7 +37,7 @@
 	}
 </script>
 
-{#if status === null || status === 'error'}
+{#if downloads.canDownload(track.id)}
 	<Button
 		size="icon"
 		variant="ghost"

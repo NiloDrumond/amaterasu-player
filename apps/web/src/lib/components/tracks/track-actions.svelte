@@ -16,7 +16,8 @@
 	let addToPlaylistOpen = $state(false);
 	let tagsOpen = $state(false);
 
-	const downloaded = $derived(getDownloads().statusOf(track.id) !== null);
+	const downloads = getDownloads();
+	const downloaded = $derived(downloads.statusOf(track.id) !== null);
 </script>
 
 <AddToPlaylistDialog

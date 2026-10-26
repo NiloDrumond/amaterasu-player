@@ -63,9 +63,14 @@ export class Downloads {
 		return this.#statuses[trackId] ?? null;
 	}
 
+	/** Never downloaded, or failed: the states a download can start from. */
+	canDownload(trackId: string): boolean {
+		const status = this.statusOf(trackId);
+		return status === null || status === 'error';
+	}
+
 	enqueueTrack(track: TrackResponse, groupId?: string): void {
-		const status = this.statusOf(track.id);
-		if (status !== null && status !== 'error') return;
+		if (!this.canDownload(track.id)) return;
 		this.#statuses[track.id] = 'queued';
 		this.#pending.push({ track, groupId: groupId ?? null });
 		this.#pump();
@@ -74,8 +79,10 @@ export class Downloads {
 	async remove(trackId: string): Promise<void> {
 		const { store, blobs } = this.#deps;
 		const record = await store.getDownload(trackId);
-		await store.deleteDownload(trackId);
+		// Bytes first: a record left behind by a failed blob delete can be removed
+		// again, but bytes left behind by a deleted record are orphaned for good.
 		await blobs.delete(record?.blobKey ?? blobKeyFor(trackId));
+		await store.deleteDownload(trackId);
 		delete this.#statuses[trackId];
 		delete this.progress[trackId];
 	}
@@ -172,7 +179,7 @@ export function getDownloads(): Downloads {
 			blobs,
 			// Bound: an unbound `fetch` called as a method throws "Illegal invocation".
 			fetch: (...args) => fetch(...args),
-			requestPersistence: () => requestPersistentStorage(),
+			requestPersistence: requestPersistentStorage,
 		});
 	}
 	return instance;
