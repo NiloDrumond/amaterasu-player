@@ -127,8 +127,10 @@ export const tracksColumns: ColumnDef<TrackResponse>[] = [
 	},
 	{
 		id: 'actions',
-		size: 80,
-		maxSize: 80,
+		// Three 32px buttons (favourite, download, menu) plus the cell's padding.
+		// The cell clips overflow, so too narrow hides the favourite button.
+		size: 120,
+		maxSize: 120,
 		enableHiding: false,
 		enableSorting: false,
 		meta: {

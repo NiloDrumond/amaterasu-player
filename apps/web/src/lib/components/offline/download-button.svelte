@@ -59,7 +59,13 @@
 		started it a moment ago.
 	-->
 	<span
-		class={cn('items-center justify-center', status === 'done' && 'text-primary', className)}
+		class={cn(
+			// The Button sizes its icon to 16px; a plain span has to say so itself,
+			// or the icon falls back to 1em and shrinks with the table's text.
+			'shrink-0 items-center justify-center [&_svg]:size-4',
+			status === 'done' && 'text-primary',
+			className,
+		)}
 		role="img"
 		aria-label={label}
 		title={label}
