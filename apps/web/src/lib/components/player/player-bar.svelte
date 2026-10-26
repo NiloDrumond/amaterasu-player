@@ -57,8 +57,19 @@
 		onwheel={onVolumeWheel}
 		role="presentation"
 	>
+		<!--
+			`crossorigin` because attachAudio() routes this element through an
+			analyser, and createMediaElementSource() on a cross-origin element
+			without CORS approval outputs silence instead of throwing: it kills
+			playback, not just the visualizer. Same-origin requests still send
+			credentials under `anonymous`, so the cookie-authenticated stream is
+			unaffected, and `blob:` URLs are same-origin. A cross-origin server
+			(P6) must also send Access-Control-Allow-Origin and put the credential
+			in the URL, since a cookie will not cross origins.
+		-->
 		<audio
 			bind:this={audioEl}
+			crossorigin="anonymous"
 			src={player.streamUrl}
 			bind:currentTime={player.currentTime}
 			bind:duration={player.duration}
