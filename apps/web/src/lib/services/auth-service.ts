@@ -2,6 +2,7 @@ import type { CurrentUserResponse } from '$lib/bindings/response/auth/current-us
 import type { SignInEmailParams } from '$lib/bindings/request/auth/sign-in-email-params';
 import type { UserPreferences } from '$lib/bindings/response/user/user-preferences';
 import { api, type Result } from './api';
+import { clearCachedUser } from './offline-identity';
 
 type Fetch = typeof fetch;
 
@@ -17,6 +18,7 @@ export function signIn(
 }
 
 export function signOut(fetch: Fetch): Promise<Result<void>> {
+	clearCachedUser();
 	return api<void>(fetch, '/api/auth/sign-out', { method: 'POST' });
 }
 
