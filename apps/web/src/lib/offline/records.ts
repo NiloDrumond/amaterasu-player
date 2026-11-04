@@ -26,7 +26,11 @@ export type DownloadRecord = {
 export type DownloadGroupRecord = {
 	id: string;
 	name: string;
-	/** Member tracks in display order. */
+	/**
+	 * Member tracks in display order, and the authority on membership. A
+	 * download's `groupId` only names the group that fetched it, so it stays null
+	 * for a track that was already on the device when its album was enqueued.
+	 */
 	trackIds: string[];
 	coverKey: string | null;
 };

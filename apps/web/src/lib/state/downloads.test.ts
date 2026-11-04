@@ -38,6 +38,16 @@ function audio(chunks = 3): Response {
 	return new Response(body, { headers: { 'Content-Length': String(chunks * 10) } });
 }
 
+/** The track id in a `/api/tracks/{id}/download` URL. */
+function trackIdOf(url: RequestInfo | URL): string {
+	return String(url).match(/\/api\/tracks\/([^/]+)\//)?.[1] ?? '';
+}
+
+/** Lets everything already resolved run, so a test can assert what did not happen. */
+function flush(): Promise<void> {
+	return new Promise((resolve) => setTimeout(resolve));
+}
+
 function setup(overrides: Partial<DownloadDeps> = {}) {
 	const deps = {
 		store: new MemoryOfflineStore(),
@@ -155,5 +165,220 @@ describe('Downloads', () => {
 		expect(await deps.store.getDownload('a')).toBeNull();
 		expect(await deps.blobs.has(blobKey)).toBe(false);
 		expect(downloads.statusOf('a')).toBeNull();
+	});
+
+	it('runs two downloads at once and starts the third when one finishes', async () => {
+		const gates = new Map<string, (response: Response) => void>();
+		const fetchTrack = vi.fn<typeof fetch>(
+			(url) => new Promise((resolve) => gates.set(trackIdOf(url), resolve)),
+		);
+		const { downloads } = setup({ fetch: fetchTrack });
+
+		downloads.enqueueTrack(track('a'));
+		downloads.enqueueTrack(track('b'));
+		downloads.enqueueTrack(track('c'));
+
+		await vi.waitFor(() => expect(gates.size).toBe(2));
+		await flush();
+		expect([...gates.keys()]).toEqual(['a', 'b']);
+		expect(downloads.statusOf('c')).toBe('queued');
+
+		gates.get('a')?.(audio());
+
+		await vi.waitFor(() => expect(gates.has('c')).toBe(true));
+		expect(downloads.statusOf('a')).toBe('done');
+		expect(downloads.statusOf('b')).toBe('downloading');
+	});
+
+	it('marks a 404 as error and still runs the next queued track', async () => {
+		const { downloads } = setup({
+			fetch: vi.fn<typeof fetch>(async (url) =>
+				trackIdOf(url) === 'a' ? new Response('not found', { status: 404 }) : audio(),
+			),
+		});
+
+		downloads.enqueueTrack(track('a'));
+		downloads.enqueueTrack(track('b'));
+		downloads.enqueueTrack(track('c'));
+
+		await vi.waitFor(() => expect(downloads.statusOf('c')).toBe('done'));
+		expect(downloads.statusOf('a')).toBe('error');
+		expect(downloads.statusOf('b')).toBe('done');
+	});
+
+	describe('enqueueAlbum', () => {
+		const COVER = '/api/covers/album.jpg';
+
+		/** Serves audio for tracks and a small image for the cover. */
+		function serving(cover: () => Promise<Response> = async () => new Response('jpeg-bytes')) {
+			return vi.fn<typeof fetch>(async (url) => (String(url) === COVER ? cover() : audio()));
+		}
+
+		function trackFetches(fetchMock: ReturnType<typeof serving>): string[] {
+			return fetchMock.mock.calls.map(([url]) => trackIdOf(url)).filter(Boolean);
+		}
+
+		it('writes a group with every member id, in order, and stores the cover', async () => {
+			const { deps, downloads } = setup({ fetch: serving() });
+
+			downloads.enqueueAlbum('x', 'Blue Train', [track('c'), track('a'), track('b')], COVER);
+
+			await vi.waitFor(async () => {
+				expect((await deps.store.getGroup('album:x'))?.coverKey).toBeTruthy();
+			});
+			const group = await deps.store.getGroup('album:x');
+			expect(group).toMatchObject({ name: 'Blue Train', trackIds: ['c', 'a', 'b'] });
+			const cover = await deps.store.getCover(group?.coverKey ?? '');
+			expect(await cover?.text()).toBe('jpeg-bytes');
+		});
+
+		it('ends every track done, each record naming the group', async () => {
+			const { deps, downloads } = setup({ fetch: serving() });
+
+			downloads.enqueueAlbum('x', 'Blue Train', [track('a'), track('b'), track('c')], null);
+
+			await vi.waitFor(() => expect(downloads.statusOfAll(['a', 'b', 'c'])).toBe('done'));
+			expect((await deps.store.getDownload('b'))?.groupId).toBe('album:x');
+		});
+
+		it('keeps an album with no cover, with no cover fetch', async () => {
+			const fetchMock = serving();
+			const { deps, downloads } = setup({ fetch: fetchMock });
+
+			downloads.enqueueAlbum('x', 'Blue Train', [track('a')], null);
+
+			await vi.waitFor(() => expect(downloads.statusOf('a')).toBe('done'));
+			await vi.waitFor(async () => {
+				expect((await deps.store.getGroup('album:x'))?.coverKey).toBeNull();
+			});
+			expect(fetchMock).toHaveBeenCalledTimes(1);
+		});
+
+		it('still downloads the album when its cover cannot be fetched', async () => {
+			for (const cover of [
+				async () => new Response('gone', { status: 404 }),
+				async () => Promise.reject(new TypeError('network')),
+			]) {
+				const { deps, downloads } = setup({ fetch: serving(cover) });
+
+				downloads.enqueueAlbum('x', 'Blue Train', [track('a')], COVER);
+
+				await vi.waitFor(() => expect(downloads.statusOf('a')).toBe('done'));
+				await vi.waitFor(async () => {
+					expect(await deps.store.getGroup('album:x')).toMatchObject({
+						trackIds: ['a'],
+						coverKey: null,
+					});
+				});
+			}
+		});
+
+		it('records the group without waiting for the cover', async () => {
+			const { deps, downloads } = setup({ fetch: serving(() => new Promise(() => {})) });
+
+			downloads.enqueueAlbum('x', 'Blue Train', [track('a')], COVER);
+
+			await vi.waitFor(() => expect(downloads.statusOf('a')).toBe('done'));
+			await vi.waitFor(async () => {
+				expect(await deps.store.getGroup('album:x')).toMatchObject({
+					trackIds: ['a'],
+					coverKey: null,
+				});
+			});
+		});
+
+		it('does not fetch a track that is already done', async () => {
+			const fetchMock = serving();
+			const { deps, downloads } = setup({ fetch: fetchMock });
+			downloads.enqueueTrack(track('a'));
+			await vi.waitFor(() => expect(downloads.statusOf('a')).toBe('done'));
+
+			downloads.enqueueAlbum('x', 'Blue Train', [track('a'), track('b')], null);
+
+			await vi.waitFor(() => expect(downloads.statusOf('b')).toBe('done'));
+			expect(trackFetches(fetchMock)).toEqual(['a', 'b']);
+			// Already on the device, and still a member of the album.
+			await vi.waitFor(async () => {
+				expect((await deps.store.getGroup('album:x'))?.trackIds).toEqual(['a', 'b']);
+			});
+		});
+
+		it('keeps the stored cover when the album is enqueued again', async () => {
+			const cover = vi
+				.fn<() => Promise<Response>>()
+				.mockResolvedValueOnce(new Response('jpeg-bytes'))
+				.mockRejectedValue(new TypeError('network'));
+			const { deps, downloads } = setup({ fetch: serving(cover) });
+			downloads.enqueueAlbum('x', 'Blue Train', [track('a')], COVER);
+			await vi.waitFor(async () => {
+				expect((await deps.store.getGroup('album:x'))?.coverKey).toBeTruthy();
+			});
+
+			// Enqueued again to retry a failed track, say, with the server gone.
+			downloads.enqueueAlbum('x', 'Blue Train', [track('a'), track('b')], COVER);
+
+			await vi.waitFor(async () => {
+				expect((await deps.store.getGroup('album:x'))?.trackIds).toEqual(['a', 'b']);
+			});
+			const group = await deps.store.getGroup('album:x');
+			expect(await (await deps.store.getCover(group?.coverKey ?? ''))?.text()).toBe('jpeg-bytes');
+			expect(cover).toHaveBeenCalledTimes(1);
+		});
+
+		it('fetches nothing, the cover included, until persistence has been asked', async () => {
+			let grant = (_: boolean) => {};
+			const fetchMock = serving();
+			const requestPersistence = vi.fn(() => new Promise<boolean>((resolve) => (grant = resolve)));
+			const { downloads } = setup({ fetch: fetchMock, requestPersistence });
+
+			downloads.enqueueAlbum('x', 'Blue Train', [track('a')], COVER);
+			await vi.waitFor(() => expect(requestPersistence).toHaveBeenCalled());
+			await flush();
+
+			expect(fetchMock).not.toHaveBeenCalled();
+
+			grant(true);
+			await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledWith(COVER));
+			expect(requestPersistence).toHaveBeenCalledTimes(1);
+		});
+	});
+
+	describe('statusOfAll', () => {
+		it('reads nothing downloaded as null, as it does for no tracks at all', () => {
+			const { downloads } = setup();
+
+			expect(downloads.statusOfAll(['a', 'b'])).toBeNull();
+			expect(downloads.statusOfAll([])).toBeNull();
+		});
+
+		it('reads every track done as done, and any left over as null', async () => {
+			const { downloads } = setup();
+			downloads.enqueueTrack(track('a'));
+			await vi.waitFor(() => expect(downloads.statusOf('a')).toBe('done'));
+
+			expect(downloads.statusOfAll(['a'])).toBe('done');
+			// Partly downloaded: the rest can still be started.
+			expect(downloads.statusOfAll(['a', 'b'])).toBeNull();
+		});
+
+		it('reads downloading while any track is still running, over a failure', async () => {
+			let release = (_: Response) => {};
+			const { downloads } = setup({
+				fetch: vi.fn<typeof fetch>((url) =>
+					trackIdOf(url) === 'a'
+						? Promise.resolve(new Response('not found', { status: 404 }))
+						: new Promise((resolve) => (release = resolve)),
+				),
+			});
+			downloads.enqueueTrack(track('a'));
+			downloads.enqueueTrack(track('b'));
+
+			await vi.waitFor(() => expect(downloads.statusOf('a')).toBe('error'));
+			expect(downloads.statusOfAll(['a', 'b'])).toBe('downloading');
+
+			release(audio());
+			await vi.waitFor(() => expect(downloads.statusOf('b')).toBe('done'));
+			expect(downloads.statusOfAll(['a', 'b'])).toBe('error');
+		});
 	});
 });

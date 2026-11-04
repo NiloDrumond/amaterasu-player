@@ -69,11 +69,40 @@ export class Downloads {
 		return status === null || status === 'error';
 	}
 
+	/**
+	 * What a set of tracks adds up to: `downloading` while any is unfinished,
+	 * then `error` if any failed, `done` once all are, and `null` when some are
+	 * still to start.
+	 */
+	statusOfAll(trackIds: string[]): DownloadStatus | null {
+		const statuses = trackIds.map((id) => this.statusOf(id));
+		if (statuses.includes('queued') || statuses.includes('downloading')) return 'downloading';
+		if (statuses.includes('error')) return 'error';
+		if (statuses.length === 0 || statuses.includes(null)) return null;
+		return 'done';
+	}
+
 	enqueueTrack(track: TrackResponse, groupId?: string): void {
 		if (!this.canDownload(track.id)) return;
 		this.#statuses[track.id] = 'queued';
 		this.#pending.push({ track, groupId: groupId ?? null });
 		this.#pump();
+	}
+
+	/**
+	 * Downloads every track of an album and records them as a group. Tracks
+	 * already on the device are not fetched again, but stay members of the group.
+	 */
+	enqueueAlbum(
+		albumId: string,
+		name: string,
+		tracks: TrackResponse[],
+		coverUrl: string | null,
+	): void {
+		const groupId = `album:${albumId}`;
+		const trackIds = tracks.map((track) => track.id);
+		for (const track of tracks) this.enqueueTrack(track, groupId);
+		void this.#saveGroup(groupId, name, trackIds, coverUrl);
 	}
 
 	async remove(trackId: string): Promise<void> {
@@ -85,6 +114,44 @@ export class Downloads {
 		await store.deleteDownload(trackId);
 		delete this.#statuses[trackId];
 		delete this.progress[trackId];
+	}
+
+	/**
+	 * Records the group, then attaches its cover. The record comes first so that a
+	 * cover that hangs or fails costs the group its artwork and nothing else. One
+	 * already stored is kept: a retry should not depend on the server still
+	 * answering for it. Failures here fail no download; the tracks report their own.
+	 */
+	async #saveGroup(
+		id: string,
+		name: string,
+		trackIds: string[],
+		coverUrl: string | null,
+	): Promise<void> {
+		const { store, fetch } = this.#deps;
+		try {
+			const hasCover = (await store.getCover(id)) !== null;
+			const group = { id, name, trackIds, coverKey: hasCover ? id : null };
+			await store.putGroup(group);
+			if (hasCover || !coverUrl) return;
+
+			await this.#requestPersistence();
+			const response = await fetch(mediaUrl(coverUrl));
+			if (!response.ok) return;
+			await store.putCover({ key: id, blob: await response.blob() });
+			await store.putGroup({ ...group, coverKey: id });
+		} catch {
+			// The group keeps whatever the last successful write gave it.
+		}
+	}
+
+	/**
+	 * Asked once, right before the first byte rather than at boot: browsers grant
+	 * persistence on engagement, and a download is the engagement. Concurrent
+	 * first downloads share the one request.
+	 */
+	#requestPersistence(): Promise<boolean> {
+		return (this.#persistence ??= this.#deps.requestPersistence());
 	}
 
 	#pump(): void {
@@ -115,10 +182,7 @@ export class Downloads {
 				return;
 			}
 
-			// Asked once, right before the first byte rather than at boot: browsers
-			// grant persistence on engagement, and a download is the engagement.
-			// Concurrent first downloads share the one request.
-			await (this.#persistence ??= this.#deps.requestPersistence());
+			await this.#requestPersistence();
 
 			const response = await fetch(mediaUrl(`/api/tracks/${id}/download?profile=${PROFILE}`));
 			if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
