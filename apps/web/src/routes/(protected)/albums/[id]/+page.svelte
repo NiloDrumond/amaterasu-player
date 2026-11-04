@@ -12,6 +12,7 @@
 	import TagPickerDialog from '$lib/components/tags/tag-picker-dialog.svelte';
 	import { page } from '$app/state';
 	import DetailHero from '$lib/components/detail-hero.svelte';
+	import DownloadAlbumButton from '$lib/components/offline/download-album-button.svelte';
 	import { usePageItem } from '$lib/state/page-heading.svelte';
 
 	let { data } = $props();
@@ -98,6 +99,7 @@
 			<Icons.Tag class="size-4" />
 			Edit Tags
 		</Button>
+		<DownloadAlbumButton album={data.album} tracks={data.tracks} />
 		{#if isAdmin}
 			<Button
 				variant="ghost"
