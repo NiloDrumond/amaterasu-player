@@ -1,27 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { CurrentUserResponse } from '$lib/bindings/response/auth/current-user-response';
+import { makeUser, stubLocalStorage } from './auth-test-support';
 import { clearCachedUser, readCachedUser, writeCachedUser } from './offline-identity';
 
-const user: CurrentUserResponse = {
-	name: 'Nilo',
-	email: 'nilo@example.com',
-	role: 'user',
-	preferences: { tableColumns: {}, volume: 0.5 },
-};
-
-function storageWith(entries: Record<string, string> = {}) {
-	const store = new Map(Object.entries(entries));
-	return {
-		getItem: (k: string) => store.get(k) ?? null,
-		setItem: (k: string, v: string) => void store.set(k, v),
-		removeItem: (k: string) => void store.delete(k),
-		values: () => [...store.values()],
-	};
-}
+const user = makeUser({ preferences: { tableColumns: {}, volume: 0.5 } });
 
 describe('offline identity', () => {
 	beforeEach(() => {
-		vi.stubGlobal('localStorage', storageWith());
+		stubLocalStorage();
 	});
 	afterEach(() => {
 		vi.unstubAllGlobals();
@@ -41,8 +26,7 @@ describe('offline identity', () => {
 	});
 
 	it('keeps a single entry across writes', () => {
-		const storage = storageWith();
-		vi.stubGlobal('localStorage', storage);
+		const storage = stubLocalStorage();
 		writeCachedUser(user);
 		writeCachedUser({ ...user, name: 'Other' });
 		expect(storage.values()).toHaveLength(1);
@@ -57,11 +41,8 @@ describe('offline identity', () => {
 		['a profile with no preferences', '{"name":"a","email":"b","role":"user"}'],
 		['a non-object preferences', '{"name":"a","email":"b","role":"user","preferences":1}'],
 	])('reads %s as null', (_label, corrupt) => {
-		const storage = storageWith();
-		vi.stubGlobal('localStorage', storage);
-		writeCachedUser(user);
-		const key = 'amaterasu.cached-user';
-		storage.setItem(key, corrupt);
+		const storage = stubLocalStorage();
+		storage.setItem('amaterasu.cached-user', corrupt);
 		expect(readCachedUser()).toBeNull();
 	});
 

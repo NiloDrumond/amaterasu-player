@@ -1,7 +1,8 @@
 import type { LayoutLoad } from './$types';
 import { error, redirect } from '@sveltejs/kit';
 import { getCurrentUser } from '$lib/services/auth-service';
-import { syncSession } from '$lib/services/auth-guard';
+import { resolveSession } from '$lib/services/auth-guard';
+import { readCachedUser } from '$lib/services/offline-identity';
 import { getRecentPlaylists } from '$lib/services/playlist-service';
 import type { CurrentUserResponse } from '$lib/bindings/response/auth/current-user-response';
 import type { RecentPlaylistResponse } from '$lib/bindings/response/playlist/recent-playlist-response';
@@ -13,7 +14,7 @@ type LoadData = {
 };
 export const load: LayoutLoad = async ({ fetch, url }): Promise<LoadData> => {
 	const { data: user, error: errorMessage, status } = await getCurrentUser(fetch);
-	const session = syncSession(status, user);
+	const session = resolveSession(status, user, readCachedUser());
 	if (session.kind === 'login') {
 		redirect(303, `/login?redirectTo=${url.pathname}`);
 	}

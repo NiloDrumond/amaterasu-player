@@ -6,8 +6,19 @@ const SAVE_DEBOUNCE_MS = 400;
 
 let preferences = $state<UserPreferences>({ tableColumns: {}, volume: null });
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
+let stale = false;
 
-export function initUserPreferences(initial: UserPreferences) {
+/**
+ * A stale session's preferences are the cached profile's. They are display data
+ * and never saved: a save sends the whole snapshot, which would overwrite
+ * whatever the server has now. Initialise again once the session is fresh.
+ */
+export function initUserPreferences(initial: UserPreferences, options?: { stale: boolean }) {
+	stale = options?.stale ?? false;
+	if (saveTimer !== null) {
+		clearTimeout(saveTimer);
+		saveTimer = null;
+	}
 	preferences = {
 		tableColumns: { ...(initial.tableColumns ?? {}) },
 		volume: initial.volume ?? null,
@@ -36,7 +47,7 @@ export function setVolume(value: number) {
 }
 
 function schedulePersist() {
-	if (typeof window === 'undefined') return;
+	if (typeof window === 'undefined' || stale) return;
 	if (saveTimer !== null) clearTimeout(saveTimer);
 	saveTimer = setTimeout(() => {
 		saveTimer = null;

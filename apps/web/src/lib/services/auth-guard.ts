@@ -1,5 +1,4 @@
 import type { CurrentUserResponse } from '$lib/bindings/response/auth/current-user-response';
-import { clearCachedUser, readCachedUser, writeCachedUser } from './offline-identity';
 
 export type GuardOutcome = 'authenticated' | 'login' | 'offline' | 'error';
 
@@ -44,20 +43,4 @@ export function resolveSession(
 		return user ? { kind: 'authenticated', user, stale: false } : { kind: 'error' };
 	}
 	return { kind: outcome };
-}
-
-/**
- * `resolveSession` against the stored profile, keeping that profile in step
- * with the server's answer. A 401 clears it, otherwise a signed-out user keeps
- * a shell that looks signed in. An error leaves it alone: a 5xx says nothing
- * about who is signed in.
- */
-export function syncSession(
-	status: number | null,
-	user: CurrentUserResponse | null,
-): SessionResolution {
-	const session = resolveSession(status, user, readCachedUser());
-	if (session.kind === 'login') clearCachedUser();
-	if (session.kind === 'authenticated' && !session.stale) writeCachedUser(session.user);
-	return session;
 }

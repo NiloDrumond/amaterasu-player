@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { invalidateAll } from '$app/navigation';
+	import { goto, invalidateAll } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { Button } from '$lib/components/ui/button';
 	import { getConnectivity } from '$lib/state/connectivity.svelte';
@@ -32,6 +33,10 @@
 		<p class="max-w-md text-sm text-muted-foreground">
 			{page.error?.message ?? 'Something went wrong.'}
 		</p>
-		<Button href="/" variant="outline" size="sm">Go home</Button>
+		<!-- Reruns the layouts: under the shell they survive this error, and a
+			session that expired is only noticed when they ask the server. -->
+		<Button variant="outline" size="sm" onclick={() => goto(resolve('/'), { invalidateAll: true })}>
+			Go home
+		</Button>
 	{/if}
 </div>

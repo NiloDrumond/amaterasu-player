@@ -18,7 +18,13 @@
 	setPageHeading();
 	usePlayerShortcuts(player);
 	// svelte-ignore state_referenced_locally
-	initUserPreferences(data.user.preferences);
+	initUserPreferences(data.user.preferences, { stale: data.stale });
+	// svelte-ignore state_referenced_locally
+	let wasStale = data.stale;
+	$effect(() => {
+		if (wasStale && !data.stale) initUserPreferences(data.user.preferences);
+		wasStale = data.stale;
+	});
 	const initialVolume = getVolume();
 	if (initialVolume !== null) {
 		player.volume = initialVolume;
