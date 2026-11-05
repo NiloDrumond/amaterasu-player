@@ -68,7 +68,8 @@ Every page failure says what actually happened. An unreachable server always sho
 - A definite answer (a success or a 401) triggers the rerun. No response or any other status leaves the session stale, and rechecks continue.
 - The protected layout load declares a named dependency, and the rerun invalidates that alone, so page data is not refetched and the current page is not disturbed.
 - After a rerun, the existing paths take over. A success gives a fresh session, recent playlists, and the preferences reload that already exists. A 401 redirects to login with the current path.
-- If the offline panel is showing when the session goes fresh, the panel reruns all loads so the failed page recovers. Its transition-only rule for connectivity stays as it is.
+- If the offline panel is showing when the session goes fresh, the panel reruns all loads so the failed page recovers. Its transition-only rule for connectivity stays as it is for a mid-session outage.
+- During a stale session, nothing on the panel reruns the layout directly, because that is the 5xx path the probe exists to avoid. "Try again" asks the recheck to check now. The connectivity transition is left to the recheck, which hears the same event. "Go home" navigates without rerunning the layouts, since the recheck already asks the server.
 - A mid-session outage is not a stale session, so it gets no timed recheck. It keeps the panel, its connectivity transition, and "Try again". This keeps the panel's rule that a page on a reachable-looking network must not retry in a loop.
 
 ### Server error mapping
