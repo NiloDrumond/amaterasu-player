@@ -4,9 +4,9 @@
 
 **Blocked by:** 02 (Play a downloaded track from local storage), 03 (Download an album as a group), 04 (Signed-in shell opens offline with a cached profile)
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
-- [ ] The checklist contains at least these rows:
+- [x] The checklist contains at least these rows:
   - Downloading an album shows progress and ends `done` for every track
   - DevTools shows the records in IndexedDB and the files in the OPFS
   - Offline, a cold launch renders the signed-in shell
@@ -19,4 +19,10 @@
   - Signing out clears the cached profile (Review Focus 4)
   - Playback is audible (needs a human)
 - [ ] Every row has been walked against the built image and its result recorded
-- [ ] Any row a human must confirm is marked as such, not ticked by the agent
+- [x] Any row a human must confirm is marked as such, not ticked by the agent
+
+## Comments
+
+- `docs/offline-playback-checklist.md` written and walked on 2026-11-05 against image `a282525109fc`, built at `9d7ced8`, with a real server outage. Ten of the eleven rows pass. The "Every row has been walked" box stays open only because "Playback is audible" needs a person; the steps are on that row. Once it is confirmed, tick that row, tick this ticket's box, and set this ticket to `resolved`.
+- The visualizer row passes with a limit: the bars draw while a track list is on screen, but after a cold offline launch nothing renders them, because only server-loaded table cells use `AudioVisualizer`. The analyser itself ran on `blob:` audio with real signal, but Review Focus 5's proof is audible and animating, so it holds only once the human row is confirmed.
+- No code changed. Seven defects are recorded in the checklist, none blocking. Worth a decision: the visualizer limit above, a track failing offline in silence (no `onerror`, no skip), and downloads and the queue surviving sign-out.
