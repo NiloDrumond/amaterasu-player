@@ -7,7 +7,7 @@ build, and the unit tests run against in-memory fakes of IndexedDB and the
 OPFS. A *cold launch* means pasting the URL into a fresh tab, not navigating to
 it.
 
-## Browser walkthrough: done 2026-11-05, one row still needs a human
+## Browser walkthrough: done 2026-11-05
 
 Walked in Chrome (Claude in Chrome) against the shipped configuration:
 
@@ -24,8 +24,8 @@ Walked in Chrome (Claude in Chrome) against the shipped configuration:
   `apps/server/.env` admin password was not read or used.
 - Worker `activated` and controlling the page before any row was walked.
 
-One row needs a human and is **not ticked**: whether playback is audible. See
-that row for how to confirm it.
+One row needed a human: whether playback is audible. **Confirmed by Nilo on
+2026-11-05.** Every row is settled.
 
 ### Four substitutions, and why they are faithful
 
@@ -162,16 +162,14 @@ queue persists full track snapshots, so it needs no server.
 
 ## Needs a human
 
-- [ ] Playback is audible — **needs a human, not walked by the agent.**
-      Nothing above can show this: the analyser reading non-zero says the graph
-      has signal, not that sound leaves the speakers. To confirm, with the stack
-      still running and **in this same Chrome**, which holds the downloads: sign
-      in at `http://localhost:4600` as `p5verify@test.local`, with the password
-      from `docker exec p5verify-amaterasu-1 printenv ADMIN_PASSWORD`. Open
-      Titan Souls, press Play, then `docker stop p5verify-amaterasu-1`, press
-      Next, and listen. `docker start p5verify-amaterasu-1` brings the server
-      back. Then tick this row and put the date here, tick the open "Every row
-      has been walked" box on ticket 05, and set that ticket to `resolved`.
+- [x] Playback is audible — needed a human, not walked by the agent.
+      **Confirmed by Nilo on 2026-11-05**: with the app container stopped,
+      playback carried on. Nothing above could show this: the analyser reading
+      non-zero says the graph has signal, not that sound leaves the speakers.
+      The steps given were: in the same Chrome, sign in at
+      `http://localhost:4600`, open Titan Souls, press Play, run
+      `docker stop p5verify-amaterasu-1`, press Next, and listen. With this
+      row, Review Focus 5 is settled.
 
       Ticket 02 records audible-online and visualizer as "everything works",
       from a human, before the offline shell landed. It did not cover the
@@ -226,11 +224,10 @@ action fetched it; the group's `trackIds` is the authority on membership.
 
 ## Test data left behind in the throwaway stack
 
-An admin `p5verify@test.local` in stack `p5verify`, left **running** so the last
-row can be confirmed. The generated password lives in the container's
-environment; that row has the command. None of it touches your own data. In this Chrome, the origin
+An admin `p5verify@test.local` in stack `p5verify`. None of it touches your own
+data. In this Chrome, the origin
 `http://localhost:4600` holds 621 MB of downloaded audio, which goes when
-that site's data is cleared. Once the row is confirmed:
+that site's data is cleared. To tear the stack down:
 
 ```
 docker compose -p p5verify down -v
