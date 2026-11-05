@@ -222,8 +222,11 @@ stands now.
    to clear, so this is not a Review Focus 4 failure, but on a shared browser
    the next account inherits the last one's library snapshots and queue. Worth
    an explicit decision when the Downloads view lands.
-   **Status:** open, needs that decision. Also still true: the tab title on
-   `/login` names the last track.
+   **Status:** decided 2026-11-05: signing out clears the queue and the title,
+   and downloads stay. Checked in a browser with a save pending from a track
+   change: the queue stayed gone past the debounce, the title reset, the
+   download's record and file survived, and signing back in opened an empty
+   player.
 7. **Cosmetic:** the header's `Downloading 5/26` and `Downloaded` labels are wide
    enough at a 1146px viewport to wrap `Edit (admin)` onto a second line, which
    moves the track table down when a download starts.
