@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { goto } from '$app/navigation';
 	import type { CurrentUserResponse } from '$lib/bindings/response/auth/current-user-response';
 	import type { ReviewQueueCounts } from '$lib/bindings/response/admin/review-queue-counts';
 	import * as Sidebar from '$lib/components/ui/sidebar/index.js';
@@ -7,7 +6,7 @@
 	import { resetMode, setMode } from 'mode-watcher';
 	import type { ComponentProps } from 'svelte';
 	import { toast } from 'svelte-sonner';
-	import { signOut } from '$lib/services/auth-service';
+	import { signOutAndLeave } from '$lib/services/sign-out';
 	import { scanLibrary } from '$lib/services/admin-service';
 	import { Icons } from '../ui/icons';
 	import Badge from '../ui/badge/badge.svelte';
@@ -27,11 +26,6 @@
 			? reviewCounts.pendingAlbums + reviewCounts.pendingTracks + reviewCounts.pendingArtists
 			: 0n,
 	);
-
-	async function handleSignOut() {
-		await signOut(fetch);
-		goto('/login');
-	}
 
 	async function handleScanLibrary() {
 		const { error, status } = await scanLibrary(fetch);
@@ -148,7 +142,9 @@
 								<DropdownMenu.Separator />
 								<DropdownMenu.Item onclick={handleScanLibrary}>Scan library</DropdownMenu.Item>
 								<DropdownMenu.Separator />
-								<DropdownMenu.Item onclick={handleSignOut}>Sign out</DropdownMenu.Item>
+								<DropdownMenu.Item onclick={() => signOutAndLeave(fetch)}
+									>Sign out</DropdownMenu.Item
+								>
 							</DropdownMenu.Content>
 						</DropdownMenu.Root>
 					{/snippet}

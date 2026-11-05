@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { afterNavigate, goto } from '$app/navigation';
+	import { afterNavigate } from '$app/navigation';
 	import type { CurrentUserResponse } from '$lib/bindings/response/auth/current-user-response';
 	import type { RecentPlaylistResponse } from '$lib/bindings/response/playlist/recent-playlist-response';
 	import * as Sidebar from '$lib/components/ui/sidebar/index.js';
@@ -9,7 +9,7 @@
 	import { resetMode, setMode } from 'mode-watcher';
 	import type { ComponentProps } from 'svelte';
 	import { toast } from 'svelte-sonner';
-	import { signOut } from '$lib/services/auth-service';
+	import { signOutAndLeave } from '$lib/services/sign-out';
 	import { scanLibrary } from '$lib/services/admin-service';
 	import { encodeFilter } from '$lib/utils/filter-url';
 	import type { FilterNode } from '$lib/bindings/filter/filter-node';
@@ -55,11 +55,6 @@
 	} = $props();
 
 	const isAdmin = $derived(user.role === 'admin');
-
-	async function handleSignOut() {
-		await signOut(fetch);
-		goto('/login');
-	}
 
 	async function handleScanLibrary() {
 		const { error, status } = await scanLibrary(fetch);
@@ -209,7 +204,9 @@
 									</DropdownMenu.Group>
 								{/if}
 								<DropdownMenu.Separator />
-								<DropdownMenu.Item onclick={handleSignOut}>Sign out</DropdownMenu.Item>
+								<DropdownMenu.Item onclick={() => signOutAndLeave(fetch)}
+									>Sign out</DropdownMenu.Item
+								>
 							</DropdownMenu.Content>
 						</DropdownMenu.Root>
 					{/snippet}

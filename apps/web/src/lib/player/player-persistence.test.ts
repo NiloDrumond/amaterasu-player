@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { __internal } from './player-persistence.svelte';
+import { __internal, clearPersistedPlayer } from './player-persistence.svelte';
 import type { PlayerSnapshot, QueueItem } from './player.svelte';
 
 const { STORAGE_KEY, readFromStorage, writeToStorage } = __internal;
@@ -93,5 +93,14 @@ describe('player-persistence', () => {
 		};
 		writeToStorage(snap);
 		expect(readFromStorage()).toEqual(snap);
+	});
+
+	it('forgets the saved queue', () => {
+		writeToStorage(baseSnapshot);
+		expect(readFromStorage()).not.toBeNull();
+
+		clearPersistedPlayer();
+
+		expect(readFromStorage()).toBeNull();
 	});
 });

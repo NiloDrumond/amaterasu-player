@@ -43,6 +43,19 @@ function writeToStorage(snapshot: PlayerSnapshot) {
 	}
 }
 
+/**
+ * Forgets the saved queue. A mounted player saves it again on its next change
+ * or on unload, so call this once the player is gone.
+ */
+export function clearPersistedPlayer() {
+	if (typeof window === 'undefined') return;
+	try {
+		window.localStorage.removeItem(STORAGE_KEY);
+	} catch (err) {
+		console.warn('[player-persistence] failed to clear', err);
+	}
+}
+
 export function hydratePlayerFromStorage(player: PlayerState) {
 	const restored = readFromStorage();
 	if (restored) player.restore(restored);
