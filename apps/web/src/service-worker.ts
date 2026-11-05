@@ -1,11 +1,14 @@
 /// <reference types="@sveltejs/kit" />
 /// <reference lib="esnext" />
 /// <reference lib="webworker" />
-import { base, build, files, version } from '$service-worker';
+import { build, files, version } from '$service-worker';
 import { routeFor } from '$lib/service-worker/strategy';
 
 const sw = self as unknown as ServiceWorkerGlobalScope;
 
+// Not imported with the rest: the dev build of `$service-worker` has no `base`,
+// and a missing export stops the worker registering at all.
+const base = sw.location.pathname.split('/').slice(0, -1).join('/');
 const CACHE = `cache-${version}`;
 const SHELL = `${base}/`;
 const ASSETS = new Set<string>([...build, ...files]);
@@ -52,9 +55,9 @@ async function cacheFirst(event: FetchEvent): Promise<Response> {
 	const cached = await cache.match(request);
 	if (cached) return cached;
 	const response = await fetch(request);
-	// Browser storage is evictable and persistence is not requested until P5,
-	// so one evicted precached chunk would break offline for that route until
-	// the next deploy. Repair it on a miss. This is the one deliberate,
+	// Browser storage is evictable, and persistence is requested only with the
+	// first download and may be refused, so one evicted precached chunk would
+	// break offline for that route until the next deploy. Repair it on a miss. This is the one deliberate,
 	// narrow exception to "only install writes to the cache": only a 200 of
 	// type `basic` is stored, never a non-ok, opaque or redirect response.
 	// The write is off the response path and its failure is swallowed: under
