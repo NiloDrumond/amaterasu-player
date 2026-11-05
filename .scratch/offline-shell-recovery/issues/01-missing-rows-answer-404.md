@@ -4,11 +4,12 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] A row-not-found database error responds 404
-- [ ] Any other database error responds 500
-- [ ] A row-not-found is not logged as a database error
-- [ ] Internal callers that match on the error behave as before
-- [ ] In the browser, an unknown album id shows "Album not found"
-- [ ] `mise run check` is at 0 errors and 0 warnings
+- [x] A row-not-found database error responds 404
+- [x] Any other database error responds 500
+- [x] A row-not-found is not logged as a database error
+- [x] Internal callers that match on the error behave as before
+- [x] In the browser, an unknown album id shows "Album not found"
+- [x] `mise run check` is at 0 errors and 0 warnings
+- Checked in a browser on 2026-11-05 against the dev server and a scratch database: an unknown album id shows "404 / Album not found", and the server logged no error for the miss.

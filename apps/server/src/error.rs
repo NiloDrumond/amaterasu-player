@@ -64,11 +64,13 @@ impl IntoResponse for AppError {
                 }
                 AuthError::Forbidden => (StatusCode::FORBIDDEN, "Admin access required"),
             },
+            AppError::NotFound | AppError::Database(sqlx::Error::RowNotFound) => {
+                (StatusCode::NOT_FOUND, "Resource not found")
+            }
             AppError::Database(e) => {
                 tracing::error!("Database error: {:?}", e);
                 (StatusCode::INTERNAL_SERVER_ERROR, "Database error")
             }
-            AppError::NotFound => (StatusCode::NOT_FOUND, "Resource not found"),
             AppError::BadRequest(msg) => (StatusCode::BAD_REQUEST, msg.as_str()),
             AppError::Conflict(msg) => (StatusCode::CONFLICT, msg.as_str()),
             AppError::AlbumNotEmpty => (StatusCode::CONFLICT, "Album still has tracks"),
@@ -92,3 +94,22 @@ impl IntoResponse for AppError {
 }
 
 pub type AppResult<T> = Result<T, AppError>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn row_not_found_responds_404() {
+        let response = AppError::Database(sqlx::Error::RowNotFound).into_response();
+
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn other_database_errors_respond_500() {
+        let response = AppError::Database(sqlx::Error::PoolTimedOut).into_response();
+
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    }
+}
