@@ -21,3 +21,7 @@ _Avoid_: Loose track, ungrouped track
 **Offline Library**:
 Everything on the device a listener can browse with no server: the Download Groups and Singles, as they were when downloaded. It is not a mirror of the server's library.
 _Avoid_: Local library, library cache
+
+**Outbox**:
+The plays and favourite changes waiting on the device until the server can be reached. Each entry belongs to the account that made it, and only that account can send it.
+_Avoid_: Sync queue, pending queue, offline queue
