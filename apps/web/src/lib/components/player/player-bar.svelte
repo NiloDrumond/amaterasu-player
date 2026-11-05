@@ -14,6 +14,10 @@
 	import FavoriteButton from '$lib/components/tracks/favorite-button.svelte';
 	import MarqueeText from '$lib/components/ui/marquee-text.svelte';
 	import { Icons } from '$lib/components/ui/icons';
+	import { toast } from 'svelte-sonner';
+
+	// One toast, replaced in place, so skipping a run of tracks does not stack them.
+	const PLAYBACK_ERROR_TOAST = 'playback-error';
 
 	const player = getPlayer();
 	const onVolumeWheel = createVolumeWheelHandler(player);
@@ -39,16 +43,33 @@
 			return;
 		}
 		if (player.isPlaying) {
+			// A failed element rejects play() until it is reloaded, which would
+			// leave a track stuck after the server came back.
+			if (audioEl.error) audioEl.load();
 			audioEl.play().catch((error: unknown) => {
 				// AbortError is our own load() or pause() interrupting a pending
-				// play, as on a quick skip; only a refusal to play means stopped.
-				if (error instanceof DOMException && error.name === 'AbortError') return;
+				// play, as on a quick skip. NotSupportedError is a track that failed
+				// to load, which onAudioError handles. Only a refusal to play means
+				// stopped.
+				if (
+					error instanceof DOMException &&
+					(error.name === 'AbortError' || error.name === 'NotSupportedError')
+				) {
+					return;
+				}
 				player.isPlaying = false;
 			});
 		} else {
 			audioEl.pause();
 		}
 	});
+
+	function onAudioError() {
+		if (audioEl?.error?.code === MediaError.MEDIA_ERR_ABORTED) return;
+		const title = player.currentTrack?.title;
+		if (player.onPlaybackError() === 'ignored') return;
+		toast.error(`Couldn't play "${title}"`, { id: PLAYBACK_ERROR_TOAST });
+	}
 
 	function onBarClick(e: MouseEvent) {
 		const target = e.target as HTMLElement | null;
@@ -87,6 +108,8 @@
 				player.resumeAudioContext();
 			}}
 			onpause={() => (player.isPlaying = false)}
+			onplaying={() => player.onPlaybackStarted()}
+			onerror={onAudioError}
 			ontimeupdate={() => player.maybeScrobble()}
 			onended={() => player.onEnded()}
 			preload="metadata"

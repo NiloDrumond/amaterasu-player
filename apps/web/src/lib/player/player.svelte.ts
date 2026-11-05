@@ -11,6 +11,8 @@ import { getContext, onDestroy, setContext } from 'svelte';
 
 export type RepeatMode = 'off' | 'all' | 'one';
 
+export type PlaybackFailure = 'ignored' | 'skipped' | 'stopped';
+
 const PLAYER_KEY = Symbol.for('amaterasu-player');
 
 export interface PlaybackContext {
@@ -86,6 +88,8 @@ export class PlayerState {
 	private resolution = 0;
 	/** The object URL in `streamUrl`, when it is one this player must revoke. */
 	private ownedUrl: string | null = null;
+	/** Tracks failed since one last played; bounds skipping round a repeating queue. */
+	private failuresInARow = 0;
 
 	currentItem = $derived<QueueItem | null>(this.queue[this.index] ?? null);
 	currentTrack = $derived<TrackResponse | null>(this.currentItem?.track ?? null);
@@ -215,6 +219,29 @@ export class PlayerState {
 			return;
 		}
 		this.next();
+	}
+
+	onPlaybackStarted() {
+		this.failuresInARow = 0;
+	}
+
+	/**
+	 * The element gave up on the current track, as an undownloaded one does
+	 * offline. Moves on, so a mixed queue reaches its next playable track, and
+	 * stops once there is nothing left to try. Repeat one skips too: it would
+	 * only fail the same way again.
+	 */
+	onPlaybackError(): PlaybackFailure {
+		if (!this.isPlaying) return 'ignored';
+		this.failuresInARow += 1;
+		if (this.stopAfterCurrent || !this.hasNext || this.failuresInARow >= this.queue.length) {
+			this.stopAfterCurrent = false;
+			this.isPlaying = false;
+			this.failuresInARow = 0;
+			return 'stopped';
+		}
+		this.next();
+		return 'skipped';
 	}
 
 	toggleShuffle() {
