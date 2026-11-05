@@ -330,4 +330,51 @@ describe('SessionRecheck', () => {
 		await vi.advanceTimersByTimeAsync(30_000);
 		expect(probe).toHaveBeenCalledOnce();
 	});
+
+	describe('retry, for a session that is not stale', () => {
+		it('probes without a stale session', async () => {
+			const { probe, recheck } = setup();
+
+			await recheck.retry();
+
+			expect(probe).toHaveBeenCalledOnce();
+		});
+
+		it.each([200, 401])('reruns when the probe answers %s', async (status) => {
+			const { probe, rerun, recheck } = setup();
+			probe.mockResolvedValue(status);
+
+			await recheck.retry();
+
+			expect(rerun).toHaveBeenCalledOnce();
+		});
+
+		it.each([null, 500, 502, 503])('does not rerun when the probe answers %s', async (status) => {
+			const { probe, rerun, recheck } = setup();
+			probe.mockResolvedValue(status);
+
+			await recheck.retry();
+
+			expect(rerun).not.toHaveBeenCalled();
+		});
+
+		it('is ignored during a running probe', async () => {
+			const { probe, recheck } = setup();
+			probe.mockReturnValue(new Promise(() => {}));
+
+			void recheck.retry();
+			void recheck.retry();
+
+			expect(probe).toHaveBeenCalledOnce();
+		});
+
+		it('starts no timer', async () => {
+			const { probe, recheck } = setup();
+
+			await recheck.retry();
+			await vi.advanceTimersByTimeAsync(60_000);
+
+			expect(probe).toHaveBeenCalledOnce();
+		});
+	});
 });

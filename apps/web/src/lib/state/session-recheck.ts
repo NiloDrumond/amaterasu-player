@@ -36,8 +36,8 @@ export interface SessionRecheckOptions {
  * the session stays stale until the load finishes, so a tick in that window
  * would only rerun it again.
  *
- * Anything that wants to rerun the layout during a stale session comes through
- * `check()` for the same reason, so a retry cannot cost the listener the shell.
+ * Anything that wants to rerun the layout from the error panel comes through
+ * here for the same reason, so a retry cannot cost the listener the shell.
  */
 export class SessionRecheck {
 	#options: SessionRecheckOptions;
@@ -89,13 +89,26 @@ export class SessionRecheck {
 
 	/** Asks the server now. Does nothing unless stale, or while a check is running. */
 	async check(): Promise<void> {
-		if (this.#checking || !this.#stop) return;
+		if (!this.#stop) return;
+		await this.#ask(() => this.#stop !== null);
+	}
+
+	/**
+	 * Asks once, stale or not, and starts no rechecks. For a retry during a
+	 * mid-session outage: the layout is just as exposed to a 5xx there, while a
+	 * server is still starting up.
+	 */
+	async retry(): Promise<void> {
+		await this.#ask(() => true);
+	}
+
+	async #ask(stillWanted: () => boolean): Promise<void> {
+		if (this.#checking) return;
 		this.#checking = true;
 		try {
 			const status = await this.#options.probe();
 			const definite = status === 401 || (status !== null && status >= 200 && status < 300);
-			const stillStale = this.#stop !== null;
-			if (definite && stillStale) await this.#options.rerun();
+			if (definite && stillWanted()) await this.#options.rerun();
 		} finally {
 			this.#checking = false;
 		}

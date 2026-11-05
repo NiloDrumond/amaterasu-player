@@ -19,7 +19,7 @@
 	let wasOnline = connectivity.online;
 	$effect(() => {
 		const online = connectivity.online;
-		if (offline && online && !wasOnline && !stale) void invalidateAll();
+		if (offline && online && !wasOnline && !stale) void tryAgain();
 		wasOnline = online;
 	});
 
@@ -34,10 +34,18 @@
 		wasStale = stale;
 	});
 
-	// A rerun on a stale session goes through the probe: the server may be up and
-	// answering 5xx, which would throw from the layout and unmount the shell.
+	// A rerun under the shell goes through the probe: the server may be up and
+	// answering 5xx, which would throw from the layout and unmount the shell and
+	// the player. Under the root boundary there is no shell left to protect.
 	function tryAgain() {
-		return stale && recheck ? recheck.check() : invalidateAll();
+		return recheck ? recheck.retry() : invalidateAll();
+	}
+
+	// Under the shell the layouts survive this error, and a session that expired
+	// is only noticed when they ask the server, so ask once home has opened.
+	async function goHome() {
+		await goto(resolve('/'), { invalidateAll: !recheck });
+		await recheck?.retry();
 	}
 </script>
 
@@ -47,22 +55,13 @@
 		<p class="max-w-md text-sm text-muted-foreground">
 			Can't reach the server. Try again once you're connected.
 		</p>
-		<!-- P5: add the Downloads link here. -->
+		<!-- The Downloads view adds its link here. -->
 		<Button variant="outline" size="sm" onclick={tryAgain}>Try again</Button>
 	{:else}
 		<p class="text-4xl font-semibold tabular-nums">{page.status}</p>
 		<p class="max-w-md text-sm text-muted-foreground">
 			{page.error?.message ?? 'Something went wrong.'}
 		</p>
-		<!-- Reruns the layouts: under the shell they survive this error, and a
-			session that expired is only noticed when they ask the server. A stale
-			session's recheck does that asking, without risking the shell. -->
-		<Button
-			variant="outline"
-			size="sm"
-			onclick={() => goto(resolve('/'), { invalidateAll: !stale })}
-		>
-			Go home
-		</Button>
+		<Button variant="outline" size="sm" onclick={goHome}>Go home</Button>
 	{/if}
 </div>
