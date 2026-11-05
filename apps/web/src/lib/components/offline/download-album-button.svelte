@@ -18,7 +18,9 @@
 	}
 </script>
 
-<!-- Per-track progress is on the rows below; this one only adds them up. -->
+<!-- Per-track progress is on the rows below; this one only adds them up. Its
+	busy and finished states are no wider than "Download", so starting one does
+	not wrap the header and push the track table down. -->
 <Button
 	variant="ghost"
 	onclick={start}
@@ -27,10 +29,11 @@
 >
 	{#if status === 'done'}
 		<Icons.Downloaded class="size-4 text-primary" />
-		Downloaded
+		Saved
 	{:else if status === 'downloading'}
 		<Icons.Download class="size-4 animate-pulse" />
-		<span class="tabular-nums">Downloading {doneCount}/{tracks.length}</span>
+		<span class="sr-only">Downloading</span>
+		<span class="tabular-nums">{doneCount}/{tracks.length}</span>
 	{:else if status === 'error'}
 		<Icons.Warning class="size-4 text-destructive" />
 		Retry Download
