@@ -188,6 +188,47 @@ describe('SessionRecheck', () => {
 		expect(rerun).not.toHaveBeenCalled();
 	});
 
+	it('checks on demand and reruns on a definite answer', async () => {
+		const { probe, rerun, recheck } = setup();
+		probe.mockResolvedValue(200);
+		recheck.setStale(true);
+
+		await recheck.check();
+		expect(probe).toHaveBeenCalledOnce();
+		expect(rerun).toHaveBeenCalledOnce();
+	});
+
+	it('does not rerun an on-demand check that gets a 5xx', async () => {
+		const { probe, rerun, recheck } = setup();
+		probe.mockResolvedValue(500);
+		recheck.setStale(true);
+
+		await recheck.check();
+		expect(rerun).not.toHaveBeenCalled();
+	});
+
+	it('ignores an on-demand check when the session is not stale', async () => {
+		const { probe, recheck } = setup();
+		recheck.setStale(false);
+
+		await recheck.check();
+		expect(probe).not.toHaveBeenCalled();
+	});
+
+	it('ignores an on-demand check during a probe', async () => {
+		const { probe, recheck } = setup();
+		const answer = Promise.withResolvers<number | null>();
+		probe.mockReturnValueOnce(answer.promise);
+		recheck.setStale(true);
+
+		void recheck.check();
+		void recheck.check();
+		await settle();
+		expect(probe).toHaveBeenCalledOnce();
+		answer.resolve(null);
+		await settle();
+	});
+
 	it('probes on a connectivity transition from offline to online', async () => {
 		const { connectivity, probe, recheck } = setup({ online: false });
 		recheck.setStale(true);

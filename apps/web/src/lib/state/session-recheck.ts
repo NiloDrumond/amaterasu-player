@@ -1,6 +1,8 @@
+import { getContext, setContext } from 'svelte';
 import type { ConnectivitySource } from './connectivity.svelte';
 
 const RECHECK_INTERVAL_MS = 30_000;
+const KEY = Symbol('session-recheck');
 
 /** The dependency the protected layout declares and a recheck reruns. */
 export const SESSION_DEPENDENCY = 'app:session';
@@ -33,6 +35,9 @@ export interface SessionRecheckOptions {
  * A trigger while a check runs is ignored, and the check covers the rerun too:
  * the session stays stale until the load finishes, so a tick in that window
  * would only rerun it again.
+ *
+ * Anything that wants to rerun the layout during a stale session comes through
+ * `check()` for the same reason, so a retry cannot cost the listener the shell.
  */
 export class SessionRecheck {
 	#options: SessionRecheckOptions;
@@ -58,20 +63,20 @@ export class SessionRecheck {
 		let stopTimer: (() => void) | null = null;
 		const syncTimer = (visible: boolean) => {
 			stopTimer?.();
-			stopTimer = visible ? timer(() => void this.#check(), RECHECK_INTERVAL_MS) : null;
+			stopTimer = visible ? timer(() => void this.check(), RECHECK_INTERVAL_MS) : null;
 		};
 		syncTimer(visibility.isVisible());
 
 		const stopVisibility = visibility.subscribe((visible) => {
 			syncTimer(visible);
-			if (visible) void this.#check();
+			if (visible) void this.check();
 		});
 
 		// Only a transition counts. The LAN case never reports one, which is what
 		// the timer is for.
 		let wasOnline = connectivity.isOnline();
 		const stopConnectivity = connectivity.subscribe((online) => {
-			if (online && !wasOnline) void this.#check();
+			if (online && !wasOnline) void this.check();
 			wasOnline = online;
 		});
 
@@ -82,8 +87,9 @@ export class SessionRecheck {
 		};
 	}
 
-	async #check(): Promise<void> {
-		if (this.#checking) return;
+	/** Asks the server now. Does nothing unless stale, or while a check is running. */
+	async check(): Promise<void> {
+		if (this.#checking || !this.#stop) return;
 		this.#checking = true;
 		try {
 			const status = await this.#options.probe();
@@ -94,6 +100,15 @@ export class SessionRecheck {
 			this.#checking = false;
 		}
 	}
+}
+
+export function setSessionRecheck(recheck: SessionRecheck): void {
+	setContext(KEY, recheck);
+}
+
+/** Undefined outside the protected shell, such as under the root error boundary. */
+export function getSessionRecheck(): SessionRecheck | undefined {
+	return getContext<SessionRecheck | undefined>(KEY);
 }
 
 export const intervalTimer: Timer = (onTick, ms) => {

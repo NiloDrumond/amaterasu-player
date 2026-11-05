@@ -21,6 +21,7 @@
 		SessionRecheck,
 		createVisibilitySource,
 		intervalTimer,
+		setSessionRecheck,
 	} from '$lib/state/session-recheck';
 
 	let { data, children } = $props();
@@ -42,6 +43,7 @@
 		rerun: () => invalidate(SESSION_DEPENDENCY),
 		timer: intervalTimer,
 	});
+	setSessionRecheck(recheck);
 	$effect(() => recheck.setStale(data.stale));
 	onDestroy(() => recheck.setStale(false));
 	const initialVolume = getVolume();
