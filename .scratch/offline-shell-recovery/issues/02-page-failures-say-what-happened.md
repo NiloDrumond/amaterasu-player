@@ -6,15 +6,18 @@ The boundary can only drop its guess once every load reports outages honestly, s
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] A null status gives the offline error
-- [ ] A 404 keeps the page's own not-found message
-- [ ] Any other status stays that status, with 500 as the fallback
-- [ ] A failure with no message gives the right status and text
-- [ ] The classifier takes no connectivity input
-- [ ] No protected page load reports a network failure as a plain 500 or an inline error
-- [ ] The protected boundary no longer reads the stale flag
-- [ ] In the browser, an outage that starts mid-session shows the offline panel inside the shell, on a detail page and on a list page
-- [ ] In the browser, on a stale session, a real 404 and a real 500 show as themselves
-- [ ] `mise run check` is at 0 errors and 0 warnings
+- [x] A null status gives the offline error
+- [x] A 404 keeps the page's own not-found message
+- [x] Any other status stays that status, with 500 as the fallback
+- [x] A failure with no message gives the right status and text
+- [x] The classifier takes no connectivity input
+- [x] No protected page load reports a network failure as a plain 500 or an inline error
+- [x] The protected boundary no longer reads the stale flag
+- [x] In the browser, an outage that starts mid-session shows the offline panel inside the shell, on a detail page and on a list page
+- [x] In the browser, on a stale session, a real 404 and a real 500 show as themselves
+- [x] `mise run check` is at 0 errors and 0 warnings
+
+- Checked in a browser on 2026-11-05 against the production bundle (`build/` behind a static server with a fallback and an `/api` proxy, the local Rust server and a scratch database), with a real outage: the static server was killed, so requests were refused while `navigator.onLine` stayed true. Mid-session, `/tracks`, `/artists`, `/playlists`, `/collections`, `/tags` and four detail pages showed the offline panel inside the shell, and `/admin/tracks` and an admin album showed it too (admin has no shell of its own on an error). A reload during the outage opened stale from the cached profile. With the server back and the session still stale, unknown album and artist ids showed their 404s, and a real 500 (the `albums` table renamed in the scratch database) showed as a 500 on `/albums` and on an album page.
+- Follow-ups found in review, not in this ticket: `search/+page.svelte` has no load and shows "No results" during an outage. `api()` also returns a null status when a success body fails to parse, so a 200 with a non-JSON body reads as offline.
