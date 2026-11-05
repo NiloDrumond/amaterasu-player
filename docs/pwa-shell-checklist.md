@@ -2,8 +2,8 @@
 
 P4's acceptance test. Plan: `docs/pwa-shell-plan.md`. A row is ticked only once
 it has been **seen in a browser against the built image**, not the dev server:
-a service worker is only registered by a production build, so `vite dev` proves
-nothing here. A *cold load* means pasting the URL into a fresh tab, not
+a service worker only precaches and serves requests in a production build, so
+`vite dev` proves nothing here. A *cold load* means pasting the URL into a fresh tab, not
 navigating to it.
 
 ## Browser walkthrough: done 2026-10-19

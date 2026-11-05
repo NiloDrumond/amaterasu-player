@@ -25,3 +25,5 @@ Playlist download is out of scope; it lands with the Downloads view.
 - The group is written before the cover is fetched, then rewritten with `coverKey`, so a hung or failed cover costs only the artwork. A stored cover is reused on re-enqueue. Persistence is also awaited before the cover fetch, since the cover can be the first byte.
 - For the Downloads view: `trackIds` is the authority on membership. A track already on the device when its album is enqueued keeps `groupId: null` (noted in `records.ts`).
 - The plan's `docs/offline-playback-checklist.md` belongs to ticket 05.
+- The service worker failure above diagnosed and fixed on 2026-11-05. It was dev only: SvelteKit's dev `$service-worker` module has no `base` export, so importing it failed the worker at link time. The worker now derives `base` itself. In the browser, the dev worker activates and pages still load, and the production worker still activates, controls the page and holds the shell.
+- `persisted()` reading false stays open as checklist defect 5, for P6.

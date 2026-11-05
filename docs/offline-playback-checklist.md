@@ -177,8 +177,9 @@ queue persists full track snapshots, so it needs no server.
 
 ## Defects found during the walkthrough
 
-**None block P5, and no code was changed in this ticket.** Numbers 1, 3 and 6
-are the ones worth a decision; number 2 is already tracked.
+**None block P5, and no code was changed in this ticket.** The **Status** line
+on each was added on 2026-11-05, after the walkthrough, and records where it
+stands now.
 
 1. **After a cold offline launch the visualizer has nowhere to draw.**
    `AudioVisualizer` is only rendered by the track, album and playlist table
@@ -186,35 +187,49 @@ are the ones worth a decision; number 2 is already tracked.
    The bar and the queue drawer do not use it. The analyser runs and nothing
    shows it. The next plan's Downloads view should fix this by being a track
    list that works offline; if it does not, this stays true.
+   **Status:** open, waits on the Downloads view.
 2. **The main pane reads `Error / Network error` on a cold offline `/albums`,**
    inside the shell rather than as the offline panel. Already tracked:
    `.scratch/offline-shell-recovery/issues/02-page-failures-say-what-happened.md`
    names these inline errors.
+   **Status:** fixed by that ticket (`fa92c59`), after this walkthrough.
 3. **A track that fails offline fails silently.** The player stops at 0:00 and
    stays there. `<audio>` has no `onerror`, so there is no message and no skip to
    the next downloaded track. Pressing Next or Previous recovers immediately, so
    this is a dead end rather than a break, but a listener with a mixed queue
    sees music simply stop.
+   **Status:** fixed. A failed track now shows a toast and skips ahead, so a
+   mixed queue reaches its next playable track, and playback stops once nothing
+   is left to try. A failure while nothing is playing stays quiet, and play
+   retries a failed track. Checked in a browser with streams answering 503: an
+   album skipped two tracks and played the downloaded third.
 4. **A killed download leaves a 0-byte stub in the OPFS.**
    `getFileHandle({ create: true })` runs before the write, and the cleanup that
    removes it cannot run in a dead tab. Harmless: no record points at it, a
    retry replaces it, and it costs no space. If the track is never retried the
    stub stays, so any later OPFS accounting or clear-all should walk the
    directory rather than the records.
+   **Status:** open and harmless; the note above is for clear-all.
 5. **`navigator.storage.persisted()` was `false` after a 545 MB download,** so
    these downloads remain evictable. Eviction degrades safely, since a record
    with no bytes resolves to the stream, but offline that is a track that no
    longer plays. Seen once, on `localhost`; Chrome grants persistence on its own
    heuristics, so an installed PWA may well differ. Worth checking in P6.
+   **Status:** open, for P6.
 6. **Signing out keeps the downloads and the player queue.** 28 records and 28
    files survived, as did `amaterasu-player-state`, and the tab title still
    named the last track on `/login`. The plan only asks for the cached profile
    to clear, so this is not a Review Focus 4 failure, but on a shared browser
    the next account inherits the last one's library snapshots and queue. Worth
    an explicit decision when the Downloads view lands.
+   **Status:** open, needs that decision. Also still true: the tab title on
+   `/login` names the last track.
 7. **Cosmetic:** the header's `Downloading 5/26` and `Downloaded` labels are wide
    enough at a 1146px viewport to wrap `Edit (admin)` onto a second line, which
    moves the track table down when a download starts.
+   **Status:** fixed. The button now reads `5/26` while busy, with the full
+   label for screen readers, and `Saved` when done, neither wider than
+   `Download`. The table stayed put through every state at 1146px.
 
 **Expected, not defects:** a killed album does not resume. The other 74 Katana
 ZERO tracks were simply never started, the group record still lists all 76, and
