@@ -18,6 +18,17 @@
 		if (offline && online && !wasOnline) void invalidateAll();
 		wasOnline = online;
 	});
+
+	// A recheck's rerun normally reloads the failed page along with the layout,
+	// but a page that failed again in that rerun still has to recover once the
+	// session is fresh. This is a transition too: a mid-session outage is never
+	// stale, so it stays on "Try again".
+	let wasStale = page.data.stale === true;
+	$effect(() => {
+		const stale = page.data.stale === true;
+		if (offline && wasStale && !stale) void invalidateAll();
+		wasStale = stale;
+	});
 </script>
 
 <div class="flex min-h-[60vh] flex-col items-center justify-center gap-3 text-center">

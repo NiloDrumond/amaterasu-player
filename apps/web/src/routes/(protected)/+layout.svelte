@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { onDestroy } from 'svelte';
+	import { invalidate } from '$app/navigation';
 	import AppSidebar from '$lib/components/app-sidebar.svelte';
 	import MobileTopBar from '$lib/components/mobile-top-bar.svelte';
 	import PlayerBar from '$lib/components/player/player-bar.svelte';
@@ -9,9 +11,17 @@
 		hydratePlayerFromStorage,
 		setupPlayerPersistence,
 	} from '$lib/player/player-persistence.svelte';
+	import { getCurrentUser } from '$lib/services/auth-service';
 	import { usePlayerShortcuts } from '$lib/shortcuts/player-shortcuts.svelte';
+	import { createConnectivitySource } from '$lib/state/connectivity.svelte';
 	import { getVolume, initUserPreferences, setVolume } from '$lib/state/user-preferences.svelte';
 	import { setPageHeading } from '$lib/state/page-heading.svelte';
+	import {
+		SESSION_DEPENDENCY,
+		SessionRecheck,
+		createVisibilitySource,
+		intervalTimer,
+	} from '$lib/state/session-recheck';
 
 	let { data, children } = $props();
 	const player = setPlayer();
@@ -25,6 +35,15 @@
 		if (wasStale && !data.stale) initUserPreferences(data.user.preferences);
 		wasStale = data.stale;
 	});
+	const recheck = new SessionRecheck({
+		connectivity: createConnectivitySource(),
+		visibility: createVisibilitySource(),
+		probe: async () => (await getCurrentUser(fetch)).status,
+		rerun: () => invalidate(SESSION_DEPENDENCY),
+		timer: intervalTimer,
+	});
+	$effect(() => recheck.setStale(data.stale));
+	onDestroy(() => recheck.setStale(false));
 	const initialVolume = getVolume();
 	if (initialVolume !== null) {
 		player.volume = initialVolume;
