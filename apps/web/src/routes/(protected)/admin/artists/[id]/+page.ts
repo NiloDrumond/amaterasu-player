@@ -9,9 +9,12 @@ export const load: PageLoad = async ({ fetch, params }) => {
 	if (status === 404) error(404, 'Artist not found');
 	if (!artist) error(...classifyPageFailure(status, err));
 
-	const [{ data: albums }, { data: tracks }] = await Promise.all([
+	const [albums, tracks] = await Promise.all([
 		getArtistAlbums(fetch, artist.id),
 		getArtistTracks(fetch, artist.id),
 	]);
-	return { artist, albums: albums ?? [], tracks: tracks ?? [] };
+	if (!albums.data) error(...classifyPageFailure(albums.status, albums.error));
+	if (!tracks.data) error(...classifyPageFailure(tracks.status, tracks.error));
+
+	return { artist, albums: albums.data, tracks: tracks.data };
 };

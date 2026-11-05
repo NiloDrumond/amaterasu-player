@@ -1,9 +1,9 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import { page } from '$app/state';
+	import { navigating, page } from '$app/state';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input/index.js';
-	import { searchAll, type SearchEntityType, type SearchHit } from '$lib/services/search-service';
+	import type { SearchEntityType, SearchHit } from '$lib/services/search-service';
 	import { onMount } from 'svelte';
 
 	const TYPES: Array<{ value: SearchEntityType; label: string }> = [
@@ -14,34 +14,17 @@
 		{ value: 'collection', label: 'Collections' },
 	];
 
-	const PAGE_SIZE = 25;
+	let { data } = $props();
 
 	let q = $derived(page.url.searchParams.get('q') ?? '');
 	let type = $derived((page.url.searchParams.get('type') as SearchEntityType | null) ?? 'track');
 	let pageNum = $derived(Number.parseInt(page.url.searchParams.get('page') ?? '1', 10));
 
 	let queryInput = $state('');
-	let hits = $state<SearchHit[]>([]);
-	let loading = $state(false);
-	let lastFetchKey = '';
+	const loading = $derived(navigating.to?.route.id === page.route.id);
 
 	onMount(() => {
 		queryInput = q;
-	});
-
-	$effect(() => {
-		const key = `${q}::${type}::${pageNum}`;
-		if (key === lastFetchKey) return;
-		lastFetchKey = key;
-		if (!q) {
-			hits = [];
-			return;
-		}
-		loading = true;
-		searchAll(fetch, { q, type, page: pageNum, pageSize: PAGE_SIZE }).then((res) => {
-			hits = res.data ?? [];
-			loading = false;
-		});
 	});
 
 	function setUrl(params: { q?: string; type?: SearchEntityType; page?: number }) {
@@ -109,11 +92,11 @@
 		<p class="text-sm text-muted-foreground">Enter a query above to search the library.</p>
 	{:else if loading}
 		<p class="text-sm text-muted-foreground">Searching…</p>
-	{:else if hits.length === 0}
+	{:else if data.hits.length === 0}
 		<p class="text-sm text-muted-foreground">No results for "{q}".</p>
 	{:else}
 		<ul class="flex flex-col divide-y rounded border">
-			{#each hits as hit (hit.id)}
+			{#each data.hits as hit (hit.id)}
 				<li>
 					<a href={hrefFor(hit)} class="flex flex-col px-3 py-2 hover:bg-muted">
 						<span class="font-medium">{hit.title}</span>
@@ -138,7 +121,7 @@
 			<Button
 				variant="outline"
 				size="sm"
-				disabled={hits.length < PAGE_SIZE}
+				disabled={data.hits.length < data.pageSize}
 				onclick={() => setUrl({ page: pageNum + 1 })}
 			>
 				Next
