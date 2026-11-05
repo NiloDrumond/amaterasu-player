@@ -418,11 +418,18 @@ the APK one codebase rather than two.
 
 ### Download queue
 
-`downloads.svelte.ts`: concurrency of 2–3, per-track progress, retry with
-backoff, resume of interrupted transfers via Range, pause and resume, and a
-"download over Wi-Fi only" preference backed by `@capacitor/network`. Download
-controls appear on album, playlist and track rows; a Downloads view lists
-groups with storage accounting and a clear-all action.
+`downloads.svelte.ts`: concurrency of 2, per-track progress and retry with
+backoff. Download controls appear on album, playlist and track rows; a
+Downloads view lists groups with storage accounting and a clear-all action.
+
+Two things first planned here were cut on 2026-11-05: pause and resume, and
+resume of interrupted transfers via Range. Partial OPFS writes are discarded on
+failure, so byte-level resume would need a second write path, and a lost
+transfer costs only one track: a group can be resumed, and resuming skips what
+is already on the device. The "download over Wi-Fi only" preference and the
+transcode profile for downloads moved to P6.
+
+Specified in `.scratch/downloads-view/spec.md`.
 
 ### The player seam
 
@@ -459,14 +466,19 @@ a client-supplied `playedAt`, validated as neither in the future nor absurdly
 old. Without it, a flight's worth of listening lands at a single
 reconnection-time instant.
 
+A replay can repeat a play whose response was lost, so scrobbles also carry a
+client-generated id. See `docs/adr/0001-client-ids-for-replayed-scrobbles.md`.
+
 Playlist mutations are rejected offline. Ordering conflicts are not worth
 solving yet.
+
+Specified in `.scratch/outbox/spec.md`.
 
 ### Testing
 
 The store and queue logic is pure enough to test headlessly under vitest
-against a fake `BlobStore`: queue state transitions, resume behaviour, eviction
-of removed groups, outbox replay ordering and idempotency.
+against a fake `BlobStore`: queue state transitions, group resume, eviction of
+removed groups, outbox replay ordering and idempotency.
 
 ## P6 — Capacitor packaging and release CI
 
@@ -478,6 +490,13 @@ of removed groups, outbox replay ordering and idempotency.
 - Plugins: `@capacitor/filesystem`, `@capacitor/preferences`,
   `@capacitor/network`, plus whichever media/foreground-service plugin P0
   validates.
+- `CapacitorBlobStore`, and the CORS header and media token that the
+  cross-origin stream needs.
+- From P5: a "download over Wi-Fi only" preference backed by
+  `@capacitor/network`, and a single global transcode profile for downloads, so
+  that a phone is not asked to store FLAC. P5 downloads `original` only.
+- Check `navigator.storage.persisted()` in an installed app. It was `false`
+  after a 545 MB download on `localhost`, which leaves downloads evictable.
 
 ### Release workflow
 
