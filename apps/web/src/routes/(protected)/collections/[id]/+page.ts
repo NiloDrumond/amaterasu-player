@@ -1,4 +1,5 @@
 import { error } from '@sveltejs/kit';
+import { classifyPageFailure } from '$lib/services/auth-guard';
 import { extractPaginationFromUrl } from '$lib/utils/pagination';
 import { getCollection, getCollectionAlbums } from '$lib/services/album-collection-service';
 import type { PageLoad } from './$types';
@@ -13,8 +14,16 @@ export const load: PageLoad = async ({ fetch, params, url }) => {
 	if (collectionRes.status === 404) {
 		error(404, 'Collection not found');
 	}
-	if (collectionRes.error || albumsRes.error || !collectionRes.data || !albumsRes.data) {
-		error(500, collectionRes.error ?? albumsRes.error ?? 'Failed to load collection');
+	if (!collectionRes.data) {
+		error(
+			...classifyPageFailure(
+				collectionRes.status,
+				collectionRes.error ?? 'Failed to load collection',
+			),
+		);
+	}
+	if (!albumsRes.data) {
+		error(...classifyPageFailure(albumsRes.status, albumsRes.error ?? 'Failed to load collection'));
 	}
 
 	return {

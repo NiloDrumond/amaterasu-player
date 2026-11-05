@@ -44,3 +44,19 @@ export function resolveSession(
 	}
 	return { kind: outcome };
 }
+
+/**
+ * Turns a failed page load into the page error to throw, as
+ * `error(...classifyPageFailure(status, message))`. A null status is the same
+ * honest offline signal `classifyGuardResult` reads, and for the same reason
+ * this takes no connectivity argument.
+ */
+export function classifyPageFailure(
+	status: number | null,
+	message: string | null,
+): [number, App.Error] {
+	if (status === null) return [503, { message: "You're offline", offline: true }];
+	// `error()` itself throws on anything outside this range.
+	const failed = status >= 400 && status <= 599;
+	return [failed ? status : 500, { message: message ?? 'Something went wrong.' }];
+}

@@ -1,4 +1,5 @@
 import { error } from '@sveltejs/kit';
+import { classifyPageFailure } from '$lib/services/auth-guard';
 import type { PageLoad } from './$types';
 import { getArtist, getArtistAlbums, getArtistTracks } from '$lib/services/artist-service';
 import type { AlbumResponse } from '$lib/bindings/response/album/album-response';
@@ -21,12 +22,20 @@ export const load: PageLoad = async ({ fetch, params }): Promise<LoadData> => {
 		error(404, 'Artist not found');
 	}
 
-	if (artistResult.error || albumsResult.error || tracksResult.error) {
-		error(500, 'Failed to load artist');
+	if (!artistResult.data) {
+		error(
+			...classifyPageFailure(artistResult.status, artistResult.error ?? 'Failed to load artist'),
+		);
 	}
-
-	if (!artistResult.data || !albumsResult.data || !tracksResult.data) {
-		error(500, 'Failed to load artist');
+	if (!albumsResult.data) {
+		error(
+			...classifyPageFailure(albumsResult.status, albumsResult.error ?? 'Failed to load artist'),
+		);
+	}
+	if (!tracksResult.data) {
+		error(
+			...classifyPageFailure(tracksResult.status, tracksResult.error ?? 'Failed to load artist'),
+		);
 	}
 
 	return {

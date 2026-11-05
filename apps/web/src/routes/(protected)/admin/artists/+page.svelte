@@ -7,29 +7,23 @@
 	let { data } = $props();
 
 	function onChangePage(newPage: number) {
-		if (!data.artists) return;
 		const url = new URL(page.url);
 		url.searchParams.set('offset', (data.artists.limit * (newPage - 1)).toString());
 		goto(url);
 	}
 </script>
 
-{#if data.error}
-	<h1>Error</h1>
-	<p>{data.error.message}</p>
-{:else}
-	<div class="flex flex-col gap-2 p-4">
-		<h1 class="tracking-widest uppercase">Artists</h1>
-		<DataTable
-			storageKey="admin:artists"
-			data={data.artists.data}
-			columns={artistsColumns}
-			pagination={{
-				page: data.page,
-				totalPages: Math.ceil(Number(data.artists.total) / data.artists.limit),
-				onChangePage,
-			}}
-			onRowClick={(row) => goto(`/admin/artists/${row.id}`)}
-		/>
-	</div>
-{/if}
+<div class="flex flex-col gap-2 p-4">
+	<h1 class="tracking-widest uppercase">Artists</h1>
+	<DataTable
+		storageKey="admin:artists"
+		data={data.artists.data}
+		columns={artistsColumns}
+		pagination={{
+			page: data.page,
+			totalPages: Math.ceil(Number(data.artists.total) / data.artists.limit),
+			onChangePage,
+		}}
+		onRowClick={(row) => goto(`/admin/artists/${row.id}`)}
+	/>
+</div>

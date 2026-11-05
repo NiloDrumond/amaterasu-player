@@ -19,8 +19,8 @@
 	let categoryDialogOpen = $state(false);
 	let editingCategory = $state<TagCategoryResponse | null>(null);
 
-	const categories = $derived(data.categories ?? []);
-	const tags = $derived(data.tags ?? []);
+	const categories = $derived(data.categories);
+	const tags = $derived(data.tags);
 
 	const tagsByCategory = $derived.by(() => {
 		const grouped: Record<string, TagResponse[]> = {};
@@ -74,59 +74,54 @@
 	}
 </script>
 
-{#if data.error}
-	<h1>Error</h1>
-	<p>{data.error.message}</p>
-{:else}
-	<div class="flex flex-col gap-4 p-4">
-		<div class="flex items-center justify-between">
-			<h1 class="hidden tracking-widest uppercase md:block">Tags</h1>
-			<div class="flex gap-2">
-				<Button variant="outline" class="gap-2" onclick={openCreateCategory}>
-					<Icons.AddFolder class="size-4" />
-					New Category
-				</Button>
-				<Button class="gap-2" onclick={openCreateTag}>
-					<Icons.Add class="size-4" />
-					New Tag
-				</Button>
-			</div>
-		</div>
-
-		<div class="flex flex-col gap-3">
-			{#each categories as category, i (category.id)}
-				<TagCategorySection
-					{category}
-					tags={tagsByCategory.grouped[category.id] ?? []}
-					onTagClick={openEditTag}
-					onCategoryEdit={openEditCategory}
-					onChanged={() => invalidateAll()}
-					onMoveUp={() => moveCategory(i, -1)}
-					onMoveDown={() => moveCategory(i, 1)}
-					canMoveUp={i > 0}
-					canMoveDown={i < categories.length - 1}
-				/>
-			{/each}
-			<TagCategorySection
-				category={null}
-				tags={tagsByCategory.uncategorized}
-				onTagClick={openEditTag}
-				onChanged={() => invalidateAll()}
-			/>
+<div class="flex flex-col gap-4 p-4">
+	<div class="flex items-center justify-between">
+		<h1 class="hidden tracking-widest uppercase md:block">Tags</h1>
+		<div class="flex gap-2">
+			<Button variant="outline" class="gap-2" onclick={openCreateCategory}>
+				<Icons.AddFolder class="size-4" />
+				New Category
+			</Button>
+			<Button class="gap-2" onclick={openCreateTag}>
+				<Icons.Add class="size-4" />
+				New Tag
+			</Button>
 		</div>
 	</div>
 
-	<TagDialog
-		bind:open={tagDialogOpen}
-		tag={editingTag}
-		{categories}
-		{defaultCategoryId}
-		onSaved={() => invalidateAll()}
-	/>
+	<div class="flex flex-col gap-3">
+		{#each categories as category, i (category.id)}
+			<TagCategorySection
+				{category}
+				tags={tagsByCategory.grouped[category.id] ?? []}
+				onTagClick={openEditTag}
+				onCategoryEdit={openEditCategory}
+				onChanged={() => invalidateAll()}
+				onMoveUp={() => moveCategory(i, -1)}
+				onMoveDown={() => moveCategory(i, 1)}
+				canMoveUp={i > 0}
+				canMoveDown={i < categories.length - 1}
+			/>
+		{/each}
+		<TagCategorySection
+			category={null}
+			tags={tagsByCategory.uncategorized}
+			onTagClick={openEditTag}
+			onChanged={() => invalidateAll()}
+		/>
+	</div>
+</div>
 
-	<TagCategoryDialog
-		bind:open={categoryDialogOpen}
-		category={editingCategory}
-		onSaved={() => invalidateAll()}
-	/>
-{/if}
+<TagDialog
+	bind:open={tagDialogOpen}
+	tag={editingTag}
+	{categories}
+	{defaultCategoryId}
+	onSaved={() => invalidateAll()}
+/>
+
+<TagCategoryDialog
+	bind:open={categoryDialogOpen}
+	category={editingCategory}
+	onSaved={() => invalidateAll()}
+/>

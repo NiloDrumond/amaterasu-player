@@ -41,7 +41,6 @@
 	});
 
 	function onChangePage(newPage: number) {
-		if (!data.albums) return;
 		const url = new URL(page.url);
 		url.searchParams.set('offset', (data.albums.limit * (newPage - 1)).toString());
 		goto(url);
@@ -59,60 +58,55 @@
 	}
 </script>
 
-{#if data.error}
-	<h1>Error</h1>
-	<p>{data.error.message}</p>
-{:else}
-	<div class="flex flex-col gap-3 p-4">
-		<h1 class="hidden tracking-widest uppercase md:block">Albums</h1>
-		<FilterBar entity="albums" {filter} onChange={onFilterChange}>
-			{#snippet leading()}
-				<SearchInput
-					value={getTextSearch(filter)}
-					onChange={(q) => onFilterChange(setTextSearch(filter, q))}
-					placeholder="Search albums…"
-				/>
-			{/snippet}
-			{#snippet trailing()}
-				<ShuffleButton
-					active={extractSortFromUrl(page.url).sort === 'random'}
-					onShuffle={() => {
-						goto(applyRandomSortToUrl(new URL(page.url), generateSeed()), {
-							keepFocus: true,
-							noScroll: true,
-						});
-					}}
-				/>
-				<SaveAsAlbumCollection {filter} />
-			{/snippet}
-		</FilterBar>
-		<DataTable
-			storageKey="albums"
-			data={data.albums.data}
-			columns={albumsColumns}
-			pagination={{
-				page: data.page,
-				totalPages: Math.ceil(Number(data.albums.total) / data.albums.limit),
-				onChangePage: onChangePage,
-			}}
-			serverSort={{
-				...extractSortFromUrl(page.url),
-				onSortChange: (sort: string | null, dir: SortDir) => {
-					goto(applySortToUrl(new URL(page.url), sort, dir), {
+<div class="flex flex-col gap-3 p-4">
+	<h1 class="hidden tracking-widest uppercase md:block">Albums</h1>
+	<FilterBar entity="albums" {filter} onChange={onFilterChange}>
+		{#snippet leading()}
+			<SearchInput
+				value={getTextSearch(filter)}
+				onChange={(q) => onFilterChange(setTextSearch(filter, q))}
+				placeholder="Search albums…"
+			/>
+		{/snippet}
+		{#snippet trailing()}
+			<ShuffleButton
+				active={extractSortFromUrl(page.url).sort === 'random'}
+				onShuffle={() => {
+					goto(applyRandomSortToUrl(new URL(page.url), generateSeed()), {
 						keepFocus: true,
 						noScroll: true,
 					});
-				},
-			}}
-			onRowClick={(row) => goto(`/albums/${row.id}`)}
-			isRowPlaying={(row) => row.id === player.currentOrigin.albumId}
-		>
-			{#snippet rowContextMenu({ row, trigger })}
-				<AlbumRowContextMenu id={row.id} {trigger} />
-			{/snippet}
-			{#snippet mobileRow({ row })}
-				<AlbumMobileRow album={row} />
-			{/snippet}
-		</DataTable>
-	</div>
-{/if}
+				}}
+			/>
+			<SaveAsAlbumCollection {filter} />
+		{/snippet}
+	</FilterBar>
+	<DataTable
+		storageKey="albums"
+		data={data.albums.data}
+		columns={albumsColumns}
+		pagination={{
+			page: data.page,
+			totalPages: Math.ceil(Number(data.albums.total) / data.albums.limit),
+			onChangePage: onChangePage,
+		}}
+		serverSort={{
+			...extractSortFromUrl(page.url),
+			onSortChange: (sort: string | null, dir: SortDir) => {
+				goto(applySortToUrl(new URL(page.url), sort, dir), {
+					keepFocus: true,
+					noScroll: true,
+				});
+			},
+		}}
+		onRowClick={(row) => goto(`/albums/${row.id}`)}
+		isRowPlaying={(row) => row.id === player.currentOrigin.albumId}
+	>
+		{#snippet rowContextMenu({ row, trigger })}
+			<AlbumRowContextMenu id={row.id} {trigger} />
+		{/snippet}
+		{#snippet mobileRow({ row })}
+			<AlbumMobileRow album={row} />
+		{/snippet}
+	</DataTable>
+</div>

@@ -1,5 +1,6 @@
 import type { PageLoad } from './$types';
 import { error } from '@sveltejs/kit';
+import { classifyPageFailure } from '$lib/services/auth-guard';
 import { getReviewQueue } from '$lib/services/admin-service';
 import { getReviewQueueMbSuggestions } from '$lib/services/musicbrainz-service';
 import type { MetadataSuggestionResponse } from '$lib/bindings/response/admin/metadata-suggestion-response';
@@ -8,8 +9,8 @@ const PAGE_SIZE = 20;
 
 export const load: PageLoad = async ({ fetch, url }) => {
 	const offset = Math.max(0, Number(url.searchParams.get('offset') ?? '0') || 0);
-	const { data, error: err } = await getReviewQueue(fetch, { offset, limit: PAGE_SIZE });
-	if (err || !data) error(500, err ?? 'Failed to load review queue');
+	const { data, error: err, status } = await getReviewQueue(fetch, { offset, limit: PAGE_SIZE });
+	if (!data) error(...classifyPageFailure(status, err ?? 'Failed to load review queue'));
 
 	// Collect every album + artist on this page so we can batch-fetch all
 	// their pending MB suggestions in one round-trip. If MB is disabled or

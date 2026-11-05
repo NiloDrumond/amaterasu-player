@@ -1,4 +1,5 @@
 import { error } from '@sveltejs/kit';
+import { classifyPageFailure } from '$lib/services/auth-guard';
 import type { PageLoad } from './$types';
 import { getPlaylist, getPlaylistTracks } from '$lib/services/playlist-service';
 import type { PlaylistResponse } from '$lib/bindings/response/playlist/playlist-response';
@@ -18,12 +19,18 @@ export const load: PageLoad = async ({ fetch, params }): Promise<LoadData> => {
 		error(404, 'Playlist not found');
 	}
 
-	if (playlistResult.error || tracksResult.error) {
-		error(500, 'Failed to load playlist');
+	if (!playlistResult.data) {
+		error(
+			...classifyPageFailure(
+				playlistResult.status,
+				playlistResult.error ?? 'Failed to load playlist',
+			),
+		);
 	}
-
-	if (!playlistResult.data || !tracksResult.data) {
-		error(500, 'Failed to load playlist');
+	if (!tracksResult.data) {
+		error(
+			...classifyPageFailure(tracksResult.status, tracksResult.error ?? 'Failed to load playlist'),
+		);
 	}
 
 	return {

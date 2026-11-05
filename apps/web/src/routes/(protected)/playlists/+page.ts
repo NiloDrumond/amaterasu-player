@@ -2,12 +2,17 @@ import { extractPaginationFromUrl, extractSortFromUrl } from '$lib/utils/paginat
 import type { PageLoad } from './$types';
 import { getPlaylists } from '$lib/services/playlist-service';
 import { error } from '@sveltejs/kit';
+import { classifyPageFailure } from '$lib/services/auth-guard';
 
 export const load: PageLoad = async ({ fetch, url }) => {
 	const { limit, offset, page } = extractPaginationFromUrl(url);
 	const { sort, dir, seed } = extractSortFromUrl(url);
 	const q = url.searchParams.get('q');
-	const { data: playlists, error: errorMessage } = await getPlaylists(fetch, {
+	const {
+		data: playlists,
+		error: errorMessage,
+		status,
+	} = await getPlaylists(fetch, {
 		limit,
 		offset,
 		q,
@@ -16,12 +21,9 @@ export const load: PageLoad = async ({ fetch, url }) => {
 		seed,
 	});
 
-	if (errorMessage) {
-		return { playlists: null, error: { status: 500, message: errorMessage }, page };
-	}
 	if (!playlists) {
-		error(500, 'Failed to load playlists');
+		error(...classifyPageFailure(status, errorMessage ?? 'Failed to load playlists'));
 	}
 
-	return { playlists, error: null, page };
+	return { playlists, page };
 };

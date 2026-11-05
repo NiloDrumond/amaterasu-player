@@ -65,111 +65,103 @@
 	}
 
 	function onChangePage(newPage: number) {
-		if (!data.playlists) return;
 		const url = new URL(page.url);
 		url.searchParams.set('offset', (data.playlists.limit * (newPage - 1)).toString());
 		goto(url);
 	}
 </script>
 
-{#if data.error}
-	<h1>Error</h1>
-	<p>{data.error.message}</p>
-{:else}
-	<div class="flex flex-col gap-3 p-4">
-		<h1 class="hidden tracking-widest uppercase md:block">Playlists</h1>
-		<div class="flex flex-row flex-wrap items-center gap-2">
-			<SearchInput
-				value={page.url.searchParams.get('q') ?? ''}
-				onChange={onSearch}
-				placeholder="Search playlists…"
-			/>
-			<ShuffleButton
-				active={extractSortFromUrl(page.url).sort === 'random'}
-				onShuffle={() => {
-					goto(applyRandomSortToUrl(new URL(page.url), generateSeed()), {
-						keepFocus: true,
-						noScroll: true,
-					});
-				}}
-			/>
-			<div class="ml-auto"></div>
-			<Dialog.Root
-				bind:open={dialogOpen}
-				onOpenChange={(open) => {
-					if (!open) newPlaylistName = '';
-				}}
-			>
-				<Dialog.Trigger>
-					{#snippet child({ props })}
-						<Button {...props} class="gap-2">
-							<Icons.Add class="size-4" />
-							New Playlist
-						</Button>
-					{/snippet}
-				</Dialog.Trigger>
-				<Dialog.Content>
-					<Dialog.Header>
-						<Dialog.Title>New Playlist</Dialog.Title>
-						<Dialog.Description>Give your playlist a name to get started.</Dialog.Description>
-					</Dialog.Header>
-					<form onsubmit={createPlaylist}>
-						<FieldGroup>
-							<Field>
-								<FieldLabel for="playlist-name">Name</FieldLabel>
-								<Input
-									id="playlist-name"
-									bind:value={newPlaylistName}
-									placeholder="My Playlist"
-									autocomplete="off"
-									required
-								/>
-							</Field>
-							<Dialog.Footer>
-								<Dialog.Close>
-									{#snippet child({ props })}
-										<Button {...props} variant="ghost" type="button">Cancel</Button>
-									{/snippet}
-								</Dialog.Close>
-								<Button type="submit" disabled={submitting || !newPlaylistName.trim()}>
-									{submitting ? 'Creating…' : 'Create'}
-								</Button>
-							</Dialog.Footer>
-						</FieldGroup>
-					</form>
-				</Dialog.Content>
-			</Dialog.Root>
-		</div>
-
-		<DataTable
-			storageKey="playlists"
-			data={data.playlists?.data ?? []}
-			{columns}
-			pagination={data.playlists
-				? {
-						page: data.page,
-						totalPages: Math.ceil(Number(data.playlists.total) / data.playlists.limit),
-						onChangePage,
-					}
-				: undefined}
-			serverSort={{
-				...extractSortFromUrl(page.url),
-				onSortChange: (sort: string | null, dir: SortDir) => {
-					goto(applySortToUrl(new URL(page.url), sort, dir), {
-						keepFocus: true,
-						noScroll: true,
-					});
-				},
+<div class="flex flex-col gap-3 p-4">
+	<h1 class="hidden tracking-widest uppercase md:block">Playlists</h1>
+	<div class="flex flex-row flex-wrap items-center gap-2">
+		<SearchInput
+			value={page.url.searchParams.get('q') ?? ''}
+			onChange={onSearch}
+			placeholder="Search playlists…"
+		/>
+		<ShuffleButton
+			active={extractSortFromUrl(page.url).sort === 'random'}
+			onShuffle={() => {
+				goto(applyRandomSortToUrl(new URL(page.url), generateSeed()), {
+					keepFocus: true,
+					noScroll: true,
+				});
 			}}
-			onRowClick={(row) => goto(`/playlists/${row.id}`)}
-			isRowPlaying={(row) => row.id === player.currentOrigin.playlistId}
+		/>
+		<div class="ml-auto"></div>
+		<Dialog.Root
+			bind:open={dialogOpen}
+			onOpenChange={(open) => {
+				if (!open) newPlaylistName = '';
+			}}
 		>
-			{#snippet rowContextMenu({ row, trigger })}
-				<PlaylistRowContextMenu id={row.id} onDeleted={() => invalidateAll()} {trigger} />
-			{/snippet}
-			{#snippet mobileRow({ row })}
-				<PlaylistMobileRow playlist={row} onDeleted={() => invalidateAll()} />
-			{/snippet}
-		</DataTable>
+			<Dialog.Trigger>
+				{#snippet child({ props })}
+					<Button {...props} class="gap-2">
+						<Icons.Add class="size-4" />
+						New Playlist
+					</Button>
+				{/snippet}
+			</Dialog.Trigger>
+			<Dialog.Content>
+				<Dialog.Header>
+					<Dialog.Title>New Playlist</Dialog.Title>
+					<Dialog.Description>Give your playlist a name to get started.</Dialog.Description>
+				</Dialog.Header>
+				<form onsubmit={createPlaylist}>
+					<FieldGroup>
+						<Field>
+							<FieldLabel for="playlist-name">Name</FieldLabel>
+							<Input
+								id="playlist-name"
+								bind:value={newPlaylistName}
+								placeholder="My Playlist"
+								autocomplete="off"
+								required
+							/>
+						</Field>
+						<Dialog.Footer>
+							<Dialog.Close>
+								{#snippet child({ props })}
+									<Button {...props} variant="ghost" type="button">Cancel</Button>
+								{/snippet}
+							</Dialog.Close>
+							<Button type="submit" disabled={submitting || !newPlaylistName.trim()}>
+								{submitting ? 'Creating…' : 'Create'}
+							</Button>
+						</Dialog.Footer>
+					</FieldGroup>
+				</form>
+			</Dialog.Content>
+		</Dialog.Root>
 	</div>
-{/if}
+
+	<DataTable
+		storageKey="playlists"
+		data={data.playlists.data}
+		{columns}
+		pagination={{
+			page: data.page,
+			totalPages: Math.ceil(Number(data.playlists.total) / data.playlists.limit),
+			onChangePage,
+		}}
+		serverSort={{
+			...extractSortFromUrl(page.url),
+			onSortChange: (sort: string | null, dir: SortDir) => {
+				goto(applySortToUrl(new URL(page.url), sort, dir), {
+					keepFocus: true,
+					noScroll: true,
+				});
+			},
+		}}
+		onRowClick={(row) => goto(`/playlists/${row.id}`)}
+		isRowPlaying={(row) => row.id === player.currentOrigin.playlistId}
+	>
+		{#snippet rowContextMenu({ row, trigger })}
+			<PlaylistRowContextMenu id={row.id} onDeleted={() => invalidateAll()} {trigger} />
+		{/snippet}
+		{#snippet mobileRow({ row })}
+			<PlaylistMobileRow playlist={row} onDeleted={() => invalidateAll()} />
+		{/snippet}
+	</DataTable>
+</div>

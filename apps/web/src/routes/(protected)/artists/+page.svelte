@@ -18,7 +18,6 @@
 	let { data } = $props();
 
 	function onChangePage(newPage: number) {
-		if (!data.artists) return;
 		const url = new URL(page.url);
 		url.searchParams.set('offset', (data.artists.limit * (newPage - 1)).toString());
 		goto(url);
@@ -33,54 +32,49 @@
 	}
 </script>
 
-{#if data.error}
-	<h1>Error</h1>
-	<p>{data.error.message}</p>
-{:else}
-	<div class="flex flex-col gap-3 p-4">
-		<h1 class="hidden tracking-widest uppercase md:block">Artists</h1>
-		<div class="flex flex-row flex-wrap items-center gap-2">
-			<SearchInput
-				value={page.url.searchParams.get('q') ?? ''}
-				onChange={onSearch}
-				placeholder="Search artists…"
-			/>
-			<ShuffleButton
-				active={extractSortFromUrl(page.url).sort === 'random'}
-				onShuffle={() => {
-					goto(applyRandomSortToUrl(new URL(page.url), generateSeed()), {
-						keepFocus: true,
-						noScroll: true,
-					});
-				}}
-			/>
-		</div>
-		<DataTable
-			storageKey="artists"
-			data={data.artists.data}
-			columns={artistsColumns}
-			pagination={{
-				page: data.page,
-				totalPages: Math.ceil(Number(data.artists.total) / data.artists.limit),
-				onChangePage: onChangePage,
+<div class="flex flex-col gap-3 p-4">
+	<h1 class="hidden tracking-widest uppercase md:block">Artists</h1>
+	<div class="flex flex-row flex-wrap items-center gap-2">
+		<SearchInput
+			value={page.url.searchParams.get('q') ?? ''}
+			onChange={onSearch}
+			placeholder="Search artists…"
+		/>
+		<ShuffleButton
+			active={extractSortFromUrl(page.url).sort === 'random'}
+			onShuffle={() => {
+				goto(applyRandomSortToUrl(new URL(page.url), generateSeed()), {
+					keepFocus: true,
+					noScroll: true,
+				});
 			}}
-			serverSort={{
-				...extractSortFromUrl(page.url),
-				onSortChange: (sort: string | null, dir: SortDir) => {
-					goto(applySortToUrl(new URL(page.url), sort, dir), {
-						keepFocus: true,
-						noScroll: true,
-					});
-				},
-			}}
-			onRowClick={(row) => goto(`/artists/${row.id}`)}
-		>
-			{#snippet rowContextMenu({ row, trigger })}
-				<ArtistRowContextMenu id={row.id} {trigger} />
-			{/snippet}
-			{#snippet mobileRow({ row })}
-				<ArtistMobileRow artist={row} />
-			{/snippet}
-		</DataTable>
+		/>
 	</div>
-{/if}
+	<DataTable
+		storageKey="artists"
+		data={data.artists.data}
+		columns={artistsColumns}
+		pagination={{
+			page: data.page,
+			totalPages: Math.ceil(Number(data.artists.total) / data.artists.limit),
+			onChangePage: onChangePage,
+		}}
+		serverSort={{
+			...extractSortFromUrl(page.url),
+			onSortChange: (sort: string | null, dir: SortDir) => {
+				goto(applySortToUrl(new URL(page.url), sort, dir), {
+					keepFocus: true,
+					noScroll: true,
+				});
+			},
+		}}
+		onRowClick={(row) => goto(`/artists/${row.id}`)}
+	>
+		{#snippet rowContextMenu({ row, trigger })}
+			<ArtistRowContextMenu id={row.id} {trigger} />
+		{/snippet}
+		{#snippet mobileRow({ row })}
+			<ArtistMobileRow artist={row} />
+		{/snippet}
+	</DataTable>
+</div>

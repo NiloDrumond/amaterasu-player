@@ -1,11 +1,13 @@
 import type { PageLoad } from './$types';
 import { error } from '@sveltejs/kit';
+import { classifyPageFailure } from '$lib/services/auth-guard';
 import { getAdminAlbum, getAdminArtist } from '$lib/services/admin-service';
 import { getAlbumTracks } from '$lib/services/album-service';
 
 export const load: PageLoad = async ({ fetch, params }) => {
-	const { data: album, error: err } = await getAdminAlbum(fetch, params.id);
-	if (err || !album) error(404, err ?? 'Album not found');
+	const { data: album, error: err, status } = await getAdminAlbum(fetch, params.id);
+	if (status === 404) error(404, 'Album not found');
+	if (!album) error(...classifyPageFailure(status, err));
 
 	const [artist, tracksRes] = await Promise.all([
 		album.artistId

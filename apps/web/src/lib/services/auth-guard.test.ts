@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { classifyGuardResult, resolveSession } from './auth-guard';
+import { classifyGuardResult, classifyPageFailure, resolveSession } from './auth-guard';
 import { makeUser } from './auth-test-support';
 
 describe('classifyGuardResult', () => {
@@ -49,5 +49,50 @@ describe('resolveSession', () => {
 	});
 	it('a success with no user resolves to error', () => {
 		expect(resolveSession(200, null, cached)).toEqual({ kind: 'error' });
+	});
+});
+
+describe('classifyPageFailure', () => {
+	it('a null status gives the offline error', () => {
+		expect(classifyPageFailure(null, 'Network error')).toEqual([
+			503,
+			{ message: "You're offline", offline: true },
+		]);
+	});
+	it('a 404 keeps the message it was given', () => {
+		expect(classifyPageFailure(404, 'Album not found')).toEqual([
+			404,
+			{ message: 'Album not found' },
+		]);
+	});
+	it('a 500 stays a 500 with its message', () => {
+		expect(classifyPageFailure(500, 'Database error')).toEqual([
+			500,
+			{ message: 'Database error' },
+		]);
+	});
+	it('a 429 stays a 429, not a generic 500', () => {
+		expect(classifyPageFailure(429, 'Too many requests')).toEqual([
+			429,
+			{ message: 'Too many requests' },
+		]);
+	});
+	it('a status that is not an error falls back to 500', () => {
+		expect(classifyPageFailure(200, 'Empty response')).toEqual([
+			500,
+			{ message: 'Empty response' },
+		]);
+	});
+	it('a failure with no message still has text', () => {
+		expect(classifyPageFailure(500, null)).toEqual([500, { message: 'Something went wrong.' }]);
+	});
+	it('a null message on a 404 keeps the status', () => {
+		expect(classifyPageFailure(404, null)).toEqual([404, { message: 'Something went wrong.' }]);
+	});
+	it('an outage with no message is still offline', () => {
+		expect(classifyPageFailure(null, null)).toEqual([
+			503,
+			{ message: "You're offline", offline: true },
+		]);
 	});
 });
