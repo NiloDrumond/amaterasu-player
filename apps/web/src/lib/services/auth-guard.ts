@@ -9,8 +9,8 @@ export type GuardOutcome = 'authenticated' | 'login' | 'offline' | 'error';
  *
  * It takes no connectivity argument on purpose: `navigator.onLine` reports
  * true on a LAN with the server down, so a network failure (a null status,
- * which `api()` produces only when the fetch itself throws) is the one honest
- * offline signal.
+ * which `api()` produces only when the connection itself fails) is the one
+ * honest offline signal.
  */
 export function classifyGuardResult(status: number | null): GuardOutcome {
 	if (status === 401) return 'login';

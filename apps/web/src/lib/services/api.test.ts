@@ -36,6 +36,36 @@ describe('api', () => {
 		expect(result.status).toBe(500);
 	});
 
+	// A captive portal or a misrouted proxy answers 200 with a page. The server
+	// was reached, so this must not read as offline.
+	it('reports a success body that is not JSON as a bad response, not an outage', async () => {
+		const mockFetch = vi.fn().mockResolvedValue({
+			ok: true,
+			status: 200,
+			headers: new Headers(),
+			json: () => Promise.reject(new SyntaxError('Unexpected token <')),
+		}) as unknown as typeof fetch;
+
+		const result = await api(mockFetch, '/api/test');
+
+		expect(result.data).toBeNull();
+		expect(result.status).toBe(502);
+		expect(result.error).toBeTruthy();
+	});
+
+	it('reports a connection lost while reading the body as an outage', async () => {
+		const mockFetch = vi.fn().mockResolvedValue({
+			ok: true,
+			status: 200,
+			headers: new Headers(),
+			json: () => Promise.reject(new TypeError('network error')),
+		}) as unknown as typeof fetch;
+
+		const result = await api(mockFetch, '/api/test');
+
+		expect(result).toEqual({ data: null, error: 'Network error', status: null });
+	});
+
 	it('serialises body as JSON and sets Content-Type header', async () => {
 		const mockFetch = vi.fn().mockResolvedValue({
 			ok: true,

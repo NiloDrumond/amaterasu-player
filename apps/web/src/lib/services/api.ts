@@ -8,6 +8,14 @@ export type Result<T> =
 
 type Fetch = typeof fetch;
 
+/**
+ * A success status with a body that is not the API's. Reported as a bad gateway,
+ * not as the 200 it claimed: every reader of `status` then treats it as the
+ * server error it is, and a session recheck does not take it for a definite
+ * answer that would rerun the layout.
+ */
+const BAD_RESPONSE_STATUS = 502;
+
 function httpFallback(res: Response): string {
 	return res.statusText || `HTTP ${res.status}`;
 }
@@ -64,7 +72,17 @@ export async function api<T>(
 		if (res.status === 204 || res.headers?.get('content-length') === '0') {
 			return { data: null as unknown as T, error: null, status: res.status };
 		}
-		const data = (await res.json()) as T;
+		let data: T;
+		try {
+			data = (await res.json()) as T;
+		} catch (err) {
+			// Only a parse failure lands here as a bad answer: something reached
+			// us, such as a captive portal or a misrouted proxy, but it was not
+			// the API. A connection lost mid-body is a TypeError, and an outage.
+			if (!(err instanceof SyntaxError)) throw err;
+			if (browser) logger.error('API response was not JSON', { url, method, status: res.status });
+			return { data: null, error: 'Invalid response from server', status: BAD_RESPONSE_STATUS };
+		}
 		return { data, error: null, status: res.status };
 	} catch {
 		if (browser) {
