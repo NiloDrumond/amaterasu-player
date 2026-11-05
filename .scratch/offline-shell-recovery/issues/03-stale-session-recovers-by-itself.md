@@ -10,17 +10,23 @@ A mid-session outage is not a stale session and gets no timed recheck. It keeps 
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Each trigger starts a probe while the session is stale
-- [ ] Nothing happens when the session is not stale
-- [ ] A hidden tab does not tick
-- [ ] Only one probe runs at a time, and a trigger during a probe is ignored
-- [ ] A 200 and a 401 trigger the rerun
-- [ ] No response or any other status leaves the session stale, and rechecks continue
-- [ ] Teardown stops everything
-- [ ] In the browser, after a real outage, recent playlists return and preferences reload with no tap, and page data is not refetched
-- [ ] In the browser, a session expired during the outage lands on login with the current path, and the cached profile is cleared
-- [ ] In the browser, an open offline panel loads the page behind it with no tap, and "Try again" still works
-- [ ] In the browser, a 5xx during recovery leaves the shell and playback in place
-- [ ] `mise run check` is at 0 errors and 0 warnings
+- [x] Each trigger starts a probe while the session is stale
+- [x] Nothing happens when the session is not stale
+- [x] A hidden tab does not tick
+- [x] Only one probe runs at a time, and a trigger during a probe is ignored
+- [x] A 200 and a 401 trigger the rerun
+- [x] No response or any other status leaves the session stale, and rechecks continue
+- [x] Teardown stops everything
+- [x] In the browser, after a real outage, recent playlists return and preferences reload with no tap, and page data is not refetched
+- [x] In the browser, a session expired during the outage lands on login with the current path, and the cached profile is cleared
+- [x] In the browser, an open offline panel loads the page behind it with no tap, and "Try again" still works
+- [x] In the browser, a 5xx during recovery leaves the shell and playback in place
+- [x] `mise run check` is at 0 errors and 0 warnings
+
+- Checked in a browser on 2026-11-05 against the production bundle (`build/` behind a static server with a fallback and an `/api` proxy that logged each request, the local Rust server, a scratch database and a generated three-track library), with a real outage: killing the proxy refused requests while `navigator.onLine` stayed true, and killing only the Rust server made the proxy answer 500. A cold load during the outage opened stale. With a downloaded track playing behind the offline panel, 500s at 30 second intervals left the shell and audio in place, and DOM marks on the sidebar and the audio element survived. With the server back, the next tick loaded the album behind the panel and returned recent playlists with no tap, and playback ran on throughout. On the home page a `visibilitychange` event recovered with only `/api/auth/me` (probe, then layout) and `/api/playlists/recent`, so no page data was refetched. "Try again" stayed on the panel during the outage and recovered once the server was back. With the session rows deleted during the outage, `offline` and `online` events landed on `/login?redirectTo=/albums` with the cached profile cleared.
+- The `visibilitychange`, `offline` and `online` events were dispatched by hand: the listeners are the real ones, the tab switch and network change were not. Review afterwards narrowed a definite answer from anything under 400 to a 2xx or a 401. That change is covered by the unit tests and was not rewalked in the browser.
+- A client navigation does not rerun the protected layout, because its load reads `url.pathname` only on the redirect branch. A mid-session outage therefore never turns stale, even across navigations. A session goes stale on a cold load.
+- SvelteKit reloads a failed page on any rerun, because a failed node is not in the current branch. So the recheck's `invalidate` usually recovers the page behind the panel itself, and the panel's `invalidateAll` only matters when the page fails again in that rerun.
+- Follow-ups found in review, not in this ticket: "Try again" and the panel's connectivity transition still call `invalidateAll` with no probe, so on a stale session a 5xx there throws from the layout and unmounts the shell and player. The spec keeps that rule as it is, so it needs a decision. The gap between probe and rerun has the same exposure: a 5xx in that window throws from the layout, and a lost connection after a 401 probe has already cleared the cached profile, so it shows the offline error instead of login.
