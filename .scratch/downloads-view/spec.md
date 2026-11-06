@@ -132,6 +132,7 @@ The IndexedDB and OPFS stores have no unit tests by design, so behaviour against
 - Offline fallbacks for library pages, and any mirror of the library.
 - Per-account downloads. Downloads belong to the device, and the next account on a device sees them, including the names of private playlists. This is accepted for a self-hosted player with a shared library.
 - Automatic refresh of snapshots.
+- Browsing downloads with no known user. Downloads stay on the device through sign-out, but `/downloads` sits behind the protected layout, so with no cached user and no server it does not open, and the offline panel shows no link there. The shell and the player assume a user, and an Outbox entry needs an account.
 
 ## Further Notes
 

@@ -6,7 +6,7 @@ A track is a Single if its record has no `groupId` and no group lists it. The co
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] Group counts and Singles membership are pure and unit tested
 - [x] A track downloaded alone and then with an album appears under the album only
@@ -25,7 +25,7 @@ Implemented. Browser rows were walked on 2026-11-06 against an image built from 
 
 Two gaps were left open, both in the protected guard rather than this page:
 
-- With no cached user (signed out, or after a 401), the guard throws to the root boundary, so `/downloads` does not open. The offline panel hides its link there, because it would only loop back.
-- An outage that still gets a response, such as a proxy's 502, resolves as `error`, not `offline`, even with a cached user. This comes from reading the code and was not reproduced.
+- With no cached user (signed out, or after a 401), the guard throws to the root boundary, so `/downloads` does not open. The offline panel hides its link there, because it would only loop back. Now recorded in the spec's Out of Scope.
+- An outage that still gets a response, such as a proxy's 502, resolves as `error`, not `offline`, even with a cached user. This comes from reading the code and was not reproduced. See ticket 10, which needs triage because `offline-shell-recovery` put this out of scope.
 
 The Singles row is hidden when there are no Singles, so the empty page stays one line.
