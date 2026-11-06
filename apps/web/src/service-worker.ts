@@ -3,6 +3,7 @@
 /// <reference lib="webworker" />
 import { build, files, version } from '$service-worker';
 import { routeFor } from '$lib/service-worker/strategy';
+import { isGatewayFailure } from '$lib/utils/gateway-failure';
 
 const sw = self as unknown as ServiceWorkerGlobalScope;
 
@@ -71,10 +72,15 @@ async function cacheFirst(event: FetchEvent): Promise<Response> {
 }
 
 async function networkFirstShell(request: Request): Promise<Response> {
+	const cachedShell = async () => (await caches.open(CACHE)).match(SHELL);
 	try {
-		return await fetch(request);
+		const response = await fetch(request);
+		// A proxy with nothing behind it answers with its own error page, which
+		// would stand in for the app. The shell can still open what is on the device.
+		if (isGatewayFailure(response.status)) return (await cachedShell()) ?? response;
+		return response;
 	} catch (err) {
-		const shell = await (await caches.open(CACHE)).match(SHELL);
+		const shell = await cachedShell();
 		if (shell) return shell;
 		throw err;
 	}

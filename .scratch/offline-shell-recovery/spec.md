@@ -99,7 +99,7 @@ Wiring is checked in a browser against the production bundle, with a real outage
 - Offline fallbacks for page content. Pages that need the server still show the offline panel.
 - Scrobble and favourite outbox replay.
 - Rechecking from the admin area, which sits outside the protected shell and never opens stale.
-- Treating a proxy's 502 or 504 as offline. These stay server errors, and a cold launch with a reachable proxy and a dead server still shows an error.
+- Treating a proxy's 502 or 504 as offline. Done later by `downloads-view` ticket 10, which reverses this: a cold launch with a reachable proxy and a dead server now opens from the cache.
 - Changing how volume is reconciled on going fresh: the listener's current volume still wins.
 
 ## Further Notes

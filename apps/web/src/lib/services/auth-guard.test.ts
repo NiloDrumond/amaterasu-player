@@ -9,6 +9,9 @@ describe('classifyGuardResult', () => {
 	it('treats a null status as offline', () => {
 		expect(classifyGuardResult(null)).toBe('offline');
 	});
+	it.each([502, 503, 504])('treats a gateway %i as offline', (status) => {
+		expect(classifyGuardResult(status)).toBe('offline');
+	});
 	it('treats 429 as an error, not a logout', () => {
 		expect(classifyGuardResult(429)).toBe('error');
 	});
@@ -30,6 +33,19 @@ describe('resolveSession', () => {
 			user: server,
 			stale: false,
 		});
+	});
+	it.each([502, 503, 504])('a gateway %i with a cached profile is stale', (status) => {
+		expect(resolveSession(status, null, cached)).toEqual({
+			kind: 'authenticated',
+			user: cached,
+			stale: true,
+		});
+	});
+	it.each([502, 503, 504])('a gateway %i with no cached profile is offline', (status) => {
+		expect(resolveSession(status, null, null)).toEqual({ kind: 'offline' });
+	});
+	it('a 500 with a cached profile stays an error', () => {
+		expect(resolveSession(500, null, cached)).toEqual({ kind: 'error' });
 	});
 	it('offline with a cached profile authenticates as stale', () => {
 		expect(resolveSession(null, null, cached)).toEqual({
@@ -55,6 +71,12 @@ describe('resolveSession', () => {
 describe('classifyPageFailure', () => {
 	it('a null status gives the offline error', () => {
 		expect(classifyPageFailure(null, 'Network error')).toEqual([
+			503,
+			{ message: "You're offline", offline: true },
+		]);
+	});
+	it.each([502, 503, 504])('a gateway %i gives the offline error', (status) => {
+		expect(classifyPageFailure(status, 'Bad Gateway')).toEqual([
 			503,
 			{ message: "You're offline", offline: true },
 		]);

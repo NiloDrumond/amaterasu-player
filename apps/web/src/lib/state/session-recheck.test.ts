@@ -96,7 +96,7 @@ describe('SessionRecheck', () => {
 		expect(rerun).toHaveBeenCalledOnce();
 	});
 
-	it.each([null, 304, 403, 429, 500, 502, 503])(
+	it.each([null, 304, 403, 429, 500, 502, 503, 504])(
 		'stays stale and keeps rechecking when the probe answers %s',
 		async (status) => {
 			const { probe, rerun, recheck } = setup();
@@ -349,14 +349,17 @@ describe('SessionRecheck', () => {
 			expect(rerun).toHaveBeenCalledOnce();
 		});
 
-		it.each([null, 500, 502, 503])('does not rerun when the probe answers %s', async (status) => {
-			const { probe, rerun, recheck } = setup();
-			probe.mockResolvedValue(status);
+		it.each([null, 500, 502, 503, 504])(
+			'does not rerun when the probe answers %s',
+			async (status) => {
+				const { probe, rerun, recheck } = setup();
+				probe.mockResolvedValue(status);
 
-			await recheck.retry();
+				await recheck.retry();
 
-			expect(rerun).not.toHaveBeenCalled();
-		});
+				expect(rerun).not.toHaveBeenCalled();
+			},
+		);
 
 		it('is ignored during a running probe', async () => {
 			const { probe, recheck } = setup();

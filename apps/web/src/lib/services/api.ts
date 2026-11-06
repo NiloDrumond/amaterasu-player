@@ -10,9 +10,9 @@ type Fetch = typeof fetch;
 
 /**
  * A success status with a body that is not the API's. Reported as a bad gateway,
- * not as the 200 it claimed: every reader of `status` then treats it as the
- * server error it is, and a session recheck does not take it for a definite
- * answer that would rerun the layout.
+ * not as the 200 it claimed: every reader of `status` then treats it as a server
+ * that cannot be reached, as it would a captive portal's page, and a session
+ * recheck does not take it for a definite answer that would rerun the layout.
  */
 const BAD_RESPONSE_STATUS = 502;
 
