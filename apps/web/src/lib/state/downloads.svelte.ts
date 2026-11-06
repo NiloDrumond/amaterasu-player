@@ -32,6 +32,11 @@ type Job = { track: TrackResponse; groupId: string | null };
 export class Downloads {
 	/** Fraction downloaded, 0..1, per track id. */
 	progress = $state<Record<string, number>>({});
+	/**
+	 * Goes up each time the store's contents change. The store is not reactive, so
+	 * a page that renders from it reads this to know when to read again.
+	 */
+	changes = $state(0);
 
 	#statuses = $state<Record<string, DownloadStatus>>({});
 	#deps: DownloadDeps;
@@ -75,11 +80,35 @@ export class Downloads {
 	 * still to start.
 	 */
 	statusOfAll(trackIds: string[]): DownloadStatus | null {
+		if (trackIds.some((id) => this.#isActive(id))) return 'downloading';
 		const statuses = trackIds.map((id) => this.statusOf(id));
-		if (statuses.includes('queued') || statuses.includes('downloading')) return 'downloading';
 		if (statuses.includes('error')) return 'error';
 		if (statuses.length === 0 || statuses.includes(null)) return null;
 		return 'done';
+	}
+
+	/** Tracks queued or running. */
+	get activeIds(): string[] {
+		return Object.keys(this.#statuses).filter((id) => this.#isActive(id));
+	}
+
+	/**
+	 * How far along a set of tracks is, 0..1, or `null` when none of them is
+	 * queued or running. Finished tracks count whole, so a group's bar does not
+	 * start again from nothing on a resume.
+	 */
+	progressOfAll(trackIds: string[]): number | null {
+		if (!trackIds.some((id) => this.#isActive(id))) return null;
+		const finished = trackIds.reduce(
+			(sum, id) => sum + (this.statusOf(id) === 'done' ? 1 : (this.progress[id] ?? 0)),
+			0,
+		);
+		return finished / trackIds.length;
+	}
+
+	#isActive(trackId: string): boolean {
+		const status = this.statusOf(trackId);
+		return status === 'queued' || status === 'downloading';
 	}
 
 	enqueueTrack(track: TrackResponse, groupId?: string): void {
@@ -114,6 +143,7 @@ export class Downloads {
 		await store.deleteDownload(trackId);
 		delete this.#statuses[trackId];
 		delete this.progress[trackId];
+		this.changes++;
 	}
 
 	/**
@@ -133,6 +163,7 @@ export class Downloads {
 			const hasCover = (await store.getCover(id)) !== null;
 			const group = { id, name, trackIds, coverKey: hasCover ? id : null };
 			await store.putGroup(group);
+			this.changes++;
 			if (hasCover || !coverUrl) return;
 
 			await this.#requestPersistence();
@@ -140,6 +171,7 @@ export class Downloads {
 			if (!response.ok) return;
 			await store.putCover({ key: id, blob: await response.blob() });
 			await store.putGroup({ ...group, coverKey: id });
+			this.changes++;
 		} catch {
 			// The group keeps whatever the last successful write gave it.
 		}
@@ -208,6 +240,7 @@ export class Downloads {
 			});
 			this.progress[id] = 1;
 			this.#statuses[id] = 'done';
+			this.changes++;
 		} catch {
 			// A failure leaves no record: the store is the offline library, and holds
 			// only tracks whose bytes are there. The blob store's contract already
@@ -217,6 +250,7 @@ export class Downloads {
 			await store.deleteDownload(id).catch(() => {});
 			delete this.progress[id];
 			this.#statuses[id] = 'error';
+			this.changes++;
 		}
 	}
 }

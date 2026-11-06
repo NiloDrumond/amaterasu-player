@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { TrackResponse } from '$lib/bindings/response/track/track-response';
 import { MemoryBlobStore } from '$lib/offline/blob-store';
 import { MemoryOfflineStore } from '$lib/offline/memory-offline-store';
+import { readLibrary } from '$lib/offline/offline-library';
 import { Downloads, type DownloadDeps } from './downloads.svelte';
 
 function track(id: string): TrackResponse {
@@ -36,6 +37,24 @@ function audio(chunks = 3): Response {
 		},
 	});
 	return new Response(body, { headers: { 'Content-Length': String(chunks * 10) } });
+}
+
+/** A 200 response of `size` bytes whose body stays open until the test writes it. */
+function heldAudio(size: number) {
+	let body!: ReadableStreamDefaultController<Uint8Array>;
+	const response = new Response(
+		new ReadableStream<Uint8Array>({
+			start(controller) {
+				body = controller;
+			},
+		}),
+		{ headers: { 'Content-Length': String(size) } },
+	);
+	return {
+		response,
+		write: (bytes: number) => body.enqueue(new Uint8Array(bytes)),
+		finish: () => body.close(),
+	};
 }
 
 /** The track id in a `/api/tracks/{id}/download` URL. */
@@ -380,5 +399,100 @@ describe('Downloads', () => {
 			await vi.waitFor(() => expect(downloads.statusOf('b')).toBe('done'));
 			expect(downloads.statusOfAll(['a', 'b'])).toBe('error');
 		});
+	});
+});
+
+describe('Downloads, as the Downloads page reads it', () => {
+	it('has no progress for tracks that are not running', () => {
+		const { downloads } = setup();
+
+		expect(downloads.progressOfAll(['a', 'b'])).toBeNull();
+		expect(downloads.progressOfAll([])).toBeNull();
+	});
+
+	it('adds running progress up across a group, counting finished tracks whole', async () => {
+		const held = heldAudio(100);
+		const { downloads } = setup({
+			fetch: vi.fn<typeof fetch>(async (url) => (trackIdOf(url) === 'b' ? held.response : audio())),
+		});
+
+		downloads.enqueueAlbum('1', 'Blue', [track('a'), track('b'), track('c'), track('d')], null);
+		await vi.waitFor(() => expect(downloads.statusOf('a')).toBe('done'));
+		await vi.waitFor(() => expect(downloads.statusOf('c')).toBe('done'));
+		await vi.waitFor(() => expect(downloads.statusOf('d')).toBe('done'));
+		held.write(50);
+		await vi.waitFor(() => expect(downloads.progress['b']).toBe(0.5));
+
+		// Three finished, one at half: 3.5 of 4.
+		expect(downloads.progressOfAll(['a', 'b', 'c', 'd'])).toBe(0.875);
+
+		held.finish();
+		await vi.waitFor(() => expect(downloads.statusOf('b')).toBe('done'));
+		expect(downloads.progressOfAll(['a', 'b', 'c', 'd'])).toBeNull();
+	});
+
+	it('lists the tracks that are queued or running, and drops them as they finish', async () => {
+		const held = [heldAudio(10), heldAudio(10), heldAudio(10)];
+		const responses = held.map(({ response }) => response);
+		const { downloads } = setup({
+			fetch: vi.fn<typeof fetch>(async () => responses.shift() ?? audio()),
+		});
+
+		downloads.enqueueTrack(track('a'));
+		downloads.enqueueTrack(track('b'));
+		downloads.enqueueTrack(track('c'));
+		expect(downloads.activeIds).toEqual(['a', 'b', 'c']);
+
+		await vi.waitFor(() => expect(responses).toHaveLength(1));
+		held[0].finish();
+		await vi.waitFor(() => expect(downloads.statusOf('a')).toBe('done'));
+		expect(downloads.activeIds).toEqual(['b', 'c']);
+	});
+
+	it('announces a change once a finished track is readable from the store', async () => {
+		const { deps, downloads } = setup();
+		const before = downloads.changes;
+
+		downloads.enqueueTrack(track('a'));
+		await vi.waitFor(() => expect(downloads.changes).toBeGreaterThan(before));
+
+		expect((await deps.store.getDownload('a'))?.status).toBe('done');
+	});
+
+	it('announces a change once a new group is readable from the store', async () => {
+		const held = heldAudio(10);
+		const { deps, downloads } = setup({
+			fetch: vi.fn<typeof fetch>(async () => held.response),
+		});
+		const before = downloads.changes;
+
+		downloads.enqueueAlbum('1', 'Blue', [track('a')], null);
+		await vi.waitFor(() => expect(downloads.changes).toBeGreaterThan(before));
+
+		expect(await deps.store.getGroup('album:1')).not.toBeNull();
+	});
+
+	it('announces a change once a removed track has left the store', async () => {
+		const { deps, downloads } = setup();
+		downloads.enqueueTrack(track('a'));
+		await vi.waitFor(() => expect(downloads.statusOf('a')).toBe('done'));
+		const before = downloads.changes;
+
+		await downloads.remove('a');
+
+		expect(downloads.changes).toBeGreaterThan(before);
+		expect(await deps.store.getDownload('a')).toBeNull();
+	});
+
+	it('leaves a group partial when one of its tracks is removed', async () => {
+		const { deps, downloads } = setup();
+		downloads.enqueueAlbum('1', 'Blue', [track('a'), track('b')], null);
+		await vi.waitFor(() => expect(downloads.statusOfAll(['a', 'b'])).toBe('done'));
+
+		await downloads.remove('a');
+
+		const { groups, singles } = await readLibrary(deps.store);
+		expect(groups[0]).toMatchObject({ onDevice: 1, total: 2 });
+		expect(singles.trackIds).toEqual([]);
 	});
 });

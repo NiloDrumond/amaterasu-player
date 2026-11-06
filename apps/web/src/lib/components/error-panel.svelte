@@ -55,8 +55,14 @@
 		<p class="max-w-md text-sm text-muted-foreground">
 			Can't reach the server. Try again once you're connected.
 		</p>
-		<!-- The Downloads view adds its link here. -->
-		<Button variant="outline" size="sm" onclick={tryAgain}>Try again</Button>
+		<div class="flex gap-2">
+			<!-- Under the root boundary there is no cached user, so the guard that
+				threw this would stop /downloads the same way. -->
+			{#if recheck}
+				<Button variant="outline" size="sm" href={resolve('/downloads')}>Downloads</Button>
+			{/if}
+			<Button variant="outline" size="sm" onclick={tryAgain}>Try again</Button>
+		</div>
 	{:else}
 		<p class="text-4xl font-semibold tabular-nums">{page.status}</p>
 		<p class="max-w-md text-sm text-muted-foreground">

@@ -15,6 +15,7 @@ const SECTIONS: readonly PageSection[] = [
 	{ label: 'Albums', href: '/albums' },
 	{ label: 'Artists', href: '/artists' },
 	{ label: 'Collections', href: '/collections' },
+	{ label: 'Downloads', href: '/downloads' },
 	{ label: 'Playlists', href: '/playlists' },
 	{ label: 'Search', href: '/search' },
 	{ label: 'Tags', href: '/tags' },

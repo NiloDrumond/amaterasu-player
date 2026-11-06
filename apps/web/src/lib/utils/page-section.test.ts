@@ -11,6 +11,10 @@ describe('pageSection', () => {
 		expect(pageSection('/playlists')).toEqual({ label: 'Playlists', href: '/playlists' });
 	});
 
+	it('resolves the Downloads page to its own section', () => {
+		expect(pageSection('/downloads')).toEqual({ label: 'Downloads', href: '/downloads' });
+	});
+
 	it('resolves a detail route to the list it belongs to', () => {
 		expect(pageSection('/albums/0191c3ca-1e8f-7000-8000-000000000000')).toEqual({
 			label: 'Albums',
