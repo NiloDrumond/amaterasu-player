@@ -187,6 +187,24 @@ export class Downloads {
 	}
 
 	/**
+	 * Removes every download: stops the queue, then deletes all stored bytes, then
+	 * every record, group and cover. The outbox is not touched.
+	 *
+	 * Bytes go by walking the blob store, not the records, so stubs of killed
+	 * downloads go too. They go before the records, as in `remove()`, so a clear
+	 * that fails part-way can be run again.
+	 */
+	async clearAll(): Promise<void> {
+		const { store, blobs } = this.#deps;
+		await this.#cancel(() => true);
+		await blobs.clear();
+		await store.clearLibrary();
+		this.#statuses = {};
+		this.progress = {};
+		this.changes++;
+	}
+
+	/**
 	 * Deletes a cover once no group and no record refers to it. A record refers to
 	 * its album's cover, which a Single stores alongside its bytes.
 	 */

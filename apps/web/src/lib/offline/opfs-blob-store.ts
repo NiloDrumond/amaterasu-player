@@ -89,6 +89,15 @@ export class OpfsBlobStore implements BlobStore {
 		}
 		return total;
 	}
+
+	/** Walks the directory rather than the records, so stubs of killed downloads go too. */
+	async clear(): Promise<void> {
+		const dir = await this.#directory();
+		const names: string[] = [];
+		for await (const handle of (dir as IterableDirectory).values()) names.push(handle.name);
+		// Collected first: removing entries while iterating can skip some.
+		for (const name of names) await dir.removeEntry(name, { recursive: true });
+	}
 }
 
 /**

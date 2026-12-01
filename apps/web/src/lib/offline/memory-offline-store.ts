@@ -56,4 +56,10 @@ export class MemoryOfflineStore implements OfflineStore {
 	async deleteCover(key: string): Promise<void> {
 		this.#covers.delete(key);
 	}
+
+	async clearLibrary(): Promise<void> {
+		this.#downloads.clear();
+		this.#groups.clear();
+		this.#covers.clear();
+	}
 }

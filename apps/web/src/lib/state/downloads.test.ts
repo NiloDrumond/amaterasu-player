@@ -631,7 +631,7 @@ describe('Downloads, as the Downloads page reads it', () => {
 
 		await downloads.remove('a');
 
-		const { groups, singles } = await readLibrary(deps.store);
+		const { groups, singles } = await readLibrary(deps.store, deps.blobs);
 		expect(groups[0]).toMatchObject({ onDevice: 1, total: 2 });
 		expect(singles.trackIds).toEqual([]);
 	});
@@ -663,7 +663,7 @@ describe('removeGroup', () => {
 		expect(await deps.store.getDownload('a')).toBeNull();
 		expect((await deps.store.getDownload('b'))?.status).toBe('done');
 		expect(await deps.blobs.has('track:b')).toBe(true);
-		const { groups } = await readLibrary(deps.store);
+		const { groups } = await readLibrary(deps.store, deps.blobs);
 		expect(groups).toMatchObject([{ id: 'playlist:p', onDevice: 1, total: 1 }]);
 	});
 
@@ -678,7 +678,7 @@ describe('removeGroup', () => {
 
 		expect(await deps.blobs.has('track:a')).toBe(true);
 		expect(downloads.statusOf('a')).toBe('done');
-		const { groups, singles } = await readLibrary(deps.store);
+		const { groups, singles } = await readLibrary(deps.store, deps.blobs);
 		expect(groups).toEqual([]);
 		expect(singles.trackIds).toEqual(['a']);
 	});
@@ -822,5 +822,72 @@ describe('removeGroup', () => {
 		expect(await blobs.usage()).toBe(0);
 		expect(await deps.store.listDownloads()).toEqual([]);
 		expect(await deps.store.getGroup('album:1')).toBeNull();
+	});
+});
+
+describe('clearAll', () => {
+	it('removes stored bytes that have no record, with every record, group and cover', async () => {
+		const COVER = '/api/covers/blue.jpg';
+		const fetchMock = vi.fn<typeof fetch>(async (url) =>
+			String(url) === COVER ? new Response('jpeg-bytes') : audio(),
+		);
+		const { deps, downloads } = setup({ fetch: fetchMock });
+		downloads.enqueueAlbum('1', 'Blue', [track('a')], COVER);
+		downloads.enqueueTrack(track('b'));
+		await vi.waitFor(async () => {
+			expect(downloads.statusOfAll(['a', 'b'])).toBe('done');
+			expect(await deps.store.getCover('album:1')).not.toBeNull();
+		});
+		// A stub a killed download left behind: bytes, and no record to find them by.
+		await deps.blobs.put(
+			'track:killed',
+			new ReadableStream({
+				start(controller) {
+					controller.enqueue(new Uint8Array(10));
+					controller.close();
+				},
+			}),
+			() => {},
+		);
+
+		await downloads.clearAll();
+
+		expect(await deps.blobs.usage()).toBe(0);
+		expect(await deps.blobs.has('track:killed')).toBe(false);
+		expect(await deps.store.listDownloads()).toEqual([]);
+		expect(await deps.store.listGroups()).toEqual([]);
+		expect(await deps.store.getCover('album:1')).toBeNull();
+		expect(downloads.statusOfAll(['a', 'b'])).toBeNull();
+	});
+
+	it('cancels running and queued downloads, and no record or bytes appear afterwards', async () => {
+		const held = heldAudio(20);
+		const fetchMock = vi.fn<typeof fetch>(async (url) =>
+			trackIdOf(url) === 'a' ? held.response : new Promise<Response>(() => {}),
+		);
+		const { deps, downloads } = setup({ fetch: fetchMock });
+		downloads.enqueueAlbum('1', 'Blue', [track('a'), track('b')], null);
+		downloads.enqueueTrack(track('c'));
+		held.write(10);
+		await vi.waitFor(() => expect(downloads.progress['a']).toBe(0.5));
+
+		await downloads.clearAll();
+		// Were it still running, its bytes would land now and free a slot for 'c'.
+		// Cancelled, its body is closed, and writing to it throws.
+		try {
+			held.write(10);
+			held.finish();
+		} catch {
+			// Closed: nothing to write to.
+		}
+		await flush();
+		await flush();
+
+		expect(downloads.activeIds).toEqual([]);
+		expect(downloads.statusOfAll(['a', 'b', 'c'])).toBeNull();
+		expect(await deps.store.listDownloads()).toEqual([]);
+		expect(await deps.store.listGroups()).toEqual([]);
+		expect(await deps.blobs.usage()).toBe(0);
+		expect(fetchMock.mock.calls.map(([url]) => trackIdOf(url))).not.toContain('c');
 	});
 });

@@ -20,6 +20,8 @@ export interface BlobStore {
 	has(key: string): Promise<boolean>;
 	/** Total bytes stored across every key. */
 	usage(): Promise<number>;
+	/** Deletes everything stored, whatever its key, including what no record knows. */
+	clear(): Promise<void>;
 }
 
 /** An in-memory `BlobStore`. A test double; the app never selects it. */
@@ -66,5 +68,9 @@ export class MemoryBlobStore implements BlobStore {
 			for (const chunk of chunks) total += chunk.byteLength;
 		}
 		return total;
+	}
+
+	async clear(): Promise<void> {
+		this.#entries.clear();
 	}
 }

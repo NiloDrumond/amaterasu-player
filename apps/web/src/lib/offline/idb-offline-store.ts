@@ -131,4 +131,19 @@ export class IdbOfflineStore implements OfflineStore {
 	async deleteCover(key: string): Promise<void> {
 		await this.#run(COVERS, 'readwrite', (s) => s.delete(key));
 	}
+
+	/**
+	 * One transaction over the three library stores, so a clear lands whole or
+	 * not at all. The outbox is left out of its scope, so it cannot be touched.
+	 */
+	async clearLibrary(): Promise<void> {
+		const db = await this.#open();
+		await new Promise<void>((resolve, reject) => {
+			const tx = db.transaction([DOWNLOADS, GROUPS, COVERS], 'readwrite');
+			for (const name of [DOWNLOADS, GROUPS, COVERS]) tx.objectStore(name).clear();
+			tx.oncomplete = () => resolve();
+			tx.onerror = () => reject(tx.error);
+			tx.onabort = () => reject(tx.error ?? new Error('Transaction aborted'));
+		});
+	}
 }

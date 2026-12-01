@@ -1,5 +1,6 @@
 import type { TrackResponse } from '$lib/bindings/response/track/track-response';
 import type { PlaybackContext } from '$lib/player/player.svelte';
+import type { BlobStore } from './blob-store';
 import type { OfflineStore } from './offline-store';
 import type { DownloadGroupRecord, DownloadRecord } from './records';
 import { albumCover, type CoverSource } from './resolve-cover-url';
@@ -81,12 +82,25 @@ function sumBytes(records: DownloadRecord[]): number {
 	return records.reduce((total, record) => total + record.bytes, 0);
 }
 
-/** Reads the store and summarizes what it holds. Rejects if the store cannot be read. */
+/** The library, with `total`: the bytes the device holds for it. */
+export type LibraryRead = LibrarySummary & { total: number };
+
+/**
+ * Reads the stores and summarizes what they hold. Rejects if either cannot be read.
+ *
+ * The total is what the blob store holds, not a sum of records: bytes a killed
+ * download left with no record take space too, and must not hide.
+ */
 export async function readLibrary(
 	store: Pick<OfflineStore, 'listGroups' | 'listDownloads'>,
-): Promise<LibrarySummary> {
-	const [groups, records] = await Promise.all([store.listGroups(), store.listDownloads()]);
-	return summarizeLibrary(groups, records);
+	blobs: Pick<BlobStore, 'usage'>,
+): Promise<LibraryRead> {
+	const [groups, records, total] = await Promise.all([
+		store.listGroups(),
+		store.listDownloads(),
+		blobs.usage(),
+	]);
+	return { ...summarizeLibrary(groups, records), total };
 }
 
 /**

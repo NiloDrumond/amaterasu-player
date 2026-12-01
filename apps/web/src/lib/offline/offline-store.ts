@@ -19,4 +19,6 @@ export interface OfflineStore {
 	getCover(key: string): Promise<Blob | null>;
 	putCover(record: CoverRecord): Promise<void>;
 	deleteCover(key: string): Promise<void>;
+	/** Deletes every download record, group and cover. The outbox is not touched. */
+	clearLibrary(): Promise<void>;
 }

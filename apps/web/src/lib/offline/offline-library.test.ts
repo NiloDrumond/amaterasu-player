@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import type { TrackResponse } from '$lib/bindings/response/track/track-response';
+import { MemoryBlobStore } from './blob-store';
 import { MemoryOfflineStore } from './memory-offline-store';
-import { activeOutsideGroups, readGroup, SINGLES_ID, summarizeLibrary } from './offline-library';
+import {
+	activeOutsideGroups,
+	readGroup,
+	readLibrary,
+	SINGLES_ID,
+	summarizeLibrary,
+} from './offline-library';
 import type { DownloadGroupRecord, DownloadRecord } from './records';
 
 function record(trackId: string, overrides: Partial<DownloadRecord> = {}): DownloadRecord {
@@ -128,6 +135,31 @@ describe('summarizeLibrary', () => {
 		);
 
 		expect(groups.map((g) => g.name)).toEqual(['alpha', 'Beta', 'Zebra']);
+	});
+});
+
+/** A stream of `size` zero bytes, for storing straight into a blob store. */
+function bytes(size: number): ReadableStream<Uint8Array> {
+	return new ReadableStream({
+		start(controller) {
+			controller.enqueue(new Uint8Array(size));
+			controller.close();
+		},
+	});
+}
+
+describe('readLibrary', () => {
+	it('totals what the blob store holds, counting bytes that have no record', async () => {
+		const store = new MemoryOfflineStore();
+		const blobs = new MemoryBlobStore();
+		await store.putDownload(record('a', { bytes: 30 }));
+		await blobs.put('track:a', bytes(30), () => {});
+		// Left by a download killed before its record was written.
+		await blobs.put('track:orphan', bytes(70), () => {});
+
+		const { total } = await readLibrary(store, blobs);
+
+		expect(total).toBe(100);
 	});
 });
 
