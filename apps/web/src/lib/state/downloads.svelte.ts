@@ -167,7 +167,8 @@ export class Downloads {
 	 * Downloads a playlist as a group, its tracks in playlist order, covered by
 	 * its first track's album. Once the group exists, pressing again is
 	 * `resumeGroup()`: the server's current tracks replace the snapshot's, so a
-	 * track added is fetched and a track that left goes through the removal rule.
+	 * track added is fetched and a track that left goes through the removal rule,
+	 * and the group takes on the playlist's current `name`.
 	 * There is no background sync.
 	 */
 	async downloadPlaylist(
@@ -177,7 +178,7 @@ export class Downloads {
 	): Promise<GroupFetchOutcome> {
 		const groupId = playlistGroupId(playlistId);
 		await this.#groupsWritten(groupId);
-		if (await this.#deps.store.getGroup(groupId)) return this.resumeGroup(groupId);
+		if (await this.#deps.store.getGroup(groupId)) return this.resumeGroup(groupId, name);
 		this.#enqueueGroup(groupId, name, tracks, albumCover(tracks[0]?.album));
 		return 'resumed';
 	}
@@ -241,13 +242,16 @@ export class Downloads {
 	 * Resumes a Download Group, album or playlist: asks the server for its current
 	 * tracks, saves them as the group's `trackIds`, and enqueues those not on the
 	 * device. A track that left the group goes as `removeGroup()` would remove it.
+	 * A `name` the caller has from the server, as the playlist page does, becomes
+	 * the group's: an old title stays until the group is downloaded again. The
+	 * track endpoints carry no name, so a resume from the group's page keeps it.
 	 *
 	 * Needs the server, since a track never fetched has no snapshot to fetch it
 	 * from. A 404 resolves `gone` and marks the group `gone`, which a later
 	 * success clears; it changes nothing else. Any other failure resolves
 	 * `failed` and changes nothing.
 	 */
-	async resumeGroup(groupId: string): Promise<GroupFetchOutcome> {
+	async resumeGroup(groupId: string, name?: string): Promise<GroupFetchOutcome> {
 		const { store } = this.#deps;
 		const current = await fetchGroupTracks(this.#deps.fetch, groupId);
 		if (current.status === 404) {
@@ -264,7 +268,12 @@ export class Downloads {
 		const trackIds = current.data.map((track) => track.id);
 		const left = group.trackIds.filter((id) => !trackIds.includes(id));
 		// Written field by field, so a `gone` an earlier resume set is dropped.
-		await store.putGroup({ id: group.id, name: group.name, trackIds, coverKey: group.coverKey });
+		await store.putGroup({
+			id: group.id,
+			name: name ?? group.name,
+			trackIds,
+			coverKey: group.coverKey,
+		});
 		this.changes++;
 
 		const others = listedElsewhere(groups, groupId);

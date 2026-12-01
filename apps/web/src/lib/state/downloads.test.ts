@@ -1214,6 +1214,16 @@ describe('downloadPlaylist', () => {
 		expect((await deps.store.getDownload('c'))?.track).not.toHaveProperty('playlistTrackId');
 	});
 
+	it('takes on the playlist name as it is now when pressed again', async () => {
+		const { deps, downloads } = setup({ fetch: server(() => ['a']) });
+		await downloads.downloadPlaylist('p', 'Mix', [track('a')]);
+		await vi.waitFor(() => expect(downloads.statusOf('a')).toBe('done'));
+
+		expect(await downloads.downloadPlaylist('p', 'Late Mix', [track('a')])).toBe('resumed');
+
+		expect((await deps.store.getGroup('playlist:p'))?.name).toBe('Late Mix');
+	});
+
 	it('removes a track that left when pressed again, unless something else wants it', async () => {
 		let listing = ['a', 'b', 'c', 'd'];
 		const { deps, downloads } = setup({ fetch: server(() => listing) });
