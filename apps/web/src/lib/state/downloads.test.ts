@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { TrackResponse } from '$lib/bindings/response/track/track-response';
 import { MemoryBlobStore } from '$lib/offline/blob-store';
 import { MemoryOfflineStore } from '$lib/offline/memory-offline-store';
-import { readLibrary } from '$lib/offline/offline-library';
+import { readGroup, readLibrary } from '$lib/offline/offline-library';
 import { Downloads, type DownloadDeps } from './downloads.svelte';
 
 function track(id: string): TrackResponse {
@@ -992,4 +992,109 @@ describe('resumeGroup', () => {
 			expect(trackFetches(fetchMock)).toEqual([]);
 		});
 	}
+});
+
+describe('downloadPlaylist', () => {
+	const COVER = '/api/covers/blue.jpg';
+
+	function onAlbum(id: string): TrackResponse {
+		return { ...track(id), album: { id: 'x', title: 'Blue', coverUrl: COVER } };
+	}
+
+	/** A playlist entry as the server lists it: a track plus its membership fields. */
+	function entry(id: string) {
+		return { ...track(id), playlistTrackId: `pt-${id}`, position: 0, addedAt: '2026-01-01' };
+	}
+
+	function json(body: unknown): Response {
+		const text = JSON.stringify(body, (_, v) => (typeof v === 'bigint' ? Number(v) : v));
+		return new Response(text, { headers: { 'Content-Type': 'application/json' } });
+	}
+
+	/** Lists the playlist as `listing()` says, and serves audio and the cover. */
+	function server(listing: () => string[]) {
+		return vi.fn<typeof fetch>(async (url) => {
+			if (String(url).endsWith('/api/playlists/p/tracks')) return json(listing().map(entry));
+			return String(url) === COVER ? new Response('jpeg-bytes') : audio();
+		});
+	}
+
+	function trackFetches(fetchMock: ReturnType<typeof server>): string[] {
+		return fetchMock.mock.calls.map(([url]) => trackIdOf(url)).filter(Boolean);
+	}
+
+	it("downloads a playlist as a group, in playlist order, with its first track's album cover", async () => {
+		const { deps, downloads } = setup({ fetch: server(() => []) });
+
+		expect(
+			await downloads.downloadPlaylist('p', 'Mix', [onAlbum('c'), track('a'), track('b')]),
+		).toBe('resumed');
+
+		await vi.waitFor(() => expect(downloads.statusOfAll(['c', 'a', 'b'])).toBe('done'));
+		await vi.waitFor(async () => {
+			expect(await deps.store.getGroup('playlist:p')).toMatchObject({
+				name: 'Mix',
+				trackIds: ['c', 'a', 'b'],
+				coverKey: 'album:x',
+			});
+		});
+		expect((await deps.store.getDownload('a'))?.groupId).toBe('playlist:p');
+		expect(await (await deps.store.getCover('album:x'))?.text()).toBe('jpeg-bytes');
+		const group = await readGroup(deps.store, 'playlist:p');
+		expect(group?.tracks.map((t) => t.id)).toEqual(['c', 'a', 'b']);
+		expect(group?.origin).toEqual({ playlistId: 'p' });
+	});
+
+	it('fetches only an added track when pressed again', async () => {
+		let listing = ['a', 'b'];
+		const fetchMock = server(() => listing);
+		const { deps, downloads } = setup({ fetch: fetchMock });
+		await downloads.downloadPlaylist('p', 'Mix', listing.map(track));
+		await vi.waitFor(() => expect(downloads.statusOfAll(['a', 'b'])).toBe('done'));
+		fetchMock.mockClear();
+
+		listing = ['a', 'c', 'b'];
+		expect(await downloads.downloadPlaylist('p', 'Mix', listing.map(track))).toBe('resumed');
+
+		await vi.waitFor(() => expect(downloads.statusOfAll(['a', 'c', 'b'])).toBe('done'));
+		expect(trackFetches(fetchMock)).toEqual(['c']);
+		expect((await deps.store.getGroup('playlist:p'))?.trackIds).toEqual(['a', 'c', 'b']);
+		// The snapshot is a plain track, without the playlist's membership fields.
+		expect((await deps.store.getDownload('c'))?.track).not.toHaveProperty('playlistTrackId');
+	});
+
+	it('removes a track that left when pressed again, unless something else wants it', async () => {
+		let listing = ['a', 'b', 'c', 'd'];
+		const { deps, downloads } = setup({ fetch: server(() => listing) });
+		downloads.enqueueTrack(track('d'));
+		await vi.waitFor(() => expect(downloads.statusOf('d')).toBe('done'));
+		downloads.enqueueAlbum('1', 'Blue', [track('c')], null);
+		await vi.waitFor(() => expect(downloads.statusOf('c')).toBe('done'));
+		await downloads.downloadPlaylist('p', 'Mix', listing.map(track));
+		await vi.waitFor(() => expect(downloads.statusOfAll(listing)).toBe('done'));
+
+		listing = ['a'];
+		expect(await downloads.downloadPlaylist('p', 'Mix', listing.map(track))).toBe('resumed');
+
+		expect((await deps.store.getGroup('playlist:p'))?.trackIds).toEqual(['a']);
+		expect(await deps.store.getDownload('b')).toBeNull();
+		expect(await deps.blobs.has('track:b')).toBe(false);
+		expect(await deps.blobs.has('track:c')).toBe(true);
+		expect(await deps.blobs.has('track:d')).toBe(true);
+	});
+
+	it('fetches a track an album group already holds only once', async () => {
+		const fetchMock = server(() => []);
+		const { deps, downloads } = setup({ fetch: fetchMock });
+		downloads.enqueueAlbum('1', 'Blue', [track('a'), track('b')], null);
+		await vi.waitFor(() => expect(downloads.statusOfAll(['a', 'b'])).toBe('done'));
+		fetchMock.mockClear();
+
+		await downloads.downloadPlaylist('p', 'Mix', [track('b'), track('c')]);
+
+		await vi.waitFor(() => expect(downloads.statusOfAll(['b', 'c'])).toBe('done'));
+		expect(trackFetches(fetchMock)).toEqual(['c']);
+		expect((await deps.store.getGroup('playlist:p'))?.trackIds).toEqual(['b', 'c']);
+		expect((await deps.store.getGroup('album:1'))?.trackIds).toEqual(['a', 'b']);
+	});
 });

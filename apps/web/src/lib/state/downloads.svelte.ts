@@ -9,6 +9,7 @@ import type { DownloadStatus } from '$lib/offline/records';
 import { getAlbumTracks } from '$lib/services/album-service';
 import type { Result } from '$lib/services/api';
 import { getPlaylistTracks } from '$lib/services/playlist-service';
+import { asTrackResponse } from '$lib/utils/playlist-track';
 import { requestPersistentStorage } from './storage-persistence';
 
 export type DownloadDeps = {
@@ -151,9 +152,43 @@ export class Downloads {
 	): void {
 		// The album's cover key doubles as its group id.
 		const groupId = albumCoverKey(albumId);
+		this.#enqueueGroup(groupId, name, tracks, groupId, coverUrl);
+	}
+
+	/**
+	 * Downloads a playlist as a group, its tracks in playlist order, covered by
+	 * its first track's album. Once the group exists, pressing again is
+	 * `resumeGroup()`: the server's current tracks replace the snapshot's, so a
+	 * track added is fetched and a track that left goes through the removal rule.
+	 * There is no background sync.
+	 */
+	async downloadPlaylist(
+		playlistId: string,
+		name: string,
+		tracks: TrackResponse[],
+	): Promise<ResumeOutcome> {
+		const groupId = `playlist:${playlistId}`;
+		if (await this.#deps.store.getGroup(groupId)) return this.resumeGroup(groupId);
+		const album = tracks[0]?.album ?? null;
+		const coverKey = album ? albumCoverKey(album.id) : null;
+		this.#enqueueGroup(groupId, name, tracks, coverKey, album?.coverUrl ?? null);
+		return 'resumed';
+	}
+
+	/**
+	 * Enqueues every track as a member of `groupId` and records the group. Tracks
+	 * already on the device are not fetched again, but stay members.
+	 */
+	#enqueueGroup(
+		groupId: string,
+		name: string,
+		tracks: TrackResponse[],
+		coverKey: string | null,
+		coverUrl: string | null,
+	): void {
 		const trackIds = tracks.map((track) => track.id);
 		for (const track of tracks) this.enqueueTrack(track, groupId);
-		void this.#saveGroup(groupId, name, trackIds, coverUrl);
+		void this.#saveGroup(groupId, name, trackIds, coverKey, coverUrl);
 	}
 
 	async remove(trackId: string): Promise<void> {
@@ -294,19 +329,20 @@ export class Downloads {
 		id: string,
 		name: string,
 		trackIds: string[],
+		coverKey: string | null,
 		coverUrl: string | null,
 	): Promise<void> {
 		const { store } = this.#deps;
 		try {
-			const hasCover = (await store.getCover(id)) !== null;
-			const group = { id, name, trackIds, coverKey: hasCover ? id : null };
+			const hasCover = coverKey !== null && (await store.getCover(coverKey)) !== null;
+			const group = { id, name, trackIds, coverKey: hasCover ? coverKey : null };
 			await store.putGroup(group);
 			this.changes++;
-			if (hasCover || !(await this.#storeCover(id, coverUrl))) return;
+			if (hasCover || coverKey === null || !(await this.#storeCover(coverKey, coverUrl))) return;
 
 			// Removed while its cover was on the way: the cover must not bring it back.
-			if ((await store.getGroup(id)) === null) return await this.#deleteCoverIfUnused(id);
-			await store.putGroup({ ...group, coverKey: id });
+			if ((await store.getGroup(id)) === null) return await this.#deleteCoverIfUnused(coverKey);
+			await store.putGroup({ ...group, coverKey });
 			this.changes++;
 		} catch {
 			// The group keeps whatever the last successful write gave it.
@@ -488,15 +524,23 @@ function isRetryable(status: number): boolean {
 	return status === 429 || status >= 500;
 }
 
-/** A group's current tracks, by the kind its id names: `album:{uuid}` or `playlist:{uuid}`. */
-function fetchGroupTracks(
+/**
+ * A group's current tracks, by the kind its id names: `album:{uuid}` or
+ * `playlist:{uuid}`. A playlist's come as plain tracks, since they are stored
+ * as snapshots and its membership fields mean nothing outside the playlist.
+ */
+async function fetchGroupTracks(
 	fetch: typeof globalThis.fetch,
 	groupId: string,
 ): Promise<Result<TrackResponse[]>> {
 	const [kind, id = ''] = groupId.split(/:(.*)/s);
 	if (kind === 'album') return getAlbumTracks(fetch, id);
-	if (kind === 'playlist') return getPlaylistTracks(fetch, id);
-	return Promise.resolve({ data: null, error: `Not a group: ${groupId}`, status: null });
+	if (kind === 'playlist') {
+		const result = await getPlaylistTracks(fetch, id);
+		if (result.data === null) return result;
+		return { ...result, data: result.data.map(asTrackResponse) };
+	}
+	return { data: null, error: `Not a group: ${groupId}`, status: null };
 }
 
 function blobKeyFor(trackId: string): string {

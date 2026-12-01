@@ -25,6 +25,7 @@
 	import { getTextSearch, setTextSearch } from '$lib/utils/filter-url';
 	import { Icons } from '$lib/components/ui/icons';
 	import DetailHero from '$lib/components/detail-hero.svelte';
+	import DownloadPlaylistButton from '$lib/components/offline/download-playlist-button.svelte';
 	import { usePageItem } from '$lib/state/page-heading.svelte';
 
 	let { data } = $props();
@@ -202,6 +203,11 @@
 			<Icons.Pin class="size-4" />
 			Pin to home
 		</Button>
+		<DownloadPlaylistButton
+			playlistId={data.playlist.id}
+			name={data.playlist.name}
+			tracks={tracks.map(asTrackResponse)}
+		/>
 	</div>
 
 	<!-- Tracks table -->
