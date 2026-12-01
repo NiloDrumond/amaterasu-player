@@ -389,6 +389,49 @@ describe('Downloads', () => {
 			}
 		});
 
+		it('drops its cover when removed, unless another track of the album still uses it', async () => {
+			const fetchMock = vi.fn<typeof fetch>(async (url) =>
+				String(url) === COVER ? new Response('jpeg-bytes') : audio(),
+			);
+			const { deps, downloads } = setup({ fetch: fetchMock });
+			downloads.enqueueTrack(onAlbum('a'));
+			downloads.enqueueTrack(onAlbum('b'));
+			await vi.waitFor(async () => {
+				expect(downloads.statusOfAll(['a', 'b'])).toBe('done');
+				expect(await deps.store.getCover('album:x')).not.toBeNull();
+			});
+
+			await downloads.remove('a');
+			expect(await deps.store.getCover('album:x')).not.toBeNull();
+
+			await downloads.remove('b');
+			expect(await deps.store.getCover('album:x')).toBeNull();
+		});
+
+		for (const [name, undo] of [
+			['removed', (downloads: Downloads) => downloads.remove('a')],
+			['cleared', (downloads: Downloads) => downloads.clearAll()],
+		] as const) {
+			it(`does not store its cover once the track was ${name} while the cover was on the way`, async () => {
+				let releaseCover!: (response: Response) => void;
+				const fetchMock = vi.fn<typeof fetch>((url) =>
+					String(url) === COVER
+						? new Promise<Response>((resolve) => (releaseCover = resolve))
+						: Promise.resolve(audio()),
+				);
+				const { deps, downloads } = setup({ fetch: fetchMock });
+				downloads.enqueueTrack(onAlbum('a'));
+				await vi.waitFor(() => expect(releaseCover).toBeDefined());
+
+				await undo(downloads);
+				releaseCover(new Response('jpeg-bytes'));
+				await flush();
+				await flush();
+
+				expect(await deps.store.getCover('album:x')).toBeNull();
+			});
+		}
+
 		it('fetches no cover for a track that failed', async () => {
 			const fetchMock = vi.fn<typeof fetch>(async (url) =>
 				String(url) === COVER ? new Response('jpeg-bytes') : new Response('', { status: 404 }),
@@ -758,6 +801,42 @@ describe('removeGroup', () => {
 			await downloads.removeGroup('album:1');
 
 			expect(await deps.store.getCover('album:1')).not.toBeNull();
+		});
+
+		it('goes for every album a removed track was on, not just the group cover', async () => {
+			const fetchMock = vi.fn<typeof fetch>(async (url) =>
+				String(url).startsWith('/api/covers/') ? new Response('jpeg-bytes') : audio(),
+			);
+			const { deps, downloads } = setup({ fetch: fetchMock });
+			const on = (id: string, album: string): TrackResponse => ({
+				...track(id),
+				album: { id: album, title: album, coverUrl: `/api/covers/${album}.jpg` },
+			});
+			await downloads.downloadPlaylist('p', 'Mix', [on('a', '1'), on('b', '2')]);
+			await vi.waitFor(async () => {
+				expect(downloads.statusOfAll(['a', 'b'])).toBe('done');
+				expect((await deps.store.getGroup('playlist:p'))?.coverKey).toBe('album:1');
+				expect(await deps.store.getCover('album:2')).not.toBeNull();
+			});
+
+			await downloads.removeGroup('playlist:p');
+
+			expect(await deps.store.getCover('album:1')).toBeNull();
+			expect(await deps.store.getCover('album:2')).toBeNull();
+		});
+
+		it('goes when its tracks stored it though the group never named it', async () => {
+			const { deps, downloads } = setup({ fetch: serving() });
+			downloads.enqueueAlbum('1', 'Blue', [onAlbum('a')], null);
+			await vi.waitFor(async () => {
+				expect(downloads.statusOf('a')).toBe('done');
+				expect(await deps.store.getCover('album:1')).not.toBeNull();
+			});
+			expect((await deps.store.getGroup('album:1'))?.coverKey).toBeNull();
+
+			await downloads.removeGroup('album:1');
+
+			expect(await deps.store.getCover('album:1')).toBeNull();
 		});
 
 		it('stays while another group uses it', async () => {

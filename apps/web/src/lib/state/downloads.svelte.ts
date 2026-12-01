@@ -188,6 +188,7 @@ export class Downloads {
 		void this.#saveGroup(groupId, name, trackIds, cover);
 	}
 
+	/** Removes a track, record and bytes, then its album's cover unless something else uses it. */
 	async remove(trackId: string): Promise<void> {
 		const { store, blobs } = this.#deps;
 		const record = await store.getDownload(trackId);
@@ -198,12 +199,15 @@ export class Downloads {
 		delete this.#statuses[trackId];
 		delete this.progress[trackId];
 		this.changes++;
+		const album = record?.track.album;
+		if (album) await this.#deleteCoverIfUnused(albumCoverKey(album.id));
 	}
 
 	/**
 	 * Removes a Download Group. Each member goes unless another group lists it or
-	 * it was downloaded on its own (a null `groupId`), then the group record, then
-	 * its cover unless something else still uses it. The group's own queued and
+	 * it was downloaded on its own (a null `groupId`), as `remove()` removes it,
+	 * album cover included. Then the group record goes, then its cover unless
+	 * something else still uses it. The group's own queued and
 	 * running downloads stop first, and write no record.
 	 *
 	 * The group record goes after its members, so a removal that fails part-way
@@ -378,11 +382,25 @@ export class Downloads {
 		return run;
 	}
 
-	/** A track's album cover, stored alongside its bytes so Singles keep artwork. */
+	/**
+	 * A track's album cover, stored alongside its bytes so Singles keep artwork.
+	 * Never rejects: a cover failure fails no download.
+	 */
 	async #storeAlbumCover(track: TrackResponse): Promise<void> {
 		const album = track.album;
 		if (!album?.coverUrl) return;
-		if (await this.#storeCover(albumCoverKey(album.id), album.coverUrl)) this.changes++;
+		const key = albumCoverKey(album.id);
+		if (!(await this.#storeCover(key, album.coverUrl))) return;
+		try {
+			// Removed, or cleared, while its cover was on the way: the cover must not
+			// outlive everything that refers to it.
+			if ((await this.#deps.store.getDownload(track.id)) === null) {
+				return await this.#deleteCoverIfUnused(key);
+			}
+			this.changes++;
+		} catch {
+			// The cover stays; a later removal of its album takes it.
+		}
 	}
 
 	/**
