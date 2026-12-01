@@ -891,3 +891,105 @@ describe('clearAll', () => {
 		expect(fetchMock.mock.calls.map(([url]) => trackIdOf(url))).not.toContain('c');
 	});
 });
+
+describe('resumeGroup', () => {
+	/** A JSON response; `bigint` play counts go over the wire as numbers. */
+	function json(body: unknown, status = 200): Response {
+		const text = JSON.stringify(body, (_, v) => (typeof v === 'bigint' ? Number(v) : v));
+		return new Response(text, { status, headers: { 'Content-Type': 'application/json' } });
+	}
+
+	/** Answers the album's track list with `listing`, and audio for every track except `failing`. */
+	function server(listing: () => Response | Promise<Response>, failing: string[] = []) {
+		return vi.fn<typeof fetch>(async (url) => {
+			if (String(url).endsWith('/api/albums/1/tracks')) return listing();
+			return failing.includes(trackIdOf(url)) ? new Response(null, { status: 404 }) : audio();
+		});
+	}
+
+	function trackFetches(fetchMock: ReturnType<typeof server>): string[] {
+		return fetchMock.mock.calls.map(([url]) => trackIdOf(url)).filter(Boolean);
+	}
+
+	/** An album group with `ids` listed, every one on the device except `missing`. */
+	async function partial(
+		ids: string[],
+		missing: string[],
+		listing: () => Response | Promise<Response>,
+	) {
+		const fetchMock = server(listing, missing);
+		const { deps, downloads } = setup({ fetch: fetchMock });
+		downloads.enqueueAlbum('1', 'Blue', ids.map(track), null);
+		await vi.waitFor(() => expect(downloads.activeIds).toEqual([]));
+		fetchMock.mockClear();
+		return { deps, downloads, fetchMock };
+	}
+
+	it('fetches only the missing tracks, takes on new ones, and saves the new trackIds', async () => {
+		let listing = ['a', 'b'];
+		const { deps, downloads, fetchMock } = await partial(listing, ['b'], () =>
+			json(listing.map(track)),
+		);
+		listing = ['a', 'b', 'c'];
+		fetchMock.mockImplementation(server(() => json(listing.map(track))));
+
+		expect(await downloads.resumeGroup('album:1')).toBe('resumed');
+
+		await vi.waitFor(() => expect(downloads.statusOfAll(['a', 'b', 'c'])).toBe('done'));
+		expect(trackFetches(fetchMock).sort()).toEqual(['b', 'c']);
+		expect((await deps.store.getGroup('album:1'))?.trackIds).toEqual(['a', 'b', 'c']);
+		const { groups } = await readLibrary(deps.store, deps.blobs);
+		expect(groups).toMatchObject([{ id: 'album:1', name: 'Blue', onDevice: 3, total: 3 }]);
+	});
+
+	it('removes a track that left, unless another group lists it or it was downloaded on its own', async () => {
+		const fetchMock = server(() => json([track('a')]));
+		const { deps, downloads } = setup({ fetch: fetchMock });
+		downloads.enqueueTrack(track('d'));
+		await vi.waitFor(() => expect(downloads.statusOf('d')).toBe('done'));
+		downloads.enqueueAlbum('1', 'Blue', ['a', 'b', 'c', 'd'].map(track), null);
+		await vi.waitFor(() => expect(downloads.statusOfAll(['a', 'b', 'c', 'd'])).toBe('done'));
+		await deps.store.putGroup({ id: 'playlist:p', name: 'Mix', trackIds: ['c'], coverKey: null });
+
+		expect(await downloads.resumeGroup('album:1')).toBe('resumed');
+
+		expect((await deps.store.getGroup('album:1'))?.trackIds).toEqual(['a']);
+		expect(await deps.store.getDownload('b')).toBeNull();
+		expect(await deps.blobs.has('track:b')).toBe(false);
+		expect(downloads.statusOf('b')).toBeNull();
+		expect(await deps.blobs.has('track:c')).toBe(true);
+		expect(await deps.blobs.has('track:d')).toBe(true);
+		const { singles } = await readLibrary(deps.store, deps.blobs);
+		expect(singles.trackIds).toEqual(['d']);
+	});
+
+	it('leaves the group as it was when the album answers 404', async () => {
+		const { deps, downloads, fetchMock } = await partial(['a', 'b'], ['b'], () =>
+			json({ error: 'Album not found' }, 404),
+		);
+		const before = await deps.store.getGroup('album:1');
+
+		expect(await downloads.resumeGroup('album:1')).toBe('gone');
+
+		expect(await deps.store.getGroup('album:1')).toEqual(before);
+		expect((await deps.store.getDownload('a'))?.status).toBe('done');
+		expect(trackFetches(fetchMock)).toEqual([]);
+	});
+
+	for (const [name, listing] of [
+		['no response', () => Promise.reject(new TypeError('Failed to fetch'))],
+		['a 503', () => json({ error: 'down' }, 503)],
+	] as const) {
+		it(`changes nothing and reports a failure on ${name}`, async () => {
+			const { deps, downloads, fetchMock } = await partial(['a', 'b'], ['b'], listing);
+			const before = await deps.store.getGroup('album:1');
+
+			expect(await downloads.resumeGroup('album:1')).toBe('failed');
+
+			await flush();
+			expect(await deps.store.getGroup('album:1')).toEqual(before);
+			expect(downloads.statusOf('b')).toBe('error');
+			expect(trackFetches(fetchMock)).toEqual([]);
+		});
+	}
+});

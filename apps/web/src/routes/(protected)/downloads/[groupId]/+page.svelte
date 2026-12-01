@@ -9,6 +9,7 @@
 	import { readGroup, SINGLES_ID, type OfflineGroup } from '$lib/offline/offline-library';
 	import { getOfflineStorage } from '$lib/offline/offline-storage';
 	import { getPlayer } from '$lib/player/player.svelte';
+	import { getConnectivity } from '$lib/state/connectivity.svelte';
 	import { getDownloads } from '$lib/state/downloads.svelte';
 	import { usePageItem } from '$lib/state/page-heading.svelte';
 	import { toast } from 'svelte-sonner';
@@ -17,6 +18,7 @@
 	// never the server, so an outage has nothing to fail here.
 	const player = getPlayer();
 	const downloads = getDownloads();
+	const connectivity = getConnectivity();
 	const { store } = getOfflineStorage();
 
 	type Read =
@@ -39,6 +41,27 @@
 			toast.error("Couldn't remove this download");
 		} finally {
 			removing = false;
+		}
+	}
+
+	let resuming = $state(false);
+	/** The group whose album or playlist answered 404: it can only be removed. */
+	let goneId = $state<string | null>(null);
+
+	async function resume(id: string) {
+		resuming = true;
+		try {
+			const outcome = await downloads.resumeGroup(id);
+			if (outcome === 'gone') {
+				goneId = id;
+				toast.error("This is no longer on the server. What's downloaded still plays.");
+			} else if (outcome === 'failed') {
+				toast.error("Couldn't reach the server to resume");
+			}
+		} catch {
+			toast.error("Couldn't resume this download");
+		} finally {
+			resuming = false;
 		}
 	}
 
@@ -68,20 +91,31 @@
 	{:else if read.kind === 'missing'}
 		<p class="text-sm text-muted-foreground">This download isn't on the device.</p>
 	{:else if read.kind === 'found'}
-		{@const { name, tracks, origin } = read.group}
+		{@const { name, tracks, total, origin } = read.group}
 		{@const id = page.params.groupId ?? ''}
 		<div class="flex items-center gap-2">
 			<h1 class="hidden flex-1 tracking-widest uppercase md:block">{name}</h1>
 			{#if id !== SINGLES_ID}
-				<Button
-					variant="ghost"
-					class="ml-auto gap-2"
-					disabled={removing}
-					onclick={() => remove(id)}
-				>
-					<Icons.Close class="size-4" />
-					Remove
-				</Button>
+				<div class="ml-auto flex items-center gap-2">
+					{#if tracks.length < total && goneId !== id}
+						<!-- Disabled offline: a track never fetched has no snapshot to fetch it from. -->
+						<Button
+							variant="ghost"
+							class="gap-2"
+							disabled={resuming || !connectivity.online}
+							title={connectivity.online ? undefined : 'Resuming needs the server'}
+							onclick={() => resume(id)}
+						>
+							<Icons.Download class="size-4" />
+							Resume
+							<span class="text-muted-foreground tabular-nums">{tracks.length}/{total}</span>
+						</Button>
+					{/if}
+					<Button variant="ghost" class="gap-2" disabled={removing} onclick={() => remove(id)}>
+						<Icons.Close class="size-4" />
+						Remove
+					</Button>
+				</div>
 			{/if}
 		</div>
 		{#if tracks.length === 0}

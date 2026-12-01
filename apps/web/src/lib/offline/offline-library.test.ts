@@ -191,6 +191,16 @@ describe('readGroup', () => {
 		expect(read?.tracks.map((t) => t.id)).toEqual(['c', 'a', 'b']);
 	});
 
+	it('counts every track the group lists, so a partial group reads as partial', async () => {
+		const store = await storeWith(
+			[group('album:1', 'Blue', ['a', 'b', 'x']), group('album:2', 'Red', ['a'])],
+			[record('a'), record('b')],
+		);
+
+		expect((await readGroup(store, 'album:1'))?.total).toBe(3);
+		expect((await readGroup(store, 'album:2'))?.total).toBe(1);
+	});
+
 	it('resolves null for an id the store does not know', async () => {
 		const store = await storeWith([group('album:1', 'Blue', ['a'])], [record('a')]);
 

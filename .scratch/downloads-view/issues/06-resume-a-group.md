@@ -6,12 +6,18 @@ The server is needed because a track never fetched has no snapshot on the device
 
 **Blocked by:** 04
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Only missing tracks are fetched
-- [ ] A track that left `trackIds` goes through the removal rule
-- [ ] A 404 leaves the group intact and offers removal only
-- [ ] An outage changes nothing and reports the failure
-- [ ] The action is disabled offline and hidden on a complete group
+- [x] Only missing tracks are fetched
+- [x] A track that left `trackIds` goes through the removal rule
+- [x] A 404 leaves the group intact and offers removal only
+- [x] An outage changes nothing and reports the failure
+- [x] The action is disabled offline and hidden on a complete group
 - [ ] In the browser, a killed album download resumes from the Downloads page and ends complete
-- [ ] `mise run check` is at 0 errors and 0 warnings
+- [x] `mise run check` is at 0 errors and 0 warnings
+
+## Comments
+
+`Downloads.resumeGroup(groupId)` takes any group: it reads the kind from the id (`album:` or `playlist:`) and asks the server for the current tracks, so ticket 07 can call it as is. It resolves `resumed`, `gone` (404, nothing changed) or `failed` (outage or other error, nothing changed). Tracks that left go through the same `#removeMembers` rule `removeGroup` uses, after their queued jobs are cancelled. Unit tests in `downloads.test.ts` ("resumeGroup") cover the first four criteria; `readGroup` now returns `total`, which the group page uses to hide Resume on a complete group. Disabled offline via `Connectivity.online`; a 404 hides Resume for that group and leaves Remove.
+
+The browser criterion is deferred to ticket 09's walk: the browser extension was not connected.

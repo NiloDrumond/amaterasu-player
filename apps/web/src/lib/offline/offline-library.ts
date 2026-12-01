@@ -122,6 +122,11 @@ export const SINGLES_ID = 'singles';
 export type OfflineGroup = {
 	name: string;
 	tracks: TrackResponse[];
+	/**
+	 * Tracks the group lists, on the device or not. More than `tracks` means the
+	 * group is partial. The Singles list only what is on the device.
+	 */
+	total: number;
 	/** Where a play from this page comes from, so scrobbles match online listening. */
 	origin: PlaybackContext;
 };
@@ -139,13 +144,15 @@ export async function readGroup(
 		const [groups, records] = await Promise.all([store.listGroups(), store.listDownloads()]);
 		const stored = storedTracks(records);
 		const { singles } = summarizeLibrary(groups, records);
-		return { name: 'Singles', tracks: pick(stored, singles.trackIds), origin: {} };
+		const tracks = pick(stored, singles.trackIds);
+		return { name: 'Singles', tracks, total: tracks.length, origin: {} };
 	}
 	const [group, records] = await Promise.all([store.getGroup(id), store.listDownloads()]);
 	if (!group) return null;
 	return {
 		name: group.name,
 		tracks: pick(storedTracks(records), group.trackIds),
+		total: group.trackIds.length,
 		origin: originOf(group.id),
 	};
 }

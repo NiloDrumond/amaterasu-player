@@ -6,6 +6,9 @@ import { getOfflineStorage } from '$lib/offline/offline-storage';
 import { albumCoverKey } from '$lib/offline/resolve-cover-url';
 import type { OfflineStore } from '$lib/offline/offline-store';
 import type { DownloadStatus } from '$lib/offline/records';
+import { getAlbumTracks } from '$lib/services/album-service';
+import type { Result } from '$lib/services/api';
+import { getPlaylistTracks } from '$lib/services/playlist-service';
 import { requestPersistentStorage } from './storage-persistence';
 
 export type DownloadDeps = {
@@ -23,6 +26,13 @@ const RETRY_DELAYS_MS = [2000, 4000, 8000];
 // Transcode selection is a later plan; the record carries the profile so it
 // can vary without a schema change.
 const PROFILE: TranscodeProfile = 'original';
+
+/**
+ * How a resume ended: `gone` when the server no longer has the album or
+ * playlist, which leaves the group as it was, and `failed` when it could not be
+ * asked, which changes nothing.
+ */
+export type ResumeOutcome = 'resumed' | 'gone' | 'failed';
 
 type Job = { track: TrackResponse; groupId: string | null; cancel: AbortController };
 
@@ -175,15 +185,56 @@ export class Downloads {
 
 		const group = groups.find((g) => g.id === groupId);
 		if (!group) return;
-		for (const trackId of group.trackIds) {
+		await this.#removeMembers(group.trackIds, others);
+		await store.deleteGroup(groupId);
+		this.changes++;
+		if (group.coverKey) await this.#deleteCoverIfUnused(group.coverKey);
+	}
+
+	/**
+	 * Resumes a Download Group, album or playlist: asks the server for its current
+	 * tracks, saves them as the group's `trackIds`, and enqueues those not on the
+	 * device. A track that left the group goes as `removeGroup()` would remove it.
+	 *
+	 * Needs the server, since a track never fetched has no snapshot to fetch it
+	 * from. A 404 resolves `gone` and any other failure `failed`, and neither
+	 * changes anything.
+	 */
+	async resumeGroup(groupId: string): Promise<ResumeOutcome> {
+		const { store } = this.#deps;
+		const current = await fetchGroupTracks(this.#deps.fetch, groupId);
+		if (current.status === 404) return 'gone';
+		if (!current.data) return 'failed';
+
+		const groups = await store.listGroups();
+		const group = groups.find((g) => g.id === groupId);
+		// Removed while the server was asked: a resume must not bring it back.
+		if (!group) return 'failed';
+		const trackIds = current.data.map((track) => track.id);
+		const left = group.trackIds.filter((id) => !trackIds.includes(id));
+		await store.putGroup({ ...group, trackIds });
+		this.changes++;
+
+		const others = groups.filter((g) => g.id !== groupId).flatMap((g) => g.trackIds);
+		const gone = left.filter((id) => !others.includes(id));
+		await this.#cancel((job) => job.groupId === groupId && gone.includes(job.track.id));
+		await this.#removeMembers(left, others);
+		for (const track of current.data) this.enqueueTrack(track, groupId);
+		return 'resumed';
+	}
+
+	/**
+	 * Removes each of `trackIds` that `others` does not list and that was not
+	 * downloaded on its own: the removal rule a group's members go through.
+	 */
+	async #removeMembers(trackIds: string[], others: string[]): Promise<void> {
+		const { store } = this.#deps;
+		for (const trackId of trackIds) {
 			if (others.includes(trackId)) continue;
 			const record = await store.getDownload(trackId);
 			if (record && record.groupId === null) continue;
 			await this.remove(trackId);
 		}
-		await store.deleteGroup(groupId);
-		this.changes++;
-		if (group.coverKey) await this.#deleteCoverIfUnused(group.coverKey);
 	}
 
 	/**
@@ -435,6 +486,17 @@ function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
 
 function isRetryable(status: number): boolean {
 	return status === 429 || status >= 500;
+}
+
+/** A group's current tracks, by the kind its id names: `album:{uuid}` or `playlist:{uuid}`. */
+function fetchGroupTracks(
+	fetch: typeof globalThis.fetch,
+	groupId: string,
+): Promise<Result<TrackResponse[]>> {
+	const [kind, id = ''] = groupId.split(/:(.*)/s);
+	if (kind === 'album') return getAlbumTracks(fetch, id);
+	if (kind === 'playlist') return getPlaylistTracks(fetch, id);
+	return Promise.resolve({ data: null, error: `Not a group: ${groupId}`, status: null });
 }
 
 function blobKeyFor(trackId: string): string {
