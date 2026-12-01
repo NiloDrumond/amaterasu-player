@@ -253,6 +253,44 @@ describe('Downloads', () => {
 			});
 		}
 
+		it('retries a connection that drops mid-transfer, keeping none of the partial bytes', async () => {
+			const dropping = () =>
+				new Response(
+					new ReadableStream<Uint8Array>({
+						start(controller) {
+							controller.enqueue(new Uint8Array(10));
+							controller.error(new TypeError('network'));
+						},
+					}),
+					{ headers: { 'Content-Length': '30' } },
+				);
+			const fetchMock = vi
+				.fn<typeof fetch>()
+				.mockImplementationOnce(async () => dropping())
+				.mockImplementation(async () => audio());
+			const { deps, downloads } = setup({ fetch: fetchMock });
+
+			downloads.enqueueTrack(track('a'));
+
+			await vi.waitFor(() => expect(downloads.statusOf('a')).toBe('done'));
+			expect(fetchMock).toHaveBeenCalledTimes(2);
+			expect(vi.mocked(deps.delay).mock.calls).toEqual([[2000]]);
+			expect((await deps.store.getDownload('a'))?.bytes).toBe(30);
+			expect(await deps.blobs.usage()).toBe(30);
+		});
+
+		it('does not retry a failed write to storage', async () => {
+			const blobs = new MemoryBlobStore();
+			vi.spyOn(blobs, 'put').mockRejectedValue(new Error('quota exceeded'));
+			const { deps, downloads } = setup({ blobs });
+
+			downloads.enqueueTrack(track('a'));
+
+			await vi.waitFor(() => expect(downloads.statusOf('a')).toBe('error'));
+			expect(deps.fetch).toHaveBeenCalledTimes(1);
+			expect(deps.delay).not.toHaveBeenCalled();
+		});
+
 		it('does not retry a 404', async () => {
 			const fetchMock = vi.fn<typeof fetch>(async () => new Response('', { status: 404 }));
 			const { deps, downloads } = setup({ fetch: fetchMock });

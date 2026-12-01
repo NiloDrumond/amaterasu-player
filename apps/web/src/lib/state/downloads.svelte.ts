@@ -409,28 +409,67 @@ export class Downloads {
 	}
 
 	/**
-	 * Fetches a track's bytes, retrying with backoff when the server gave no
-	 * response or answered 429 or 5xx. Any other answer is returned as it is.
-	 * The retry runs inside the job, so a retrying track keeps its slot.
+	 * Fetches a track's bytes into the blob store and resolves how many landed,
+	 * retrying with backoff when the server gave no response, answered 429 or
+	 * 5xx, or dropped the connection part-way through the body. Any other answer,
+	 * and a failed write to storage, fails at once. The retry runs inside the job,
+	 * so a retrying track keeps its slot.
 	 */
-	async #fetchTrack(id: string, signal: AbortSignal): Promise<Response> {
-		const { fetch, delay } = this.#deps;
-		const url = mediaUrl(`/api/tracks/${id}/download?profile=${PROFILE}`);
+	async #fetchTrack(id: string, blobKey: string, signal: AbortSignal): Promise<number> {
 		for (let attempt = 0; ; attempt++) {
-			const retryAfter = RETRY_DELAYS_MS[attempt];
-			let response: Response;
 			try {
-				response = await untilAborted(fetch(url, { signal }), signal);
+				return await this.#tryFetchTrack(id, blobKey, signal);
 			} catch (error) {
-				if (signal.aborted || retryAfter === undefined) throw error;
-				await untilAborted(delay(retryAfter), signal);
-				continue;
+				const retryAfter = RETRY_DELAYS_MS[attempt];
+				if (!(error instanceof Retryable) || signal.aborted || retryAfter === undefined) {
+					throw error;
+				}
+				this.progress[id] = 0;
+				await untilAborted(this.#deps.delay(retryAfter), signal);
 			}
-			if (!isRetryable(response.status) || retryAfter === undefined) return response;
+		}
+	}
+
+	/** One try at `#fetchTrack()`. Rejects with a `Retryable` when another try might succeed. */
+	async #tryFetchTrack(id: string, blobKey: string, signal: AbortSignal): Promise<number> {
+		const { fetch, blobs } = this.#deps;
+		const url = mediaUrl(`/api/tracks/${id}/download?profile=${PROFILE}`);
+		let response: Response;
+		try {
+			response = await untilAborted(fetch(url, { signal }), signal);
+		} catch (error) {
+			throw signal.aborted ? error : new Retryable(error);
+		}
+		if (isRetryable(response.status)) {
 			// Released, so a retry does not leave the failed answer's connection open.
 			await response.body?.cancel().catch(() => {});
-			await untilAborted(delay(retryAfter), signal);
+			throw new Retryable(new Error(`HTTP ${response.status}`));
 		}
+		if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
+
+		const total = Number(response.headers.get('Content-Length')) || 0;
+		let bytes = 0;
+		const body = watchReads(response.body);
+		try {
+			// Piped so a cancel errors the stream the blob store reads, whatever the
+			// fetch does with its signal; a failed put leaves nothing stored.
+			await blobs.put(
+				blobKey,
+				body.stream.pipeThrough(new TransformStream(), { signal }),
+				(written) => {
+					bytes = written;
+					if (total > 0) this.progress[id] = Math.min(written / total, 1);
+				},
+			);
+		} catch (error) {
+			// Only a dropped connection is worth another try; a write that failed,
+			// as on a full disk, would fail again.
+			if (!body.failed() || signal.aborted) throw error;
+			// The contract says a failed put stored nothing; a retry must not count on it.
+			await blobs.delete(blobKey).catch(() => {});
+			throw new Retryable(error);
+		}
+		return bytes;
 	}
 
 	async #run({ track, groupId, cancel }: Job): Promise<void> {
@@ -453,17 +492,7 @@ export class Downloads {
 
 			await this.#requestPersistence();
 
-			const response = await this.#fetchTrack(id, signal);
-			if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
-			const total = Number(response.headers.get('Content-Length')) || 0;
-			let bytes = 0;
-			// Piped so a cancel errors the stream the blob store reads, whatever the
-			// fetch does with its signal; a failed put leaves nothing stored.
-			const body = response.body.pipeThrough(new TransformStream(), { signal });
-			await blobs.put(blobKey, body, (written) => {
-				bytes = written;
-				if (total > 0) this.progress[id] = Math.min(written / total, 1);
-			});
+			const bytes = await this.#fetchTrack(id, blobKey, signal);
 
 			// Only now, with every byte stored, does the record say `done`. Written
 			// earlier, an interrupted download would list as available and play a
@@ -516,6 +545,37 @@ function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
 		signal.addEventListener('abort', onAbort, { once: true });
 		promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
 	});
+}
+
+/** A failure another try might get past, carrying the error that caused it. */
+class Retryable extends Error {
+	constructor(cause: unknown) {
+		super('Retryable download failure', { cause });
+	}
+}
+
+/**
+ * `body` as a stream that remembers whether reading it failed, which tells a
+ * dropped connection apart from a failed write when the blob store rejects.
+ */
+function watchReads(body: ReadableStream<Uint8Array>) {
+	const reader = body.getReader();
+	let failed = false;
+	const stream = new ReadableStream<Uint8Array>({
+		async pull(controller) {
+			let chunk: ReadableStreamReadResult<Uint8Array>;
+			try {
+				chunk = await reader.read();
+			} catch (error) {
+				failed = true;
+				throw error;
+			}
+			if (chunk.done) controller.close();
+			else controller.enqueue(chunk.value);
+		},
+		cancel: (reason) => reader.cancel(reason),
+	});
+	return { stream, failed: () => failed };
 }
 
 function isRetryable(status: number): boolean {
