@@ -130,6 +130,8 @@ export type OfflineGroup = {
 	total: number;
 	/** Where a play from this page comes from, so scrobbles match online listening. */
 	origin: PlaybackContext;
+	/** The server no longer has the album or playlist, so the group cannot resume. */
+	gone: boolean;
 };
 
 /**
@@ -146,7 +148,7 @@ export async function readGroup(
 		const stored = storedTracks(records);
 		const { singles } = summarizeLibrary(groups, records);
 		const tracks = pick(stored, singles.trackIds);
-		return { name: 'Singles', tracks, total: tracks.length, origin: {} };
+		return { name: 'Singles', tracks, total: tracks.length, origin: {}, gone: false };
 	}
 	const [group, records] = await Promise.all([store.getGroup(id), store.listDownloads()]);
 	if (!group) return null;
@@ -155,6 +157,7 @@ export async function readGroup(
 		tracks: pick(storedTracks(records), group.trackIds),
 		total: group.trackIds.length,
 		origin: originOf(group.id),
+		gone: group.gone ?? false,
 	};
 }
 

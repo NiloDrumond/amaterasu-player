@@ -1101,7 +1101,7 @@ describe('resumeGroup', () => {
 		expect(singles.trackIds).toEqual(['d']);
 	});
 
-	it('leaves the group as it was when the album answers 404', async () => {
+	it('keeps the group, marked gone, when the album answers 404', async () => {
 		const { deps, downloads, fetchMock } = await partial(['a', 'b'], ['b'], () =>
 			json({ error: 'Album not found' }, 404),
 		);
@@ -1109,9 +1109,22 @@ describe('resumeGroup', () => {
 
 		expect(await downloads.resumeGroup('album:1')).toBe('gone');
 
-		expect(await deps.store.getGroup('album:1')).toEqual(before);
+		expect(await deps.store.getGroup('album:1')).toEqual({ ...before, gone: true });
 		expect((await deps.store.getDownload('a'))?.status).toBe('done');
 		expect(trackFetches(fetchMock)).toEqual([]);
+		// Read from the store, as after a reload, so its page offers removal only.
+		expect(await readGroup(deps.store, 'album:1')).toMatchObject({ gone: true, total: 2 });
+	});
+
+	it('clears gone once a later resume succeeds', async () => {
+		let listing = () => json({ error: 'Album not found' }, 404);
+		const { deps, downloads } = await partial(['a', 'b'], ['b'], () => listing());
+		await downloads.resumeGroup('album:1');
+
+		listing = () => json([track('a')]);
+		expect(await downloads.resumeGroup('album:1')).toBe('resumed');
+
+		expect(await readGroup(deps.store, 'album:1')).toMatchObject({ gone: false, total: 1 });
 	});
 
 	for (const [name, listing] of [

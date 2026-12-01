@@ -33,6 +33,12 @@ export type DownloadGroupRecord = {
 	 */
 	trackIds: string[];
 	coverKey: string | null;
+	/**
+	 * Set once a resume found the album or playlist gone from the server (a 404),
+	 * so the group offers removal only; cleared by a later resume that succeeds.
+	 * Optional, since records written before it existed lack it.
+	 */
+	gone?: boolean;
 };
 
 export type CoverRecord = { key: string; blob: Blob };

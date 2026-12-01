@@ -243,13 +243,17 @@ export class Downloads {
 	 * device. A track that left the group goes as `removeGroup()` would remove it.
 	 *
 	 * Needs the server, since a track never fetched has no snapshot to fetch it
-	 * from. A 404 resolves `gone` and any other failure `failed`, and neither
-	 * changes anything.
+	 * from. A 404 resolves `gone` and marks the group `gone`, which a later
+	 * success clears; it changes nothing else. Any other failure resolves
+	 * `failed` and changes nothing.
 	 */
 	async resumeGroup(groupId: string): Promise<GroupFetchOutcome> {
 		const { store } = this.#deps;
 		const current = await fetchGroupTracks(this.#deps.fetch, groupId);
-		if (current.status === 404) return 'gone';
+		if (current.status === 404) {
+			await this.#markGone(groupId);
+			return 'gone';
+		}
 		if (!current.data) return 'failed';
 		await this.#groupsWritten(groupId);
 
@@ -259,7 +263,8 @@ export class Downloads {
 		if (!group) return 'failed';
 		const trackIds = current.data.map((track) => track.id);
 		const left = group.trackIds.filter((id) => !trackIds.includes(id));
-		await store.putGroup({ ...group, trackIds });
+		// Written field by field, so a `gone` an earlier resume set is dropped.
+		await store.putGroup({ id: group.id, name: group.name, trackIds, coverKey: group.coverKey });
 		this.changes++;
 
 		const others = listedElsewhere(groups, groupId);
@@ -268,6 +273,17 @@ export class Downloads {
 		await this.#removeMembers(left, others);
 		for (const track of current.data) this.enqueueTrack(track, groupId);
 		return 'resumed';
+	}
+
+	/** Records that the server no longer has the group's album or playlist. */
+	async #markGone(groupId: string): Promise<void> {
+		const { store } = this.#deps;
+		await this.#groupsWritten(groupId);
+		const group = await store.getGroup(groupId);
+		// Removed while the server was asked: marking it must not bring it back.
+		if (!group || group.gone) return;
+		await store.putGroup({ ...group, gone: true });
+		this.changes++;
 	}
 
 	/**

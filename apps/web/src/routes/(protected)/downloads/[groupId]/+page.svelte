@@ -47,15 +47,13 @@
 	}
 
 	let resuming = $state(false);
-	/** The group whose album or playlist answered 404: it can only be removed. */
-	let goneId = $state<string | null>(null);
 
 	async function resume(id: string) {
 		resuming = true;
 		try {
 			const outcome = await downloads.resumeGroup(id);
+			// A 404 marks the group gone, which hides Resume once the page reads it again.
 			if (outcome === 'gone') {
-				goneId = id;
 				toast.error("This is no longer on the server. What's downloaded still plays.");
 			} else if (outcome === 'failed') {
 				toast.error("Couldn't reach the server to resume");
@@ -82,13 +80,13 @@
 	{:else if groupOnDevice.kind === 'missing'}
 		<p class="text-sm text-muted-foreground">This download isn't on the device.</p>
 	{:else if groupOnDevice.kind === 'found'}
-		{@const { name, tracks, total, origin } = groupOnDevice.group}
+		{@const { name, tracks, total, origin, gone } = groupOnDevice.group}
 		{@const id = page.params.groupId ?? ''}
 		<div class="flex items-center gap-2">
 			<h1 class="hidden flex-1 tracking-widest uppercase md:block">{name}</h1>
 			{#if id !== SINGLES_ID}
 				<div class="ml-auto flex items-center gap-2">
-					{#if tracks.length < total && goneId !== id}
+					{#if tracks.length < total && !gone}
 						<!-- Disabled offline: a track never fetched has no snapshot to fetch it from. -->
 						<Button
 							variant="ghost"
