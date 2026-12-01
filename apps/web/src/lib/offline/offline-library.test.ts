@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { TrackResponse } from '$lib/bindings/response/track/track-response';
-import { activeOutsideGroups, summarizeLibrary } from './offline-library';
+import { MemoryOfflineStore } from './memory-offline-store';
+import { activeOutsideGroups, readGroup, SINGLES_ID, summarizeLibrary } from './offline-library';
 import type { DownloadGroupRecord, DownloadRecord } from './records';
 
 function record(trackId: string, overrides: Partial<DownloadRecord> = {}): DownloadRecord {
@@ -108,5 +109,85 @@ describe('activeOutsideGroups', () => {
 		const { groups } = summarizeLibrary([group('album:1', 'Blue', ['a'])], []);
 
 		expect(activeOutsideGroups(groups, ['a', 'b'])).toEqual(['b']);
+	});
+});
+
+async function storeWith(groups: DownloadGroupRecord[], records: DownloadRecord[]) {
+	const store = new MemoryOfflineStore();
+	for (const g of groups) await store.putGroup(g);
+	for (const r of records) await store.putDownload(r);
+	return store;
+}
+
+describe('readGroup', () => {
+	it("lists a group's tracks on the device, in the group's order", async () => {
+		const store = await storeWith(
+			[group('album:1', 'Blue', ['c', 'a', 'x', 'b'])],
+			[record('a'), record('b'), record('c'), record('x', { status: 'error' })],
+		);
+
+		const read = await readGroup(store, 'album:1');
+
+		expect(read?.name).toBe('Blue');
+		expect(read?.tracks.map((t) => t.id)).toEqual(['c', 'a', 'b']);
+	});
+
+	it('resolves null for an id the store does not know', async () => {
+		const store = await storeWith([group('album:1', 'Blue', ['a'])], [record('a')]);
+
+		expect(await readGroup(store, 'album:2')).toBeNull();
+	});
+
+	it('lists the Singles under their own id', async () => {
+		const store = await storeWith(
+			[group('album:1', 'Blue', ['a'])],
+			[record('a'), record('b'), record('c', { groupId: 'album:gone' }), record('d')],
+		);
+
+		const read = await readGroup(store, SINGLES_ID);
+
+		expect(read?.name).toBe('Singles');
+		expect(read?.tracks.map((t) => t.id)).toEqual(['b', 'd']);
+	});
+
+	it('lists the Singles even with nothing on the device', async () => {
+		const read = await readGroup(new MemoryOfflineStore(), SINGLES_ID);
+
+		expect(read?.tracks).toEqual([]);
+	});
+
+	it('never mistakes the Singles id for a group id', async () => {
+		// Group ids are `album:{uuid}` or `playlist:{uuid}`; Singles has no prefix.
+		expect(SINGLES_ID).not.toMatch(/^(album|playlist):/);
+		const store = await storeWith(
+			[
+				group(`album:${SINGLES_ID}`, 'Shadow', ['a']),
+				group(`playlist:${SINGLES_ID}`, 'Shadow', ['a']),
+			],
+			[record('a'), record('b')],
+		);
+
+		const read = await readGroup(store, SINGLES_ID);
+
+		expect(read?.name).toBe('Singles');
+		expect(read?.tracks.map((t) => t.id)).toEqual(['b']);
+	});
+
+	it('plays an album group with the album as its origin', async () => {
+		const store = await storeWith([group('album:a1', 'Blue', ['a'])], [record('a')]);
+
+		expect((await readGroup(store, 'album:a1'))?.origin).toEqual({ albumId: 'a1' });
+	});
+
+	it('plays a playlist group with the playlist as its origin', async () => {
+		const store = await storeWith([group('playlist:p1', 'Mix', ['a'])], [record('a')]);
+
+		expect((await readGroup(store, 'playlist:p1'))?.origin).toEqual({ playlistId: 'p1' });
+	});
+
+	it('plays the Singles with no origin', async () => {
+		const read = await readGroup(await storeWith([], [record('a')]), SINGLES_ID);
+
+		expect(read?.origin).toEqual({});
 	});
 });

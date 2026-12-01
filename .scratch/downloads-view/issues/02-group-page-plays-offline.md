@@ -8,11 +8,20 @@ This closes open defect 1 in `docs/offline-playback-checklist.md`.
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] The page lists a group's stored tracks in the group's order
-- [ ] The Singles id can never collide with a group id
-- [ ] An unknown group id shows a not-found state, without calling the server
-- [ ] Playing sets the origin for album, playlist and Singles
+- [x] The page lists a group's stored tracks in the group's order
+- [x] The Singles id can never collide with a group id
+- [x] An unknown group id shows a not-found state, without calling the server
+- [x] Playing sets the origin for album, playlist and Singles
 - [ ] In the browser, with the server down, a cold launch reaches a group, plays a track, and the visualizer draws on its row
-- [ ] `mise run check` is at 0 errors and 0 warnings
+- [x] `mise run check` is at 0 errors and 0 warnings
+
+## Comments
+
+Implemented. `readGroup` in `offline-library.ts` reads one group, or the Singles, from the store alone and gives its stored tracks in the group's order with the play origin taken from the group id. `/downloads/[groupId]` has no `load`, so it never calls the server, and plays through the existing track table, whose title cell draws the visualizer. The Singles go by `singles`, which has no `album:` or `playlist:` prefix, so it can never be a group's id. The rows on `/downloads` now link to these pages.
+
+Seams were picked by the implementing agent without a confirmation round: `readGroup` against `MemoryOfflineStore`. The page itself has no unit test.
+
+The browser row is still open. Claude in Chrome was not connected when this was built, so nothing was walked against a built image. For the same reason, open defect 1 in `docs/offline-playback-checklist.md` stays open until that walk is done.
+

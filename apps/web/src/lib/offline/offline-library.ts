@@ -1,3 +1,5 @@
+import type { TrackResponse } from '$lib/bindings/response/track/track-response';
+import type { PlaybackContext } from '$lib/player/player.svelte';
 import type { OfflineStore } from './offline-store';
 import type { DownloadGroupRecord, DownloadRecord } from './records';
 
@@ -80,4 +82,57 @@ export async function readLibrary(
 export function activeOutsideGroups(groups: GroupSummary[], activeIds: string[]): string[] {
 	const listed = listedIds(groups);
 	return activeIds.filter((id) => !listed.has(id));
+}
+
+/**
+ * The id the Singles go by on `/downloads/[groupId]`. Group ids always carry an
+ * `album:` or `playlist:` prefix, so an id with no prefix is never a group's.
+ */
+export const SINGLES_ID = 'singles';
+
+/** One group, or the Singles, as its page shows it. */
+export type OfflineGroup = {
+	name: string;
+	tracks: TrackResponse[];
+	/** Where a play from this page comes from, so scrobbles match online listening. */
+	origin: PlaybackContext;
+};
+
+/**
+ * The tracks of one group that are on the device, in the group's order, from
+ * their snapshots alone. A track never fetched has no snapshot, so it is not
+ * listed. Resolves `null` for an id the store does not know.
+ */
+export async function readGroup(
+	store: Pick<OfflineStore, 'getGroup' | 'listGroups' | 'listDownloads'>,
+	id: string,
+): Promise<OfflineGroup | null> {
+	if (id === SINGLES_ID) {
+		const [groups, records] = await Promise.all([store.listGroups(), store.listDownloads()]);
+		const stored = storedTracks(records);
+		const { singles } = summarizeLibrary(groups, records);
+		return { name: 'Singles', tracks: pick(stored, singles.trackIds), origin: {} };
+	}
+	const [group, records] = await Promise.all([store.getGroup(id), store.listDownloads()]);
+	if (!group) return null;
+	return {
+		name: group.name,
+		tracks: pick(storedTracks(records), group.trackIds),
+		origin: originOf(group.id),
+	};
+}
+
+function originOf(groupId: string): PlaybackContext {
+	const [kind, id] = groupId.split(/:(.*)/s);
+	if (kind === 'album') return { albumId: id };
+	if (kind === 'playlist') return { playlistId: id };
+	return {};
+}
+
+function storedTracks(records: DownloadRecord[]): Map<string, TrackResponse> {
+	return new Map(records.filter((r) => r.status === 'done').map((r) => [r.trackId, r.track]));
+}
+
+function pick(stored: Map<string, TrackResponse>, trackIds: string[]): TrackResponse[] {
+	return trackIds.flatMap((trackId) => stored.get(trackId) ?? []);
 }
