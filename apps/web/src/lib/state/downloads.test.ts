@@ -896,6 +896,27 @@ describe('removeGroup', () => {
 			expect(await deps.store.getDownload('a')).toBeNull();
 		});
 
+		it('does not bring the group back when its record is written afterwards', async () => {
+			const store = new MemoryOfflineStore();
+			let releasePut!: () => void;
+			vi.spyOn(store, 'putGroup').mockImplementationOnce(async (group) => {
+				await new Promise<void>((resolve) => (releasePut = resolve));
+				return MemoryOfflineStore.prototype.putGroup.call(store, group);
+			});
+			const { deps, downloads } = setup({ store });
+			downloads.enqueueAlbum('1', 'Blue', [track('a')], null);
+			await vi.waitFor(() => expect(releasePut).toBeDefined());
+
+			const removal = downloads.removeGroup('album:1');
+			await flush();
+			releasePut();
+			await removal;
+			await flush();
+
+			expect(await deps.store.getGroup('album:1')).toBeNull();
+			expect(await deps.store.getDownload('a')).toBeNull();
+		});
+
 		it('does not bring the group back when its cover lands afterwards', async () => {
 			const COVER = '/api/covers/blue.jpg';
 			let releaseCover!: (response: Response) => void;

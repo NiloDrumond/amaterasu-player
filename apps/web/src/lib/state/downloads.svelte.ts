@@ -66,6 +66,14 @@ export class Downloads {
 	/** Running jobs by track id, each with the promise that settles when it ends. */
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity
 	#running = new Map<string, { job: Job; ended: Promise<void> }>();
+	/**
+	 * Group records being written by `#saveGroup()`, by group id; each settles,
+	 * never rejects, once its write has landed or failed. Anything that reads a
+	 * group to change it waits for these first, so a write still on its way cannot
+	 * bring back a group just removed.
+	 */
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity
+	#groupWrites = new Map<string, Promise<void>>();
 
 	constructor(deps: DownloadDeps) {
 		this.#deps = deps;
@@ -168,6 +176,7 @@ export class Downloads {
 		tracks: TrackResponse[],
 	): Promise<GroupFetchOutcome> {
 		const groupId = playlistGroupId(playlistId);
+		await this.#groupsWritten(groupId);
 		if (await this.#deps.store.getGroup(groupId)) return this.resumeGroup(groupId);
 		this.#enqueueGroup(groupId, name, tracks, albumCover(tracks[0]?.album));
 		return 'resumed';
@@ -215,6 +224,7 @@ export class Downloads {
 	 */
 	async removeGroup(groupId: string): Promise<void> {
 		const { store } = this.#deps;
+		await this.#groupsWritten(groupId);
 		const groups = await store.listGroups();
 		const others = listedElsewhere(groups, groupId);
 		await this.#cancel((job) => job.groupId === groupId && !others.has(job.track.id));
@@ -241,6 +251,7 @@ export class Downloads {
 		const current = await fetchGroupTracks(this.#deps.fetch, groupId);
 		if (current.status === 404) return 'gone';
 		if (!current.data) return 'failed';
+		await this.#groupsWritten(groupId);
 
 		const groups = await store.listGroups();
 		const group = groups.find((g) => g.id === groupId);
@@ -284,6 +295,7 @@ export class Downloads {
 	async clearAll(): Promise<void> {
 		const { store, blobs } = this.#deps;
 		await this.#cancel(() => true);
+		await this.#groupsWritten();
 		await blobs.clear();
 		await store.clearLibrary();
 		this.#statuses = {};
@@ -333,22 +345,43 @@ export class Downloads {
 		cover: CoverSource | null,
 	): Promise<void> {
 		const { store } = this.#deps;
-		try {
+		const written = (async () => {
 			const hasCover = cover !== null && (await store.getCover(cover.key)) !== null;
-			const group = { id, name, trackIds, coverKey: hasCover ? cover.key : null };
-			await store.putGroup(group);
+			await store.putGroup({ id, name, trackIds, coverKey: hasCover ? cover.key : null });
+			return hasCover;
+		})();
+		const settled = written.then(
+			() => {},
+			() => {},
+		);
+		this.#groupWrites.set(id, settled);
+		try {
+			let hasCover: boolean;
+			try {
+				hasCover = await written;
+			} finally {
+				if (this.#groupWrites.get(id) === settled) this.#groupWrites.delete(id);
+			}
 			this.changes++;
 			if (hasCover || cover === null || !(await this.#storeCover(cover.key, cover.remoteUrl))) {
 				return;
 			}
 
+			// Read again, so a resume that ran meanwhile keeps its tracks and name.
+			const current = await store.getGroup(id);
 			// Removed while its cover was on the way: the cover must not bring it back.
-			if ((await store.getGroup(id)) === null) return await this.#deleteCoverIfUnused(cover.key);
-			await store.putGroup({ ...group, coverKey: cover.key });
+			if (current === null) return await this.#deleteCoverIfUnused(cover.key);
+			await store.putGroup({ ...current, coverKey: cover.key });
 			this.changes++;
 		} catch {
 			// The group keeps whatever the last successful write gave it.
 		}
+	}
+
+	/** Settles once the group records `#saveGroup()` is writing for `groupId`, or for every group, have landed. */
+	async #groupsWritten(groupId?: string): Promise<void> {
+		if (groupId === undefined) await Promise.all(this.#groupWrites.values());
+		else await this.#groupWrites.get(groupId);
 	}
 
 	/**
