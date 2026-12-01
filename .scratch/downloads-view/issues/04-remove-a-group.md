@@ -14,7 +14,7 @@ The queue needs a way to cancel a track's queued or running download. Bytes are 
 - [x] A cover still in use survives
 - [x] Removing a group mid-download cancels it, and no record appears afterwards
 - [x] A failed delete can be retried and orphans no bytes
-- [ ] In the browser, removing an album that shares a track with a downloaded playlist keeps that track in OPFS
+Browser check moved to ticket 09.
 - [x] `mise run check` is at 0 errors and 0 warnings
 
 ## Comments

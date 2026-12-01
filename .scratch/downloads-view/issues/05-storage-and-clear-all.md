@@ -14,7 +14,7 @@ The total comes from what the blob store holds, not from summing records. A kill
 - [x] Clear-all cancels running and queued downloads
 - [x] Clear-all leaves the outbox untouched
 - [x] Clear-all needs a confirmation, and cancelling it changes nothing
-- [ ] In the browser, after a killed download and a clear-all, the OPFS directory is empty
+Browser check moved to ticket 09.
 - [x] `mise run check` is at 0 errors and 0 warnings
 
 ## Comments

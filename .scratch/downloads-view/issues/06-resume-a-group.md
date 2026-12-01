@@ -13,7 +13,7 @@ The server is needed because a track never fetched has no snapshot on the device
 - [x] A 404 leaves the group intact and offers removal only
 - [x] An outage changes nothing and reports the failure
 - [x] The action is disabled offline and hidden on a complete group
-- [ ] In the browser, a killed album download resumes from the Downloads page and ends complete
+Browser check moved to ticket 09.
 - [x] `mise run check` is at 0 errors and 0 warnings
 
 ## Comments

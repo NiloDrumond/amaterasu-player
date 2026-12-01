@@ -12,3 +12,9 @@
 - [ ] Defects found are recorded with a status
 - [ ] Defects 1 and 4 in the offline playback checklist are updated
 - [ ] Audible offline playback from a group's page is confirmed by a human
+- [ ] From 02: In the browser, with the server down, a cold launch reaches a group, plays a track, and the visualizer draws on its row
+- [ ] From 03: In the browser, with the server down and the HTTP cache cleared, the player bar and Downloads pages show artwork, and the cover request log is empty
+- [ ] From 04: In the browser, removing an album that shares a track with a downloaded playlist keeps that track in OPFS
+- [ ] From 05: In the browser, after a killed download and a clear-all, the OPFS directory is empty
+- [ ] From 06: In the browser, a killed album download resumes from the Downloads page and ends complete
+- [ ] From 07: In the browser, a playlist downloads, then plays with the server down

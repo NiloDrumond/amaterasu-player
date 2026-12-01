@@ -13,7 +13,7 @@ Covers keep the existing `album:{uuid}` key, so covers already stored stay valid
 - [x] Object URLs are revoked when no longer shown
 - [x] All the surfaces above use the resolver
 - [x] A playlist group shows its first track's album cover
-- [ ] In the browser, with the server down and the HTTP cache cleared, the player bar and Downloads pages show artwork, and the cover request log is empty
+Browser check moved to ticket 09.
 - [x] `mise run check` is at 0 errors and 0 warnings
 
 ## Comments

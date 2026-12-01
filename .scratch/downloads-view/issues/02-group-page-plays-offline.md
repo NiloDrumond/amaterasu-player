@@ -14,7 +14,7 @@ This closes open defect 1 in `docs/offline-playback-checklist.md`.
 - [x] The Singles id can never collide with a group id
 - [x] An unknown group id shows a not-found state, without calling the server
 - [x] Playing sets the origin for album, playlist and Singles
-- [ ] In the browser, with the server down, a cold launch reaches a group, plays a track, and the visualizer draws on its row
+Browser check moved to ticket 09.
 - [x] `mise run check` is at 0 errors and 0 warnings
 
 ## Comments

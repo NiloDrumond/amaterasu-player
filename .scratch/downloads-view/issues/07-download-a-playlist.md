@@ -13,7 +13,7 @@
 - [x] Pressing again after a track was removed deletes it, unless something else wants it
 - [x] A playlist group plays with the playlist as its origin
 - [x] A track in both a playlist and an album group is fetched once
-- [ ] In the browser, a playlist downloads, then plays with the server down
+Browser check moved to ticket 09.
 - [x] `mise run check` is at 0 errors and 0 warnings
 
 ## Comments
