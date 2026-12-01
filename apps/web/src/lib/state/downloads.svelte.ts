@@ -13,9 +13,13 @@ export type DownloadDeps = {
 	blobs: BlobStore;
 	fetch: typeof fetch;
 	requestPersistence: () => Promise<boolean>;
+	/** Waits `ms` milliseconds; injected so tests need not wait out the backoff. */
+	delay: (ms: number) => Promise<void>;
 };
 
 const MAX_CONCURRENT = 2;
+/** Waits before each retry; its length is the number of retries. */
+const RETRY_DELAYS_MS = [2000, 4000, 8000];
 // Transcode selection is a later plan; the record carries the profile so it
 // can vary without a schema change.
 const PROFILE: TranscodeProfile = 'original';
@@ -236,8 +240,33 @@ export class Downloads {
 		}
 	}
 
+	/**
+	 * Fetches a track's bytes, retrying with backoff when the server gave no
+	 * response or answered 429 or 5xx. Any other answer is returned as it is.
+	 * The retry runs inside the job, so a retrying track keeps its slot.
+	 */
+	async #fetchTrack(id: string): Promise<Response> {
+		const { fetch, delay } = this.#deps;
+		const url = mediaUrl(`/api/tracks/${id}/download?profile=${PROFILE}`);
+		for (let attempt = 0; ; attempt++) {
+			const retryAfter = RETRY_DELAYS_MS[attempt];
+			let response: Response;
+			try {
+				response = await fetch(url);
+			} catch (error) {
+				if (retryAfter === undefined) throw error;
+				await delay(retryAfter);
+				continue;
+			}
+			if (!isRetryable(response.status) || retryAfter === undefined) return response;
+			// Released, so a retry does not leave the failed answer's connection open.
+			await response.body?.cancel().catch(() => {});
+			await delay(retryAfter);
+		}
+	}
+
 	async #run({ track, groupId }: Job): Promise<void> {
-		const { store, blobs, fetch } = this.#deps;
+		const { store, blobs } = this.#deps;
 		const id = track.id;
 		this.#statuses[id] = 'downloading';
 		this.progress[id] = 0;
@@ -254,7 +283,7 @@ export class Downloads {
 
 			await this.#requestPersistence();
 
-			const response = await fetch(mediaUrl(`/api/tracks/${id}/download?profile=${PROFILE}`));
+			const response = await this.#fetchTrack(id);
 			if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
 			const total = Number(response.headers.get('Content-Length')) || 0;
 			const blobKey = blobKeyFor(id);
@@ -294,6 +323,10 @@ export class Downloads {
 	}
 }
 
+function isRetryable(status: number): boolean {
+	return status === 429 || status >= 500;
+}
+
 function blobKeyFor(trackId: string): string {
 	return `track:${trackId}`;
 }
@@ -309,6 +342,7 @@ export function getDownloads(): Downloads {
 			// Bound: an unbound `fetch` called as a method throws "Illegal invocation".
 			fetch: (...args) => fetch(...args),
 			requestPersistence: requestPersistentStorage,
+			delay: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 		});
 	}
 	return instance;

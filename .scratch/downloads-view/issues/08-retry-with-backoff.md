@@ -6,12 +6,16 @@ The delay is injected, as the queue's other dependencies are.
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] No response, a 429 and a 500 retry
-- [ ] A 404 does not retry
-- [ ] The track ends `error` after the third retry, and can be started again
-- [ ] A success on a retry ends `done`
-- [ ] A retrying track holds its slot
-- [ ] A failed retry leaves no record and no bytes
-- [ ] `mise run check` is at 0 errors and 0 warnings
+- [x] No response, a 429 and a 500 retry
+- [x] A 404 does not retry
+- [x] The track ends `error` after the third retry, and can be started again
+- [x] A success on a retry ends `done`
+- [x] A retrying track holds its slot
+- [x] A failed retry leaves no record and no bytes
+- [x] `mise run check` is at 0 errors and 0 warnings
+
+## Comments
+
+Retry lives in `Downloads.#fetchTrack` (`apps/web/src/lib/state/downloads.svelte.ts`), inside the job, so a retrying track keeps its slot. `delay` joins `DownloadDeps`; `getDownloads()` passes a `setTimeout` wait. Only the track fetch retries: a failed blob write and cover fetches fail as before. A connection that drops mid-body is not retried, as the spec scopes retry to "no response". Tests: the `retry` block in `downloads.test.ts`, mutation-checked for the 404 and the held slot.

@@ -73,6 +73,7 @@ function setup(overrides: Partial<DownloadDeps> = {}) {
 		blobs: new MemoryBlobStore(),
 		fetch: vi.fn<typeof fetch>(async () => audio()),
 		requestPersistence: vi.fn(async () => true),
+		delay: vi.fn(async (_ms: number) => {}),
 		...overrides,
 	};
 	return { deps, downloads: new Downloads(deps) };
@@ -223,6 +224,86 @@ describe('Downloads', () => {
 		await vi.waitFor(() => expect(downloads.statusOf('c')).toBe('done'));
 		expect(downloads.statusOf('a')).toBe('error');
 		expect(downloads.statusOf('b')).toBe('done');
+	});
+
+	describe('retry', () => {
+		const failures: [string, () => Promise<Response>][] = [
+			['no response', () => Promise.reject(new TypeError('network'))],
+			['a 429', async () => new Response('', { status: 429 })],
+			['a 500', async () => new Response('', { status: 500 })],
+		];
+
+		for (const [name, failure] of failures) {
+			it(`retries after ${name}, after 2 seconds, and ends done on success`, async () => {
+				const fetchMock = vi
+					.fn<typeof fetch>()
+					.mockImplementationOnce(failure)
+					.mockImplementation(async () => audio());
+				const { deps, downloads } = setup({ fetch: fetchMock });
+
+				downloads.enqueueTrack(track('a'));
+
+				await vi.waitFor(() => expect(downloads.statusOf('a')).toBe('done'));
+				expect(fetchMock).toHaveBeenCalledTimes(2);
+				expect(vi.mocked(deps.delay).mock.calls).toEqual([[2000]]);
+				expect((await deps.store.getDownload('a'))?.status).toBe('done');
+			});
+		}
+
+		it('does not retry a 404', async () => {
+			const fetchMock = vi.fn<typeof fetch>(async () => new Response('', { status: 404 }));
+			const { deps, downloads } = setup({ fetch: fetchMock });
+
+			downloads.enqueueTrack(track('a'));
+
+			await vi.waitFor(() => expect(downloads.statusOf('a')).toBe('error'));
+			expect(fetchMock).toHaveBeenCalledTimes(1);
+			expect(deps.delay).not.toHaveBeenCalled();
+		});
+
+		it('ends error after the third retry, with no record and no bytes, and can start again', async () => {
+			const fetchMock = vi.fn<typeof fetch>(async () => new Response('', { status: 503 }));
+			const { deps, downloads } = setup({ fetch: fetchMock });
+
+			downloads.enqueueTrack(track('a'));
+
+			await vi.waitFor(() => expect(downloads.statusOf('a')).toBe('error'));
+			expect(fetchMock).toHaveBeenCalledTimes(4);
+			expect(vi.mocked(deps.delay).mock.calls).toEqual([[2000], [4000], [8000]]);
+			expect(await deps.store.getDownload('a')).toBeNull();
+			expect(await deps.blobs.has('track:a')).toBe(false);
+
+			fetchMock.mockImplementation(async () => audio());
+			downloads.enqueueTrack(track('a'));
+			await vi.waitFor(() => expect(downloads.statusOf('a')).toBe('done'));
+		});
+
+		it('holds its slot while it waits to retry', async () => {
+			const waits: (() => void)[] = [];
+			const delay = vi.fn((_ms: number) => new Promise<void>((resolve) => waits.push(resolve)));
+			let releaseB!: (response: Response) => void;
+			const fetchMock = vi.fn<typeof fetch>((url) => {
+				const id = trackIdOf(url);
+				if (id === 'a') return Promise.resolve(new Response('', { status: 500 }));
+				if (id === 'b') return new Promise((resolve) => (releaseB = resolve));
+				return Promise.resolve(audio());
+			});
+			const { downloads } = setup({ fetch: fetchMock, delay });
+
+			downloads.enqueueTrack(track('a'));
+			downloads.enqueueTrack(track('b'));
+			downloads.enqueueTrack(track('c'));
+
+			await vi.waitFor(() => expect(waits).toHaveLength(1));
+			await flush();
+			// `a` waits to retry and `b` is running: both slots are taken.
+			expect(downloads.statusOf('a')).toBe('downloading');
+			expect(downloads.statusOf('c')).toBe('queued');
+
+			releaseB(audio());
+			await vi.waitFor(() => expect(downloads.statusOf('c')).toBe('done'));
+			expect(downloads.statusOf('a')).toBe('downloading');
+		});
 	});
 
 	describe('a single track', () => {
