@@ -1,4 +1,6 @@
 import { mediaUrl } from '$lib/config';
+import { useCoverUrl } from '$lib/offline/cover-url.svelte';
+import { albumCover } from '$lib/offline/resolve-cover-url';
 import type { PlayerState } from './player.svelte';
 
 /**
@@ -81,8 +83,13 @@ function browserTarget(): MediaSessionTarget | null {
  * `navigator.mediaSession` does not exist and this is a no-op.
  */
 export function setupMediaSession(player: PlayerState, getAudio: () => HTMLAudioElement | null) {
-	const target = capacitorTarget() ?? browserTarget();
+	const native = capacitorTarget();
+	const target = native ?? browserTarget();
 	if (!target) return;
+
+	// A stored cover is a `blob:` URL, which only the WebView can read: the native
+	// plugin fetches artwork itself, so it keeps the server's URL.
+	const cover = useCoverUrl(() => (native ? null : albumCover(player.currentTrack?.album)));
 
 	$effect(() => {
 		const track = player.currentTrack;
@@ -91,11 +98,9 @@ export function setupMediaSession(player: PlayerState, getAudio: () => HTMLAudio
 			return;
 		}
 
-		const cover = mediaUrl(track.album?.coverUrl);
+		const src = native ? mediaUrl(track.album?.coverUrl) : cover.url;
 		// Chrome picks artwork by size, so a single unsized entry is often ignored.
-		const artwork = cover
-			? ['96x96', '256x256', '512x512'].map((sizes) => ({ src: cover, sizes }))
-			: [];
+		const artwork = src ? ['96x96', '256x256', '512x512'].map((sizes) => ({ src, sizes })) : [];
 
 		target.setMetadata({
 			title: track.title,

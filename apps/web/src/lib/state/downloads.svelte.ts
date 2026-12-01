@@ -3,6 +3,7 @@ import type { TranscodeProfile } from '$lib/bindings/response/transcode/transcod
 import { mediaUrl } from '$lib/config';
 import type { BlobStore } from '$lib/offline/blob-store';
 import { getOfflineStorage } from '$lib/offline/offline-storage';
+import { albumCoverKey } from '$lib/offline/resolve-cover-url';
 import type { OfflineStore } from '$lib/offline/offline-store';
 import type { DownloadStatus } from '$lib/offline/records';
 import { requestPersistentStorage } from './storage-persistence';
@@ -43,6 +44,9 @@ export class Downloads {
 	#pending: Job[] = [];
 	#active = 0;
 	#persistence: Promise<boolean> | null = null;
+	/** Cover stores in flight, by key. Bookkeeping, never rendered. */
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity
+	#covers = new Map<string, Promise<boolean>>();
 
 	constructor(deps: DownloadDeps) {
 		this.#deps = deps;
@@ -128,7 +132,8 @@ export class Downloads {
 		tracks: TrackResponse[],
 		coverUrl: string | null,
 	): void {
-		const groupId = `album:${albumId}`;
+		// The album's cover key doubles as its group id.
+		const groupId = albumCoverKey(albumId);
 		const trackIds = tracks.map((track) => track.id);
 		for (const track of tracks) this.enqueueTrack(track, groupId);
 		void this.#saveGroup(groupId, name, trackIds, coverUrl);
@@ -148,9 +153,8 @@ export class Downloads {
 
 	/**
 	 * Records the group, then attaches its cover. The record comes first so that a
-	 * cover that hangs or fails costs the group its artwork and nothing else. One
-	 * already stored is kept: a retry should not depend on the server still
-	 * answering for it. Failures here fail no download; the tracks report their own.
+	 * cover that hangs or fails costs the group its artwork and nothing else.
+	 * Failures here fail no download; the tracks report their own.
 	 */
 	async #saveGroup(
 		id: string,
@@ -158,23 +162,57 @@ export class Downloads {
 		trackIds: string[],
 		coverUrl: string | null,
 	): Promise<void> {
-		const { store, fetch } = this.#deps;
+		const { store } = this.#deps;
 		try {
 			const hasCover = (await store.getCover(id)) !== null;
 			const group = { id, name, trackIds, coverKey: hasCover ? id : null };
 			await store.putGroup(group);
 			this.changes++;
-			if (hasCover || !coverUrl) return;
+			if (hasCover || !(await this.#storeCover(id, coverUrl))) return;
 
-			await this.#requestPersistence();
-			const response = await fetch(mediaUrl(coverUrl));
-			if (!response.ok) return;
-			await store.putCover({ key: id, blob: await response.blob() });
 			await store.putGroup({ ...group, coverKey: id });
 			this.changes++;
 		} catch {
 			// The group keeps whatever the last successful write gave it.
 		}
+	}
+
+	/**
+	 * Stores the cover under `key` unless one is already there, and resolves
+	 * whether one is there afterwards. One already stored is kept: a retry should
+	 * not depend on the server still answering for it. Concurrent calls for a key
+	 * share one fetch, so an album's tracks and its group fetch its cover once.
+	 * Never rejects: a cover failure fails no download.
+	 */
+	#storeCover(key: string, coverUrl: string | null): Promise<boolean> {
+		const running = this.#covers.get(key);
+		if (running) return running;
+
+		const { store, fetch } = this.#deps;
+		const run = (async () => {
+			try {
+				if ((await store.getCover(key)) !== null) return true;
+				if (!coverUrl) return false;
+				await this.#requestPersistence();
+				const response = await fetch(mediaUrl(coverUrl));
+				if (!response.ok) return false;
+				await store.putCover({ key, blob: await response.blob() });
+				return true;
+			} catch {
+				return false;
+			} finally {
+				this.#covers.delete(key);
+			}
+		})();
+		this.#covers.set(key, run);
+		return run;
+	}
+
+	/** A track's album cover, stored alongside its bytes so Singles keep artwork. */
+	async #storeAlbumCover(track: TrackResponse): Promise<void> {
+		const album = track.album;
+		if (!album?.coverUrl) return;
+		if (await this.#storeCover(albumCoverKey(album.id), album.coverUrl)) this.changes++;
 	}
 
 	/**
@@ -241,6 +279,7 @@ export class Downloads {
 			this.progress[id] = 1;
 			this.#statuses[id] = 'done';
 			this.changes++;
+			void this.#storeAlbumCover(track);
 		} catch {
 			// A failure leaves no record: the store is the offline library, and holds
 			// only tracks whose bytes are there. The blob store's contract already

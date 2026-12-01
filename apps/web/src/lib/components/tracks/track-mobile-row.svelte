@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { mediaUrl } from '$lib/config';
+	import CoverImage from '$lib/components/offline/cover-image.svelte';
+	import { albumCover } from '$lib/offline/resolve-cover-url';
 	import type { Snippet } from 'svelte';
 	import type { TrackResponse } from '$lib/bindings/response/track/track-response';
 	import { formatMilliseconds } from '$lib/utils/date';
@@ -22,15 +23,7 @@
 </script>
 
 <div class="flex items-center gap-3 px-3 py-2">
-	{#if track.album?.coverUrl}
-		<img
-			src={mediaUrl(track.album.coverUrl)}
-			alt=""
-			class="size-10 shrink-0 rounded object-cover"
-		/>
-	{:else}
-		<div class="size-10 shrink-0 rounded bg-muted"></div>
-	{/if}
+	<CoverImage source={albumCover(track.album)} class="size-10 shrink-0 rounded" />
 
 	<!--
 		min-w-0 is load-bearing: without it the flex item refuses to shrink below

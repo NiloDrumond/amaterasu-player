@@ -2,6 +2,7 @@ import type { TrackResponse } from '$lib/bindings/response/track/track-response'
 import type { PlaybackContext } from '$lib/player/player.svelte';
 import type { OfflineStore } from './offline-store';
 import type { DownloadGroupRecord, DownloadRecord } from './records';
+import { albumCover, type CoverSource } from './resolve-cover-url';
 
 /** A Download Group as the Downloads page shows it. */
 export type GroupSummary = {
@@ -14,6 +15,7 @@ export type GroupSummary = {
 	total: number;
 	/** Recorded size of the tracks on the device. */
 	bytes: number;
+	cover: CoverSource | null;
 };
 
 export type SinglesSummary = { trackIds: string[]; bytes: number };
@@ -46,9 +48,10 @@ export function summarizeLibrary(
 }
 
 function summarizeGroup(stored: Map<string, DownloadRecord>) {
-	return ({ id, name, trackIds }: DownloadGroupRecord): GroupSummary => {
+	return ({ id, name, trackIds, coverKey }: DownloadGroupRecord): GroupSummary => {
 		const members = trackIds.flatMap((trackId) => stored.get(trackId) ?? []);
 		return {
+			cover: groupCover(coverKey, members),
 			id,
 			name,
 			trackIds,
@@ -57,6 +60,17 @@ function summarizeGroup(stored: Map<string, DownloadRecord>) {
 			bytes: sumBytes(members),
 		};
 	};
+}
+
+/**
+ * The group's stored cover, or else its first track's album, which is how a
+ * playlist gets one. Only tracks on the device have a snapshot to read the
+ * album from, so the first of those stands in.
+ */
+function groupCover(coverKey: string | null, members: DownloadRecord[]): CoverSource | null {
+	const first = albumCover(members.find((record) => record.track.album)?.track.album);
+	if (!coverKey) return first;
+	return { key: coverKey, remoteUrl: first?.key === coverKey ? first.remoteUrl : null };
 }
 
 function listedIds(groups: { trackIds: string[] }[]): Set<string> {

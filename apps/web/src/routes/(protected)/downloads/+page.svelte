@@ -61,6 +61,7 @@
 						href="/downloads/{group.id}"
 						detail="{group.onDevice} of {group.total} · {formatBytes(group.bytes)}"
 						progress={downloads.progressOfAll(group.trackIds)}
+						cover={group.cover}
 					/>
 				{/each}
 				{#if singleIds.length > 0}
@@ -69,6 +70,7 @@
 						href="/downloads/{SINGLES_ID}"
 						detail="{singlesLabel} · {formatBytes(library.singles.bytes)}"
 						progress={downloads.progressOfAll(singleIds)}
+						cover={null}
 					/>
 				{/if}
 			</div>

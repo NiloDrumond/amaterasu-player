@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { mediaUrl } from '$lib/config';
+	import { useCoverUrl } from '$lib/offline/cover-url.svelte';
+	import { albumCover } from '$lib/offline/resolve-cover-url';
 	import { getPlayer } from '$lib/player/player.svelte';
 	import { setupMediaSession } from '$lib/player/media-session.svelte';
 	import { createVolumeWheelHandler } from '$lib/player/volume-wheel';
@@ -24,6 +25,8 @@
 	let audioEl = $state<HTMLAudioElement | null>(null);
 
 	setupMediaSession(player, () => audioEl);
+
+	const cover = useCoverUrl(() => albumCover(player.currentTrack?.album));
 
 	$effect(() => {
 		if (!audioEl) return;
@@ -116,9 +119,9 @@
 		></audio>
 
 		<div class="flex min-w-0 flex-1 items-center gap-3">
-			{#if player.currentTrack.album?.coverUrl && player.currentTrack.album}
+			{#if cover.url && player.currentTrack.album}
 				<a href="/albums/{player.currentTrack.album.id}" class="shrink-0" data-no-focus>
-					<img src={mediaUrl(player.currentTrack.album.coverUrl)} class="size-12 rounded" alt="" />
+					<img src={cover.url} class="size-12 rounded" alt="" />
 				</a>
 			{/if}
 			<div class="flex min-w-0 flex-col">

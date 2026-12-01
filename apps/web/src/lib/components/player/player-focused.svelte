@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { mediaUrl } from '$lib/config';
+	import { useCoverUrl } from '$lib/offline/cover-url.svelte';
+	import { albumCover } from '$lib/offline/resolve-cover-url';
 	import { getPlayer } from '$lib/player/player.svelte';
 	import { createVolumeWheelHandler } from '$lib/player/volume-wheel';
 	import { fade } from 'svelte/transition';
@@ -18,6 +19,7 @@
 
 	const player = getPlayer();
 	const onVolumeWheel = createVolumeWheelHandler(player);
+	const cover = useCoverUrl(() => albumCover(player.currentTrack?.album));
 
 	const IDLE_MS = 5000;
 	// Controls only fade during playback. Paused, the view is something you are
@@ -75,9 +77,9 @@
 			<Icons.Close />
 		</Button>
 
-		{#if player.currentTrack.album?.coverUrl}
+		{#if cover.url}
 			<img
-				src={mediaUrl(player.currentTrack.album.coverUrl)}
+				src={cover.url}
 				alt=""
 				class="aspect-square max-h-[60vh] w-auto rounded-lg object-cover shadow-2xl"
 			/>

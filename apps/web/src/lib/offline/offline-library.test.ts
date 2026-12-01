@@ -61,6 +61,33 @@ describe('summarizeLibrary', () => {
 		]);
 	});
 
+	it("covers a playlist group with its first track's album", () => {
+		const onAlbum = (trackId: string, albumId: string) =>
+			record(trackId, {
+				track: {
+					id: trackId,
+					album: { id: albumId, title: albumId, coverUrl: `/api/covers/${albumId}.jpg` },
+				} as TrackResponse,
+			});
+
+		const { groups } = summarizeLibrary(
+			[group('playlist:2', 'Mix', ['gone', 'b', 'c'])],
+			// `gone` was never fetched, so the first track on the device stands in.
+			[onAlbum('c', 'z'), onAlbum('b', 'y')],
+		);
+
+		expect(groups[0].cover).toEqual({ key: 'album:y', remoteUrl: '/api/covers/y.jpg' });
+	});
+
+	it('covers a group from its stored cover with no track on the device', () => {
+		const { groups } = summarizeLibrary(
+			[{ ...group('album:1', 'Blue', ['a']), coverKey: 'album:1' }, group('album:2', 'Red', [])],
+			[],
+		);
+
+		expect(groups.map((g) => g.cover)).toEqual([{ key: 'album:1', remoteUrl: null }, null]);
+	});
+
 	it('makes a track with no groupId that no group lists a Single', () => {
 		const { singles } = summarizeLibrary([], [record('a', { bytes: 300 }), record('b')]);
 

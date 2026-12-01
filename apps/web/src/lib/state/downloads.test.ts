@@ -225,6 +225,62 @@ describe('Downloads', () => {
 		expect(downloads.statusOf('b')).toBe('done');
 	});
 
+	describe('a single track', () => {
+		const COVER = '/api/covers/blue.jpg';
+
+		function onAlbum(id: string): TrackResponse {
+			return { ...track(id), album: { id: 'x', title: 'Blue Train', coverUrl: COVER } };
+		}
+
+		it("stores its album's cover, once for two tracks of the album", async () => {
+			const fetchMock = vi.fn<typeof fetch>(async (url) =>
+				String(url) === COVER ? new Response('jpeg-bytes') : audio(),
+			);
+			const { deps, downloads } = setup({ fetch: fetchMock });
+
+			downloads.enqueueTrack(onAlbum('a'));
+			downloads.enqueueTrack(onAlbum('b'));
+
+			await vi.waitFor(() => expect(downloads.statusOfAll(['a', 'b'])).toBe('done'));
+			await vi.waitFor(async () => {
+				expect(await (await deps.store.getCover('album:x'))?.text()).toBe('jpeg-bytes');
+			});
+			await flush();
+			expect(fetchMock.mock.calls.filter(([url]) => String(url) === COVER)).toHaveLength(1);
+		});
+
+		it('still downloads when the cover cannot be fetched', async () => {
+			for (const cover of [
+				async () => new Response('gone', { status: 404 }),
+				async () => Promise.reject(new TypeError('network')),
+			]) {
+				const { deps, downloads } = setup({
+					fetch: vi.fn<typeof fetch>(async (url) => (String(url) === COVER ? cover() : audio())),
+				});
+
+				downloads.enqueueTrack(onAlbum('a'));
+
+				await vi.waitFor(() => expect(downloads.statusOf('a')).toBe('done'));
+				await flush();
+				expect(await deps.store.getCover('album:x')).toBeNull();
+				expect((await deps.store.getDownload('a'))?.status).toBe('done');
+			}
+		});
+
+		it('fetches no cover for a track that failed', async () => {
+			const fetchMock = vi.fn<typeof fetch>(async (url) =>
+				String(url) === COVER ? new Response('jpeg-bytes') : new Response('', { status: 404 }),
+			);
+			const { deps, downloads } = setup({ fetch: fetchMock });
+
+			downloads.enqueueTrack(onAlbum('a'));
+
+			await vi.waitFor(() => expect(downloads.statusOf('a')).toBe('error'));
+			await flush();
+			expect(await deps.store.getCover('album:x')).toBeNull();
+		});
+	});
+
 	describe('enqueueAlbum', () => {
 		const COVER = '/api/covers/album.jpg';
 
