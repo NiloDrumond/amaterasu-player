@@ -91,7 +91,10 @@ describe('Downloads', () => {
 		expect(record).toMatchObject({ status: 'done', profile: 'original', bytes: 30 });
 		expect(record?.track.id).toBe('a');
 		expect(await deps.blobs.has(record?.blobKey ?? '')).toBe(true);
-		expect(deps.fetch).toHaveBeenCalledWith('/api/tracks/a/download?profile=original');
+		expect(deps.fetch).toHaveBeenCalledWith(
+			'/api/tracks/a/download?profile=original',
+			expect.anything(),
+		);
 	});
 
 	it('requests persistence once, before the first byte', async () => {
@@ -631,5 +634,193 @@ describe('Downloads, as the Downloads page reads it', () => {
 		const { groups, singles } = await readLibrary(deps.store);
 		expect(groups[0]).toMatchObject({ onDevice: 1, total: 2 });
 		expect(singles.trackIds).toEqual([]);
+	});
+});
+
+describe('removeGroup', () => {
+	it('deletes a track only this group wanted, record and bytes, then the group', async () => {
+		const { deps, downloads } = setup();
+		downloads.enqueueAlbum('1', 'Blue', [track('a'), track('b')], null);
+		await vi.waitFor(() => expect(downloads.statusOfAll(['a', 'b'])).toBe('done'));
+
+		await downloads.removeGroup('album:1');
+
+		expect(await deps.store.getDownload('a')).toBeNull();
+		expect(await deps.blobs.has('track:a')).toBe(false);
+		expect(await deps.blobs.has('track:b')).toBe(false);
+		expect(await deps.store.getGroup('album:1')).toBeNull();
+		expect(downloads.statusOf('a')).toBeNull();
+	});
+
+	it('keeps a track another group lists', async () => {
+		const { deps, downloads } = setup();
+		downloads.enqueueAlbum('1', 'Blue', [track('a'), track('b')], null);
+		await vi.waitFor(() => expect(downloads.statusOfAll(['a', 'b'])).toBe('done'));
+		await deps.store.putGroup({ id: 'playlist:p', name: 'Mix', trackIds: ['b'], coverKey: null });
+
+		await downloads.removeGroup('album:1');
+
+		expect(await deps.store.getDownload('a')).toBeNull();
+		expect((await deps.store.getDownload('b'))?.status).toBe('done');
+		expect(await deps.blobs.has('track:b')).toBe(true);
+		const { groups } = await readLibrary(deps.store);
+		expect(groups).toMatchObject([{ id: 'playlist:p', onDevice: 1, total: 1 }]);
+	});
+
+	it('keeps a track downloaded on its own, which shows as a Single afterwards', async () => {
+		const { deps, downloads } = setup();
+		downloads.enqueueTrack(track('a'));
+		await vi.waitFor(() => expect(downloads.statusOf('a')).toBe('done'));
+		downloads.enqueueAlbum('1', 'Blue', [track('a'), track('b')], null);
+		await vi.waitFor(() => expect(downloads.statusOfAll(['a', 'b'])).toBe('done'));
+
+		await downloads.removeGroup('album:1');
+
+		expect(await deps.blobs.has('track:a')).toBe(true);
+		expect(downloads.statusOf('a')).toBe('done');
+		const { groups, singles } = await readLibrary(deps.store);
+		expect(groups).toEqual([]);
+		expect(singles.trackIds).toEqual(['a']);
+	});
+
+	describe('its cover', () => {
+		const COVER = '/api/covers/blue.jpg';
+		const serving = () =>
+			vi.fn<typeof fetch>(async (url) =>
+				String(url) === COVER ? new Response('jpeg-bytes') : audio(),
+			);
+
+		function onAlbum(id: string): TrackResponse {
+			return { ...track(id), album: { id: '1', title: 'Blue', coverUrl: COVER } };
+		}
+
+		async function downloadAlbum(downloads: Downloads, deps: DownloadDeps) {
+			downloads.enqueueAlbum('1', 'Blue', [onAlbum('a'), onAlbum('b')], COVER);
+			await vi.waitFor(async () => {
+				expect(downloads.statusOfAll(['a', 'b'])).toBe('done');
+				expect((await deps.store.getGroup('album:1'))?.coverKey).toBe('album:1');
+			});
+		}
+
+		it('goes when nothing else uses it', async () => {
+			const { deps, downloads } = setup({ fetch: serving() });
+			await downloadAlbum(downloads, deps);
+
+			await downloads.removeGroup('album:1');
+
+			expect(await deps.store.getCover('album:1')).toBeNull();
+		});
+
+		it('stays while a remaining track of its album uses it', async () => {
+			const { deps, downloads } = setup({ fetch: serving() });
+			downloads.enqueueTrack(onAlbum('a'));
+			await vi.waitFor(() => expect(downloads.statusOf('a')).toBe('done'));
+			await downloadAlbum(downloads, deps);
+
+			await downloads.removeGroup('album:1');
+
+			expect(await deps.store.getCover('album:1')).not.toBeNull();
+		});
+
+		it('stays while another group uses it', async () => {
+			const { deps, downloads } = setup({ fetch: serving() });
+			await downloadAlbum(downloads, deps);
+			await deps.store.putGroup({
+				id: 'playlist:p',
+				name: 'Mix',
+				trackIds: [],
+				coverKey: 'album:1',
+			});
+
+			await downloads.removeGroup('album:1');
+
+			expect(await deps.store.getCover('album:1')).not.toBeNull();
+		});
+	});
+
+	describe('while it downloads', () => {
+		it('cancels its running and queued tracks, and no record appears afterwards', async () => {
+			const held = heldAudio(20);
+			const fetchMock = vi.fn<typeof fetch>(async (url) =>
+				trackIdOf(url) === 'a' ? held.response : new Promise<Response>(() => {}),
+			);
+			const { deps, downloads } = setup({ fetch: fetchMock });
+			downloads.enqueueAlbum('1', 'Blue', [track('a'), track('b'), track('c')], null);
+			await vi.waitFor(async () => expect(await deps.store.getGroup('album:1')).not.toBeNull());
+			held.write(10);
+			await vi.waitFor(() => expect(downloads.progress['a']).toBe(0.5));
+
+			await downloads.removeGroup('album:1');
+			await flush();
+
+			expect(downloads.activeIds).toEqual([]);
+			expect(downloads.statusOfAll(['a', 'b', 'c'])).toBeNull();
+			expect(await deps.store.listDownloads()).toEqual([]);
+			expect(await deps.blobs.usage()).toBe(0);
+			expect(await deps.store.getGroup('album:1')).toBeNull();
+			expect(fetchMock.mock.calls.map(([url]) => trackIdOf(url))).not.toContain('c');
+		});
+
+		it('cancels a track waiting to retry, which fetches no more', async () => {
+			const waits: (() => void)[] = [];
+			const delay = vi.fn((_ms: number) => new Promise<void>((resolve) => waits.push(resolve)));
+			const fetchMock = vi.fn<typeof fetch>(async () => new Response('', { status: 503 }));
+			const { deps, downloads } = setup({ fetch: fetchMock, delay });
+			downloads.enqueueAlbum('1', 'Blue', [track('a')], null);
+			await vi.waitFor(() => expect(waits).toHaveLength(1));
+			await vi.waitFor(async () => expect(await deps.store.getGroup('album:1')).not.toBeNull());
+
+			await downloads.removeGroup('album:1');
+			waits[0]();
+			await flush();
+
+			expect(fetchMock).toHaveBeenCalledTimes(1);
+			expect(downloads.statusOf('a')).toBeNull();
+			expect(await deps.store.getDownload('a')).toBeNull();
+		});
+
+		it('does not bring the group back when its cover lands afterwards', async () => {
+			const COVER = '/api/covers/blue.jpg';
+			let releaseCover!: (response: Response) => void;
+			const fetchMock = vi.fn<typeof fetch>((url) =>
+				String(url) === COVER
+					? new Promise<Response>((resolve) => (releaseCover = resolve))
+					: Promise.resolve(audio()),
+			);
+			const { deps, downloads } = setup({ fetch: fetchMock });
+			downloads.enqueueAlbum('1', 'Blue', [track('a')], COVER);
+			await vi.waitFor(() => expect(releaseCover).toBeDefined());
+
+			await downloads.removeGroup('album:1');
+			releaseCover(new Response('jpeg-bytes'));
+			await flush();
+			await flush();
+
+			expect(await deps.store.getGroup('album:1')).toBeNull();
+			expect(await deps.store.getCover('album:1')).toBeNull();
+		});
+	});
+
+	it('can be run again after a delete fails, leaving no bytes without a record', async () => {
+		const blobs = new MemoryBlobStore();
+		const { deps, downloads } = setup({ blobs });
+		downloads.enqueueAlbum('1', 'Blue', [track('a'), track('b')], null);
+		await vi.waitFor(() => expect(downloads.statusOfAll(['a', 'b'])).toBe('done'));
+		vi.spyOn(blobs, 'delete').mockRejectedValueOnce(new Error('locked'));
+
+		await expect(downloads.removeGroup('album:1')).rejects.toThrow('locked');
+
+		// Every byte still stored has its record, and the group is still there to retry.
+		for (const id of ['a', 'b']) {
+			const stored = await blobs.has(`track:${id}`);
+			expect((await deps.store.getDownload(id)) !== null).toBe(stored);
+		}
+		expect(await deps.store.getGroup('album:1')).not.toBeNull();
+
+		await downloads.removeGroup('album:1');
+
+		expect(await blobs.usage()).toBe(0);
+		expect(await deps.store.listDownloads()).toEqual([]);
+		expect(await deps.store.getGroup('album:1')).toBeNull();
 	});
 });

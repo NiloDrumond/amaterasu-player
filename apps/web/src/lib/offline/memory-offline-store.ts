@@ -52,4 +52,8 @@ export class MemoryOfflineStore implements OfflineStore {
 	async putCover(record: CoverRecord): Promise<void> {
 		this.#covers.set(record.key, record.blob);
 	}
+
+	async deleteCover(key: string): Promise<void> {
+		this.#covers.delete(key);
+	}
 }

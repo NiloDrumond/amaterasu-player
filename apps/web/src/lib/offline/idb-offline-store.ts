@@ -127,4 +127,8 @@ export class IdbOfflineStore implements OfflineStore {
 	async putCover(record: CoverRecord): Promise<void> {
 		await this.#run(COVERS, 'readwrite', (s) => s.put(record));
 	}
+
+	async deleteCover(key: string): Promise<void> {
+		await this.#run(COVERS, 'readwrite', (s) => s.delete(key));
+	}
 }

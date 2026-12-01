@@ -24,7 +24,7 @@ const RETRY_DELAYS_MS = [2000, 4000, 8000];
 // can vary without a schema change.
 const PROFILE: TranscodeProfile = 'original';
 
-type Job = { track: TrackResponse; groupId: string | null };
+type Job = { track: TrackResponse; groupId: string | null; cancel: AbortController };
 
 /**
  * The download queue: fetches tracks to the device, at most two at a time, and
@@ -51,6 +51,9 @@ export class Downloads {
 	/** Cover stores in flight, by key. Bookkeeping, never rendered. */
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity
 	#covers = new Map<string, Promise<boolean>>();
+	/** Running jobs by track id, each with the promise that settles when it ends. */
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity
+	#running = new Map<string, { job: Job; ended: Promise<void> }>();
 
 	constructor(deps: DownloadDeps) {
 		this.#deps = deps;
@@ -122,7 +125,7 @@ export class Downloads {
 	enqueueTrack(track: TrackResponse, groupId?: string): void {
 		if (!this.canDownload(track.id)) return;
 		this.#statuses[track.id] = 'queued';
-		this.#pending.push({ track, groupId: groupId ?? null });
+		this.#pending.push({ track, groupId: groupId ?? null, cancel: new AbortController() });
 		this.#pump();
 	}
 
@@ -156,6 +159,64 @@ export class Downloads {
 	}
 
 	/**
+	 * Removes a Download Group. Each member goes unless another group lists it or
+	 * it was downloaded on its own (a null `groupId`), then the group record, then
+	 * its cover unless something else still uses it. The group's own queued and
+	 * running downloads stop first, and write no record.
+	 *
+	 * The group record goes after its members, so a removal that fails part-way
+	 * leaves the group listed and can be run again.
+	 */
+	async removeGroup(groupId: string): Promise<void> {
+		const { store } = this.#deps;
+		const groups = await store.listGroups();
+		const others = groups.filter((g) => g.id !== groupId).flatMap((g) => g.trackIds);
+		await this.#cancel((job) => job.groupId === groupId && !others.includes(job.track.id));
+
+		const group = groups.find((g) => g.id === groupId);
+		if (!group) return;
+		for (const trackId of group.trackIds) {
+			if (others.includes(trackId)) continue;
+			const record = await store.getDownload(trackId);
+			if (record && record.groupId === null) continue;
+			await this.remove(trackId);
+		}
+		await store.deleteGroup(groupId);
+		this.changes++;
+		if (group.coverKey) await this.#deleteCoverIfUnused(group.coverKey);
+	}
+
+	/**
+	 * Deletes a cover once no group and no record refers to it. A record refers to
+	 * its album's cover, which a Single stores alongside its bytes.
+	 */
+	async #deleteCoverIfUnused(key: string): Promise<void> {
+		const { store } = this.#deps;
+		const [groups, records] = await Promise.all([store.listGroups(), store.listDownloads()]);
+		const inUse =
+			groups.some((g) => g.coverKey === key) ||
+			records.some((r) => r.track.album && albumCoverKey(r.track.album.id) === key);
+		if (!inUse) await store.deleteCover(key);
+	}
+
+	/**
+	 * Stops the jobs `which` picks, queued or running, and resolves once the
+	 * running ones have cleaned up. A cancelled track ends with no status, as if
+	 * it had never been asked for.
+	 */
+	async #cancel(which: (job: Job) => boolean): Promise<void> {
+		const dropped = this.#pending.filter(which);
+		this.#pending = this.#pending.filter((job) => !which(job));
+		for (const { track } of dropped) {
+			delete this.#statuses[track.id];
+			delete this.progress[track.id];
+		}
+		const running = [...this.#running.values()].filter(({ job }) => which(job));
+		for (const { job } of running) job.cancel.abort();
+		await Promise.all(running.map(({ ended }) => ended));
+	}
+
+	/**
 	 * Records the group, then attaches its cover. The record comes first so that a
 	 * cover that hangs or fails costs the group its artwork and nothing else.
 	 * Failures here fail no download; the tracks report their own.
@@ -174,6 +235,8 @@ export class Downloads {
 			this.changes++;
 			if (hasCover || !(await this.#storeCover(id, coverUrl))) return;
 
+			// Removed while its cover was on the way: the cover must not bring it back.
+			if ((await store.getGroup(id)) === null) return await this.#deleteCoverIfUnused(id);
 			await store.putGroup({ ...group, coverKey: id });
 			this.changes++;
 		} catch {
@@ -233,10 +296,12 @@ export class Downloads {
 			const job = this.#pending.shift();
 			if (!job) return;
 			this.#active++;
-			void this.#run(job).finally(() => {
+			const ended = this.#run(job).finally(() => {
+				this.#running.delete(job.track.id);
 				this.#active--;
 				this.#pump();
 			});
+			this.#running.set(job.track.id, { job, ended });
 		}
 	}
 
@@ -245,29 +310,31 @@ export class Downloads {
 	 * response or answered 429 or 5xx. Any other answer is returned as it is.
 	 * The retry runs inside the job, so a retrying track keeps its slot.
 	 */
-	async #fetchTrack(id: string): Promise<Response> {
+	async #fetchTrack(id: string, signal: AbortSignal): Promise<Response> {
 		const { fetch, delay } = this.#deps;
 		const url = mediaUrl(`/api/tracks/${id}/download?profile=${PROFILE}`);
 		for (let attempt = 0; ; attempt++) {
 			const retryAfter = RETRY_DELAYS_MS[attempt];
 			let response: Response;
 			try {
-				response = await fetch(url);
+				response = await untilAborted(fetch(url, { signal }), signal);
 			} catch (error) {
-				if (retryAfter === undefined) throw error;
-				await delay(retryAfter);
+				if (signal.aborted || retryAfter === undefined) throw error;
+				await untilAborted(delay(retryAfter), signal);
 				continue;
 			}
 			if (!isRetryable(response.status) || retryAfter === undefined) return response;
 			// Released, so a retry does not leave the failed answer's connection open.
 			await response.body?.cancel().catch(() => {});
-			await delay(retryAfter);
+			await untilAborted(delay(retryAfter), signal);
 		}
 	}
 
-	async #run({ track, groupId }: Job): Promise<void> {
+	async #run({ track, groupId, cancel }: Job): Promise<void> {
 		const { store, blobs } = this.#deps;
 		const id = track.id;
+		const signal = cancel.signal;
+		const blobKey = blobKeyFor(id);
 		this.#statuses[id] = 'downloading';
 		this.progress[id] = 0;
 
@@ -283,12 +350,14 @@ export class Downloads {
 
 			await this.#requestPersistence();
 
-			const response = await this.#fetchTrack(id);
+			const response = await this.#fetchTrack(id, signal);
 			if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
 			const total = Number(response.headers.get('Content-Length')) || 0;
-			const blobKey = blobKeyFor(id);
 			let bytes = 0;
-			await blobs.put(blobKey, response.body, (written) => {
+			// Piped so a cancel errors the stream the blob store reads, whatever the
+			// fetch does with its signal; a failed put leaves nothing stored.
+			const body = response.body.pipeThrough(new TransformStream(), { signal });
+			await blobs.put(blobKey, body, (written) => {
 				bytes = written;
 				if (total > 0) this.progress[id] = Math.min(written / total, 1);
 			});
@@ -296,6 +365,7 @@ export class Downloads {
 			// Only now, with every byte stored, does the record say `done`. Written
 			// earlier, an interrupted download would list as available and play a
 			// truncated file.
+			signal.throwIfAborted();
 			await store.putDownload({
 				trackId: id,
 				status: 'done',
@@ -305,11 +375,23 @@ export class Downloads {
 				groupId,
 				track,
 			});
+			// Cancelled while the record was written: the catch takes it back out.
+			signal.throwIfAborted();
 			this.progress[id] = 1;
 			this.#statuses[id] = 'done';
 			this.changes++;
 			void this.#storeAlbumCover(track);
 		} catch {
+			if (signal.aborted) {
+				// Cancelled: no record, no bytes, and no status, as if never asked for.
+				// Bytes first, as in `remove()`.
+				await blobs.delete(blobKey).catch(() => {});
+				await store.deleteDownload(id).catch(() => {});
+				delete this.progress[id];
+				delete this.#statuses[id];
+				this.changes++;
+				return;
+			}
 			// A failure leaves no record: the store is the offline library, and holds
 			// only tracks whose bytes are there. The blob store's contract already
 			// left nothing behind the failed put. Deleting also clears a `done` record
@@ -321,6 +403,16 @@ export class Downloads {
 			this.changes++;
 		}
 	}
+}
+
+/** `promise`, or a rejection as soon as `signal` aborts, whichever comes first. */
+function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+	if (signal.aborted) return Promise.reject(signal.reason);
+	return new Promise<T>((resolve, reject) => {
+		const onAbort = () => reject(signal.reason);
+		signal.addEventListener('abort', onAbort, { once: true });
+		promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
+	});
 }
 
 function isRetryable(status: number): boolean {

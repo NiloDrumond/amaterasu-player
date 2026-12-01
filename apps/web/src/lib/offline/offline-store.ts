@@ -18,4 +18,5 @@ export interface OfflineStore {
 	listGroups(): Promise<DownloadGroupRecord[]>;
 	getCover(key: string): Promise<Blob | null>;
 	putCover(record: CoverRecord): Promise<void>;
+	deleteCover(key: string): Promise<void>;
 }
