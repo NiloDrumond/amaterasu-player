@@ -6,10 +6,11 @@
 		activeOutsideGroups,
 		readLibrary,
 		SINGLES_ID,
-		type LibraryRead,
+		type LibraryWithUsage,
 	} from '$lib/offline/offline-library';
 	import { getOfflineStorage } from '$lib/offline/offline-storage';
 	import { getDownloads } from '$lib/state/downloads.svelte';
+	import { rereadOnChange } from '$lib/state/reread-on-change.svelte';
 	import { formatBytes } from '$lib/utils/bytes';
 	import { toast } from 'svelte-sonner';
 
@@ -18,26 +19,17 @@
 	const downloads = getDownloads();
 	const { store, blobs } = getOfflineStorage();
 
-	let library = $state<LibraryRead | null>(null);
+	let library = $state<LibraryWithUsage | null>(null);
 	let unreadable = $state(false);
 
-	$effect(() => {
-		void downloads.changes;
-		let superseded = false;
-		readLibrary(store, blobs).then(
-			(read) => {
-				if (superseded) return;
-				library = read;
-				unreadable = false;
-			},
-			() => {
-				if (!superseded) unreadable = true;
-			},
-		);
-		return () => {
-			superseded = true;
-		};
-	});
+	rereadOnChange(
+		() => readLibrary(store, blobs),
+		(read) => {
+			library = read;
+			unreadable = false;
+		},
+		() => (unreadable = true),
+	);
 
 	const singleIds = $derived(
 		library

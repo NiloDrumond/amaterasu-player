@@ -1,6 +1,7 @@
 import type { TrackResponse } from '$lib/bindings/response/track/track-response';
 import type { PlaybackContext } from '$lib/player/player.svelte';
 import type { BlobStore } from './blob-store';
+import { parseGroupId } from './group-id';
 import type { OfflineStore } from './offline-store';
 import type { DownloadGroupRecord, DownloadRecord } from './records';
 import { albumCover, type CoverSource } from './resolve-cover-url';
@@ -83,7 +84,7 @@ function sumBytes(records: DownloadRecord[]): number {
 }
 
 /** The library, with `total`: the bytes the device holds for it. */
-export type LibraryRead = LibrarySummary & { total: number };
+export type LibraryWithUsage = LibrarySummary & { total: number };
 
 /**
  * Reads the stores and summarizes what they hold. Rejects if either cannot be read.
@@ -94,7 +95,7 @@ export type LibraryRead = LibrarySummary & { total: number };
 export async function readLibrary(
 	store: Pick<OfflineStore, 'listGroups' | 'listDownloads'>,
 	blobs: Pick<BlobStore, 'usage'>,
-): Promise<LibraryRead> {
+): Promise<LibraryWithUsage> {
 	const [groups, records, total] = await Promise.all([
 		store.listGroups(),
 		store.listDownloads(),
@@ -158,9 +159,9 @@ export async function readGroup(
 }
 
 function originOf(groupId: string): PlaybackContext {
-	const [kind, id] = groupId.split(/:(.*)/s);
-	if (kind === 'album') return { albumId: id };
-	if (kind === 'playlist') return { playlistId: id };
+	const source = parseGroupId(groupId);
+	if (source?.kind === 'album') return { albumId: source.albumId };
+	if (source?.kind === 'playlist') return { playlistId: source.playlistId };
 	return {};
 }
 

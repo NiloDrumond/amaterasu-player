@@ -3,9 +3,10 @@ import type { TranscodeProfile } from '$lib/bindings/response/transcode/transcod
 import { mediaUrl } from '$lib/config';
 import type { BlobStore } from '$lib/offline/blob-store';
 import { getOfflineStorage } from '$lib/offline/offline-storage';
-import { albumCoverKey } from '$lib/offline/resolve-cover-url';
+import { albumGroupId, parseGroupId, playlistGroupId } from '$lib/offline/group-id';
+import { albumCover, albumCoverKey, type CoverSource } from '$lib/offline/resolve-cover-url';
 import type { OfflineStore } from '$lib/offline/offline-store';
-import type { DownloadStatus } from '$lib/offline/records';
+import type { DownloadGroupRecord, DownloadStatus } from '$lib/offline/records';
 import { getAlbumTracks } from '$lib/services/album-service';
 import type { Result } from '$lib/services/api';
 import { getPlaylistTracks } from '$lib/services/playlist-service';
@@ -29,11 +30,11 @@ const RETRY_DELAYS_MS = [2000, 4000, 8000];
 const PROFILE: TranscodeProfile = 'original';
 
 /**
- * How a resume ended: `gone` when the server no longer has the album or
- * playlist, which leaves the group as it was, and `failed` when it could not be
- * asked, which changes nothing.
+ * How asking the server for a group's tracks ended: `gone` when it no longer has
+ * the album or playlist, which leaves the group as it was, and `failed` when it
+ * could not be asked, which changes nothing.
  */
-export type ResumeOutcome = 'resumed' | 'gone' | 'failed';
+export type GroupFetchOutcome = 'resumed' | 'gone' | 'failed';
 
 type Job = { track: TrackResponse; groupId: string | null; cancel: AbortController };
 
@@ -150,9 +151,8 @@ export class Downloads {
 		tracks: TrackResponse[],
 		coverUrl: string | null,
 	): void {
-		// The album's cover key doubles as its group id.
-		const groupId = albumCoverKey(albumId);
-		this.#enqueueGroup(groupId, name, tracks, groupId, coverUrl);
+		const cover = { key: albumCoverKey(albumId), remoteUrl: coverUrl };
+		this.#enqueueGroup(albumGroupId(albumId), name, tracks, cover);
 	}
 
 	/**
@@ -166,12 +166,10 @@ export class Downloads {
 		playlistId: string,
 		name: string,
 		tracks: TrackResponse[],
-	): Promise<ResumeOutcome> {
-		const groupId = `playlist:${playlistId}`;
+	): Promise<GroupFetchOutcome> {
+		const groupId = playlistGroupId(playlistId);
 		if (await this.#deps.store.getGroup(groupId)) return this.resumeGroup(groupId);
-		const album = tracks[0]?.album ?? null;
-		const coverKey = album ? albumCoverKey(album.id) : null;
-		this.#enqueueGroup(groupId, name, tracks, coverKey, album?.coverUrl ?? null);
+		this.#enqueueGroup(groupId, name, tracks, albumCover(tracks[0]?.album));
 		return 'resumed';
 	}
 
@@ -183,12 +181,11 @@ export class Downloads {
 		groupId: string,
 		name: string,
 		tracks: TrackResponse[],
-		coverKey: string | null,
-		coverUrl: string | null,
+		cover: CoverSource | null,
 	): void {
 		const trackIds = tracks.map((track) => track.id);
 		for (const track of tracks) this.enqueueTrack(track, groupId);
-		void this.#saveGroup(groupId, name, trackIds, coverKey, coverUrl);
+		void this.#saveGroup(groupId, name, trackIds, cover);
 	}
 
 	async remove(trackId: string): Promise<void> {
@@ -215,8 +212,8 @@ export class Downloads {
 	async removeGroup(groupId: string): Promise<void> {
 		const { store } = this.#deps;
 		const groups = await store.listGroups();
-		const others = groups.filter((g) => g.id !== groupId).flatMap((g) => g.trackIds);
-		await this.#cancel((job) => job.groupId === groupId && !others.includes(job.track.id));
+		const others = listedElsewhere(groups, groupId);
+		await this.#cancel((job) => job.groupId === groupId && !others.has(job.track.id));
 
 		const group = groups.find((g) => g.id === groupId);
 		if (!group) return;
@@ -235,7 +232,7 @@ export class Downloads {
 	 * from. A 404 resolves `gone` and any other failure `failed`, and neither
 	 * changes anything.
 	 */
-	async resumeGroup(groupId: string): Promise<ResumeOutcome> {
+	async resumeGroup(groupId: string): Promise<GroupFetchOutcome> {
 		const { store } = this.#deps;
 		const current = await fetchGroupTracks(this.#deps.fetch, groupId);
 		if (current.status === 404) return 'gone';
@@ -250,8 +247,8 @@ export class Downloads {
 		await store.putGroup({ ...group, trackIds });
 		this.changes++;
 
-		const others = groups.filter((g) => g.id !== groupId).flatMap((g) => g.trackIds);
-		const gone = left.filter((id) => !others.includes(id));
+		const others = listedElsewhere(groups, groupId);
+		const gone = left.filter((id) => !others.has(id));
 		await this.#cancel((job) => job.groupId === groupId && gone.includes(job.track.id));
 		await this.#removeMembers(left, others);
 		for (const track of current.data) this.enqueueTrack(track, groupId);
@@ -262,10 +259,10 @@ export class Downloads {
 	 * Removes each of `trackIds` that `others` does not list and that was not
 	 * downloaded on its own: the removal rule a group's members go through.
 	 */
-	async #removeMembers(trackIds: string[], others: string[]): Promise<void> {
+	async #removeMembers(trackIds: string[], others: Set<string>): Promise<void> {
 		const { store } = this.#deps;
 		for (const trackId of trackIds) {
-			if (others.includes(trackId)) continue;
+			if (others.has(trackId)) continue;
 			const record = await store.getDownload(trackId);
 			if (record && record.groupId === null) continue;
 			await this.remove(trackId);
@@ -329,20 +326,21 @@ export class Downloads {
 		id: string,
 		name: string,
 		trackIds: string[],
-		coverKey: string | null,
-		coverUrl: string | null,
+		cover: CoverSource | null,
 	): Promise<void> {
 		const { store } = this.#deps;
 		try {
-			const hasCover = coverKey !== null && (await store.getCover(coverKey)) !== null;
-			const group = { id, name, trackIds, coverKey: hasCover ? coverKey : null };
+			const hasCover = cover !== null && (await store.getCover(cover.key)) !== null;
+			const group = { id, name, trackIds, coverKey: hasCover ? cover.key : null };
 			await store.putGroup(group);
 			this.changes++;
-			if (hasCover || coverKey === null || !(await this.#storeCover(coverKey, coverUrl))) return;
+			if (hasCover || cover === null || !(await this.#storeCover(cover.key, cover.remoteUrl))) {
+				return;
+			}
 
 			// Removed while its cover was on the way: the cover must not bring it back.
-			if ((await store.getGroup(id)) === null) return await this.#deleteCoverIfUnused(coverKey);
-			await store.putGroup({ ...group, coverKey });
+			if ((await store.getGroup(id)) === null) return await this.#deleteCoverIfUnused(cover.key);
+			await store.putGroup({ ...group, coverKey: cover.key });
 			this.changes++;
 		} catch {
 			// The group keeps whatever the last successful write gave it.
@@ -533,14 +531,19 @@ async function fetchGroupTracks(
 	fetch: typeof globalThis.fetch,
 	groupId: string,
 ): Promise<Result<TrackResponse[]>> {
-	const [kind, id = ''] = groupId.split(/:(.*)/s);
-	if (kind === 'album') return getAlbumTracks(fetch, id);
-	if (kind === 'playlist') {
-		const result = await getPlaylistTracks(fetch, id);
+	const source = parseGroupId(groupId);
+	if (source?.kind === 'album') return getAlbumTracks(fetch, source.albumId);
+	if (source?.kind === 'playlist') {
+		const result = await getPlaylistTracks(fetch, source.playlistId);
 		if (result.data === null) return result;
 		return { ...result, data: result.data.map(asTrackResponse) };
 	}
 	return { data: null, error: `Not a group: ${groupId}`, status: null };
+}
+
+/** Every track a group other than `groupId` lists. */
+function listedElsewhere(groups: DownloadGroupRecord[], groupId: string): Set<string> {
+	return new Set(groups.filter((g) => g.id !== groupId).flatMap((g) => g.trackIds));
 }
 
 function blobKeyFor(trackId: string): string {

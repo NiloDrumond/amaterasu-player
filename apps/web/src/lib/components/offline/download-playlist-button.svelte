@@ -3,6 +3,8 @@
 	import { Icons } from '$lib/components/ui/icons';
 	import { getOfflineStorage } from '$lib/offline/offline-storage';
 	import { getDownloads } from '$lib/state/downloads.svelte';
+	import { rereadOnChange } from '$lib/state/reread-on-change.svelte';
+	import { playlistGroupId } from '$lib/offline/group-id';
 	import type { TrackResponse } from '$lib/bindings/response/track/track-response';
 	import { toast } from 'svelte-sonner';
 
@@ -20,22 +22,11 @@
 	let saved = $state<string[] | null>(null);
 	let pressing = $state(false);
 
-	$effect(() => {
-		const id = `playlist:${playlistId}`;
-		void downloads.changes;
-		let superseded = false;
-		store.getGroup(id).then(
-			(group) => {
-				if (!superseded) saved = group?.trackIds ?? null;
-			},
-			() => {
-				if (!superseded) saved = null;
-			},
-		);
-		return () => {
-			superseded = true;
-		};
-	});
+	rereadOnChange(
+		() => store.getGroup(playlistGroupId(playlistId)),
+		(group) => (saved = group?.trackIds ?? null),
+		() => (saved = null),
+	);
 
 	/** On the device as the playlist stands now: nothing to fetch and nothing left over. */
 	const upToDate = $derived(

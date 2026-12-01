@@ -11,6 +11,7 @@
 	import { getPlayer } from '$lib/player/player.svelte';
 	import { getConnectivity } from '$lib/state/connectivity.svelte';
 	import { getDownloads } from '$lib/state/downloads.svelte';
+	import { rereadOnChange } from '$lib/state/reread-on-change.svelte';
 	import { usePageItem } from '$lib/state/page-heading.svelte';
 	import { toast } from 'svelte-sonner';
 
@@ -21,13 +22,14 @@
 	const connectivity = getConnectivity();
 	const { store } = getOfflineStorage();
 
-	type Read =
+	/** What the device holds for this page's group, as far as it has been read. */
+	type GroupOnDevice =
 		| { kind: 'loading' }
 		| { kind: 'found'; group: OfflineGroup }
 		| { kind: 'missing' }
 		| { kind: 'unreadable' };
 
-	let read = $state<Read>({ kind: 'loading' });
+	let groupOnDevice = $state<GroupOnDevice>({ kind: 'loading' });
 
 	let removing = $state(false);
 
@@ -65,33 +67,22 @@
 		}
 	}
 
-	usePageItem(() => (read.kind === 'found' ? read.group.name : null));
+	usePageItem(() => (groupOnDevice.kind === 'found' ? groupOnDevice.group.name : null));
 
-	$effect(() => {
-		const id = page.params.groupId ?? '';
-		void downloads.changes;
-		let superseded = false;
-		readGroup(store, id).then(
-			(group) => {
-				if (!superseded) read = group ? { kind: 'found', group } : { kind: 'missing' };
-			},
-			() => {
-				if (!superseded) read = { kind: 'unreadable' };
-			},
-		);
-		return () => {
-			superseded = true;
-		};
-	});
+	rereadOnChange(
+		() => readGroup(store, page.params.groupId ?? ''),
+		(group) => (groupOnDevice = group ? { kind: 'found', group } : { kind: 'missing' }),
+		() => (groupOnDevice = { kind: 'unreadable' }),
+	);
 </script>
 
 <div class="flex flex-col gap-3 p-4">
-	{#if read.kind === 'unreadable'}
+	{#if groupOnDevice.kind === 'unreadable'}
 		<p class="text-sm text-muted-foreground">Downloads can't be read on this device.</p>
-	{:else if read.kind === 'missing'}
+	{:else if groupOnDevice.kind === 'missing'}
 		<p class="text-sm text-muted-foreground">This download isn't on the device.</p>
-	{:else if read.kind === 'found'}
-		{@const { name, tracks, total, origin } = read.group}
+	{:else if groupOnDevice.kind === 'found'}
+		{@const { name, tracks, total, origin } = groupOnDevice.group}
 		{@const id = page.params.groupId ?? ''}
 		<div class="flex items-center gap-2">
 			<h1 class="hidden flex-1 tracking-widest uppercase md:block">{name}</h1>
