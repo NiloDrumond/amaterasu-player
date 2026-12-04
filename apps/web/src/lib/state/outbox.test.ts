@@ -409,6 +409,37 @@ describe('Outbox', () => {
 			},
 		);
 
+		it('does not put back a waiting change over a live toggle on a later replay', async () => {
+			const { favorite, overrides, outbox } = await seeded([favoriteEntry('f', true)]);
+			favorite.mockResolvedValue({ status: null, error: 'Network error' });
+			outbox.setAccount(ANA);
+			await settle();
+			const live = Promise.withResolvers<FavoriteAnswer>();
+			favorite.mockReturnValueOnce(live.promise);
+
+			void outbox.favorite('f', false);
+			await outbox.replay();
+
+			expect(overrides.get('f')).toBe(false);
+		});
+
+		it('does not send a change dropped after the replay listed it', async () => {
+			const { favorite, scrobble, outbox } = await seeded([
+				entry('a'),
+				favoriteEntry('f', true),
+			]);
+			const answer = Promise.withResolvers<number | null>();
+			scrobble.mockReturnValueOnce(answer.promise);
+			outbox.setAccount(ANA);
+			await settle();
+
+			await outbox.favorite('f', false);
+			answer.resolve(204);
+			await settle();
+
+			expect(favorite.mock.calls).toEqual([['f', false]]);
+		});
+
 		it('sends nothing without an account', async () => {
 			const { scrobble, outbox } = await seeded([entry('a')]);
 

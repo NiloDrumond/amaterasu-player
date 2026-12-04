@@ -69,6 +69,8 @@ export class Outbox {
 	#started = false;
 	#stopTimer: (() => void) | null = null;
 	#running: Promise<void> | null = null;
+	/** Whether the next replay is a launch, which shows the waiting changes first. */
+	#launching = false;
 
 	constructor(options: OutboxOptions) {
 		this.#options = options;
@@ -114,6 +116,7 @@ export class Outbox {
 		// Overrides outlive a sign-out without a reload, and the next account's
 		// hearts must not show the last one's changes.
 		this.#options.overrides.clearAll();
+		this.#launching = true;
 		this.#setWaiting(false);
 		void this.replay();
 	}
@@ -213,7 +216,9 @@ export class Outbox {
 	replay(): Promise<void> {
 		if (this.#running) return this.#running;
 		const account = this.#account;
-		this.#running = this.#replay(account).finally(() => {
+		const launch = this.#launching;
+		this.#launching = false;
+		this.#running = this.#replay(account, launch).finally(() => {
 			this.#running = null;
 			// The account changed during this replay, and its launch was ignored.
 			if (this.#account !== account) void this.replay();
@@ -225,19 +230,26 @@ export class Outbox {
 		if (this.#waiting) void this.replay();
 	}
 
-	async #replay(account: string | null): Promise<void> {
+	async #replay(account: string | null, launch: boolean): Promise<void> {
 		if (account === null) return;
 		const { store } = this.#options;
 		try {
 			const entries = await store.listOutbox(account);
-			// Overrides live in memory, and a snapshot's `favorite` goes stale, so a
-			// launch shows the waiting changes again.
-			for (const entry of entries) {
-				if (entry.kind === 'favorite') this.#options.overrides.set(entry.trackId, entry.favorite);
+			// Overrides live in memory, so a launch shows the waiting changes again.
+			// Only a launch: later, a live toggle may have moved the heart on.
+			if (launch) {
+				for (const entry of entries) {
+					if (entry.kind === 'favorite') this.#options.overrides.set(entry.trackId, entry.favorite);
+				}
 			}
 			for (const entry of entries) {
 				// An entry is sent only by its own account's session.
 				if (this.#account !== account) break;
+				// A live toggle replaces or drops a waiting favourite change while this
+				// replay runs, and sending the snapshot would undo it on the server.
+				if (entry.kind === 'favorite' && !(await this.#stillWaiting(account, entry.id))) {
+					continue;
+				}
 				const status = await this.#send(entry);
 				const answer = classify(status);
 				if (answer === 'keep') break;
@@ -260,6 +272,10 @@ export class Outbox {
 			// the next trigger.
 			this.#options.log('Outbox replay failed', { error: String(error) });
 		}
+	}
+
+	async #stillWaiting(account: string, id: number): Promise<boolean> {
+		return (await this.#options.store.listOutbox(account)).some((entry) => entry.id === id);
 	}
 
 	/** Sends an entry as a replay. Answers its status, null if it never answered. */
