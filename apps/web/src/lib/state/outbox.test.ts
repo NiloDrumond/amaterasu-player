@@ -4,7 +4,7 @@ import { MemoryOfflineStore } from '$lib/offline/memory-offline-store';
 import type { OutboxEntry, ScrobbleOutboxEntry } from '$lib/offline/records';
 import type { ConnectivitySource } from './connectivity.svelte';
 import { Outbox, type FavoriteAnswer } from './outbox';
-import { intervalTimer, type VisibilitySource } from './session-recheck';
+import { intervalTimer, type VisibilitySource } from './triggers';
 
 const ANA = 'account-ana';
 const BO = 'account-bo';

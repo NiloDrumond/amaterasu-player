@@ -28,10 +28,9 @@
 	import {
 		SESSION_DEPENDENCY,
 		SessionRecheck,
-		createVisibilitySource,
-		intervalTimer,
 		setSessionRecheck,
 	} from '$lib/state/session-recheck';
+	import { createVisibilitySource, intervalTimer } from '$lib/state/triggers';
 	import { uuidV4 } from '$lib/utils/uuid';
 
 	let { data, children } = $props();

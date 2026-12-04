@@ -1,20 +1,12 @@
 import { getContext, setContext } from 'svelte';
 import type { ConnectivitySource } from './connectivity.svelte';
+import { listenForTriggers, type Timer, type VisibilitySource } from './triggers';
 
 const RECHECK_INTERVAL_MS = 30_000;
 const KEY = Symbol('session-recheck');
 
 /** The dependency the protected layout declares and a recheck reruns. */
 export const SESSION_DEPENDENCY = 'app:session';
-
-/** Whether the tab is showing. Shaped like `ConnectivitySource`. */
-export interface VisibilitySource {
-	isVisible(): boolean;
-	subscribe(onChange: (visible: boolean) => void): () => void;
-}
-
-/** Calls `onTick` every `ms`. Returns the teardown. */
-export type Timer = (onTick: () => void, ms: number) => () => void;
 
 export interface SessionRecheckOptions {
 	connectivity: ConnectivitySource;
@@ -58,7 +50,7 @@ export class SessionRecheck {
 	}
 
 	#start(): () => void {
-		const { connectivity, visibility, timer } = this.#options;
+		const { visibility, timer } = this.#options;
 
 		let stopTimer: (() => void) | null = null;
 		const syncTimer = (visible: boolean) => {
@@ -67,23 +59,14 @@ export class SessionRecheck {
 		};
 		syncTimer(visibility.isVisible());
 
-		const stopVisibility = visibility.subscribe((visible) => {
-			syncTimer(visible);
-			if (visible) void this.check();
-		});
-
-		// Only a transition counts. The LAN case never reports one, which is what
-		// the timer is for.
-		let wasOnline = connectivity.isOnline();
-		const stopConnectivity = connectivity.subscribe((online) => {
-			if (online && !wasOnline) void this.check();
-			wasOnline = online;
+		const stopListening = listenForTriggers(this.#options, {
+			onVisibility: syncTimer,
+			onTrigger: () => void this.check(),
 		});
 
 		return () => {
 			stopTimer?.();
-			stopVisibility();
-			stopConnectivity();
+			stopListening();
 		};
 	}
 
@@ -122,21 +105,4 @@ export function setSessionRecheck(recheck: SessionRecheck): void {
 /** Undefined outside the protected shell, such as under the root error boundary. */
 export function getSessionRecheck(): SessionRecheck | undefined {
 	return getContext<SessionRecheck | undefined>(KEY);
-}
-
-export const intervalTimer: Timer = (onTick, ms) => {
-	const id = setInterval(onTick, ms);
-	return () => clearInterval(id);
-};
-
-export function createVisibilitySource(): VisibilitySource {
-	const isVisible = () => document.visibilityState === 'visible';
-	return {
-		isVisible,
-		subscribe(onChange) {
-			const notify = () => onChange(isVisible());
-			document.addEventListener('visibilitychange', notify);
-			return () => document.removeEventListener('visibilitychange', notify);
-		},
-	};
 }

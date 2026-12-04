@@ -3,7 +3,7 @@ import { getContext, setContext } from 'svelte';
 import type { OfflineStore } from '$lib/offline/offline-store';
 import type { StoredOutboxEntry } from '$lib/offline/records';
 import type { ConnectivitySource } from './connectivity.svelte';
-import type { Timer, VisibilitySource } from './session-recheck';
+import { listenForTriggers, type Timer, type VisibilitySource } from './triggers';
 
 /** A play that crossed the scrobble threshold. */
 export interface Play {
@@ -78,30 +78,22 @@ export class Outbox {
 
 	/** Starts listening for triggers. Returns the teardown. */
 	start(): () => void {
-		const { connectivity, visibility } = this.#options;
 		this.#started = true;
-		this.#visible = visibility.isVisible();
+		this.#visible = this.#options.visibility.isVisible();
 		this.#syncTimer();
 
-		const stopVisibility = visibility.subscribe((visible) => {
-			this.#visible = visible;
-			this.#syncTimer();
-			if (visible) this.#trigger();
-		});
-
-		// Only a transition counts. A server down on a LAN never reports one,
-		// which is what the timer is for.
-		let wasOnline = connectivity.isOnline();
-		const stopConnectivity = connectivity.subscribe((online) => {
-			if (online && !wasOnline) this.#trigger();
-			wasOnline = online;
+		const stopListening = listenForTriggers(this.#options, {
+			onVisibility: (visible) => {
+				this.#visible = visible;
+				this.#syncTimer();
+			},
+			onTrigger: () => this.#trigger(),
 		});
 
 		return () => {
 			this.#started = false;
 			this.#syncTimer();
-			stopVisibility();
-			stopConnectivity();
+			stopListening();
 		};
 	}
 

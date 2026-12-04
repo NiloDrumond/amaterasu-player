@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConnectivitySource } from './connectivity.svelte';
-import { SessionRecheck, intervalTimer, type VisibilitySource } from './session-recheck';
+import { SessionRecheck } from './session-recheck';
+import { intervalTimer, type VisibilitySource } from './triggers';
 
 function fakeConnectivity(initial: boolean) {
 	let online = initial;
