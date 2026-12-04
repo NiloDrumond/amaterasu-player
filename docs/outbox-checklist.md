@@ -176,9 +176,40 @@ and the rows below say which trigger sent each replay.
       replays above had emptied `outbox`: a call held the tab `visible` for 42 s
       (checked every 5 s), and the proxy logged **0** requests in that window.
 
+## Gateway errors (ticket 05)
+
+Walked 2026-12-04 the same way, with these differences: image
+`amaterasu-ob05-verify:latest` (`525979993f5a`), built from the tree at
+`eb74aa0`, run as compose project `ob05verify` on `127.0.0.1:4606`; one
+throwaway account, `outbox05a@test.local` (the admin, generated test password);
+and the browser on a fresh origin, `http://localhost:4607`, through a throwaway
+proxy that answers **502** whenever the app cannot be reached, as the image's
+nginx does. Test data: *The Last Spell Soundtrack* (2 tracks), downloaded.
+
+Chrome refused `play()` without a user gesture this time: neither a key press
+nor a click through the extension counted. So the play was a **seek on the
+paused audio element** past half the track. The browser fires `timeupdate` on
+a seek, and the player's own handler scrobbled from it, the same code path as
+listening.
+
+- [x] In the browser, with a proxy answering 502 for a stopped server, a play
+      and a favourite are queued and reach the database once the server
+      returns.
+      App stopped at 12:36:52; the proxy answered `/api/auth/me` with 502. A
+      play of *Sanctus Overdrive* from `blob:` at 12:37:56 sent its scrobble,
+      got **502**, and was **queued** with A's id, its `clientPlayId` and
+      `playedAt`. The heart on *Commander_s Theme* was toggled on: PUT got
+      **502**, the heart stayed "Remove from favorites", **no toast** showed,
+      and `outbox` held the favourite entry behind the play. App started,
+      reachable at 12:38:15. At **12:38:26**, 30 s after the play was queued,
+      the timer sent the scrobble with both fields and the favourite, both
+      **204**. `track_plays` had the play at `12:37:56.782`, its real time,
+      under the same `client_play_id`, with the album as context.
+      `track_favorites` had the favourite. `outbox` was empty.
+
 ## Defects found during the walkthrough
 
-No code was changed in this ticket.
+No code was changed in ticket 04.
 
 1. **A server behind a proxy that answers 502 loses plays and reverts
    favourites.** The Outbox queues only on `status === null`. The image runs
@@ -193,8 +224,9 @@ No code was changed in this ticket.
    letter, which rules out "Queueing a live failure that got a response, such
    as a 5xx". But it defeats user stories 3, 8 and 16 in this app's own
    deployment, and it contradicts the auth guard's reading of the same status.
-   The likely fix is for the Outbox to treat `isGatewayFailure` like `null`.
-   **Status:** open. It needs a decision on the spec's "only null" rule.
+   **Status:** fixed in ticket 05. The spec now counts a 502, 503 or 504 as
+   no response, and the Outbox and the auth guard share `isServerUnreachable`.
+   Re-walked above, under "Gateway errors (ticket 05)".
 
 **Expected, not defects:**
 
@@ -216,6 +248,10 @@ The throwaway stack, its volumes and the image were removed after the walk:
 docker compose -p ob04verify down -v
 docker image rm amaterasu-ob04-verify:latest
 ```
+
+The ticket 05 stack was removed the same way (`ob05verify`,
+`amaterasu-ob05-verify:latest`). The origin `http://localhost:4607` still holds
+the 2 downloaded *Last Spell* tracks and an empty `outbox`.
 
 In this Chrome, the origin `http://localhost:4605` still holds the 27
 downloaded Sword & Sworcery tracks and an empty `outbox`. They go when that
