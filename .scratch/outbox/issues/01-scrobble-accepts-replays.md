@@ -8,15 +8,15 @@ A client that sends neither field behaves exactly as today.
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] A scrobble with neither field behaves as before
-- [ ] A repeated `clientPlayId` adds no row and answers success
-- [ ] Two users can use the same `clientPlayId`
-- [ ] `playedAt` boundaries are unit tested at 5 minutes ahead and 90 days behind
-- [ ] A deleted track answers 404, and is not logged as a database error
-- [ ] Favouriting a deleted track answers 404
-- [ ] A deleted context album or playlist records the play with no context
-- [ ] Bindings are regenerated
-- [ ] Checked against a real server and database, including the migration on a database with existing plays
-- [ ] `mise run check` is at 0 errors and 0 warnings
+- [x] A scrobble with neither field behaves as before
+- [x] A repeated `clientPlayId` adds no row and answers success
+- [x] Two users can use the same `clientPlayId`
+- [x] `playedAt` boundaries are unit tested at 5 minutes ahead and 90 days behind
+- [x] A deleted track answers 404, and is not logged as a database error
+- [x] Favouriting a deleted track answers 404
+- [x] A deleted context album or playlist records the play with no context
+- [x] Bindings are regenerated
+- [x] Checked against a real server and database, including the migration on a database with existing plays
+- [x] `mise run check` is at 0 errors and 0 warnings
