@@ -50,11 +50,7 @@ export type CoverRecord = { key: string; blob: Blob };
  */
 export type ScrobbleOutboxEntry = {
 	kind: 'scrobble';
-	/**
-	 * The email of the account that made it, the only account that may send it.
-	 * The email is what identifies an account on the client: it is unique, it
-	 * never changes, and the cached profile has no other id.
-	 */
+	/** The id of the account that made it, the only account that may send it. */
 	account: string;
 	trackId: string;
 	clientPlayId: string;
@@ -70,7 +66,7 @@ export type ScrobbleOutboxEntry = {
  */
 export type FavoriteOutboxEntry = {
 	kind: 'favorite';
-	/** The email of the account that made it, as on a scrobble entry. */
+	/** The id of the account that made it, as on a scrobble entry. */
 	account: string;
 	trackId: string;
 	/** True to favourite the track, false to unfavourite it. */

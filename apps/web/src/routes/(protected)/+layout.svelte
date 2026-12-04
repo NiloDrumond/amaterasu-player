@@ -58,9 +58,9 @@
 	});
 	setOutbox(outbox);
 	onDestroy(outbox.start());
-	// The cached profile's email during a stale session, so plays made offline
-	// are stamped with the account that made them.
-	$effect(() => outbox.setAccount(data.user.email));
+	// The cached profile's id during a stale session, so plays made offline are
+	// stamped with the account that made them.
+	$effect(() => outbox.setAccount(data.user.id));
 	onDestroy(() => outbox.setAccount(null));
 	const player = setPlayer((play) => outbox.scrobble(play));
 	setPageHeading();

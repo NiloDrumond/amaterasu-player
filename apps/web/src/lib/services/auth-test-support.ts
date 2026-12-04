@@ -3,6 +3,7 @@ import type { CurrentUserResponse } from '$lib/bindings/response/auth/current-us
 
 export function makeUser(overrides: Partial<CurrentUserResponse> = {}): CurrentUserResponse {
 	return {
+		id: '0b6e1f52-4d8a-4c3e-9a57-2f1d8c0e7a11',
 		name: 'Nilo',
 		email: 'nilo@example.com',
 		role: 'user',

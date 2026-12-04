@@ -4,8 +4,11 @@ const STORAGE_KEY = 'amaterasu.cached-user';
 
 function isCurrentUser(value: unknown): value is CurrentUserResponse {
 	if (typeof value !== 'object' || value === null) return false;
-	const { name, email, role, preferences } = value as Record<string, unknown>;
+	const { id, name, email, role, preferences } = value as Record<string, unknown>;
+	// A profile cached before it carried an id is not used: the Outbox needs the
+	// id, and the next load that reaches the server caches it again.
 	return (
+		typeof id === 'string' &&
 		typeof name === 'string' &&
 		typeof email === 'string' &&
 		typeof role === 'string' &&

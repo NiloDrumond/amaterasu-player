@@ -39,6 +39,10 @@ describe('offline identity', () => {
 		['a JSON scalar', '5'],
 		['a profile with fields missing', '{"name":"Nilo"}'],
 		['a profile with no preferences', '{"name":"a","email":"b","role":"user"}'],
+		[
+			'a profile cached before it had an id',
+			'{"name":"a","email":"b","role":"user","preferences":{}}',
+		],
 		['a non-object preferences', '{"name":"a","email":"b","role":"user","preferences":1}'],
 	])('reads %s as null', (_label, corrupt) => {
 		const storage = stubLocalStorage();

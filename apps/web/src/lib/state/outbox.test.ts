@@ -6,8 +6,8 @@ import type { ConnectivitySource } from './connectivity.svelte';
 import { Outbox, type FavoriteAnswer } from './outbox';
 import { intervalTimer, type VisibilitySource } from './session-recheck';
 
-const ANA = 'ana@example.com';
-const BO = 'bo@example.com';
+const ANA = 'account-ana';
+const BO = 'account-bo';
 
 function fakeConnectivity(initial: boolean) {
 	let online = initial;
@@ -424,10 +424,7 @@ describe('Outbox', () => {
 		});
 
 		it('does not send a change dropped after the replay listed it', async () => {
-			const { favorite, scrobble, outbox } = await seeded([
-				entry('a'),
-				favoriteEntry('f', true),
-			]);
+			const { favorite, scrobble, outbox } = await seeded([entry('a'), favoriteEntry('f', true)]);
 			const answer = Promise.withResolvers<number | null>();
 			scrobble.mockReturnValueOnce(answer.promise);
 			outbox.setAccount(ANA);
