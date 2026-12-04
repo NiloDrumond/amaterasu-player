@@ -4,6 +4,12 @@ A self-hosted music player. This glossary covers the language of listening witho
 
 ## Language
 
+### Connection
+
+**Server**:
+One Amaterasu installation, known by an identity it keeps for life rather than by its address. One Server can be reachable at several addresses, such as a LAN address and a domain. Track ids, Accounts, Downloads and the Outbox only mean something on the Server they came from.
+_Avoid_: Instance, host, backend, server URL
+
 ### Listening
 
 **Account**:
@@ -21,7 +27,7 @@ _Avoid_: Play report, play event
 ### Offline
 
 **Download**:
-A track's audio held on the device, playable with no server. It belongs to the device, not to an account, so it outlives signing out.
+A track's audio held on the device, playable with no server. It belongs to the device and its Server, not to an Account, so it outlives signing out but not a switch to a different Server.
 _Avoid_: Cached track, saved track, offline track
 
 **Download Group**:

@@ -48,7 +48,7 @@ decision, not a deferred obligation.
 
 ## Sub-projects
 
-Seven pieces, each with its own spec and implementation cycle. This document
+Nine pieces, each with its own spec and implementation cycle. This document
 defines their shape and the seams between them.
 
 | | Sub-project | Depends on |
@@ -59,9 +59,11 @@ defines their shape and the seams between them.
 | P3 | Transcode subsystem (server) | — |
 | P4 | PWA shell | P1 |
 | P5 | Offline store and downloads (done) | P1, P3, P4 |
-| P6 | Capacitor packaging and release CI | P0, P1–P5 |
+| P6a | Cross-origin auth | P1 |
+| P6b | Capacitor shell | P0, P1–P5, P6a |
+| P6c | Release CI | P6b |
 
-**Order: P0 → P3 and P2 in parallel → P1 → P4 → P5 → P6.**
+**Order: P0 → P3 and P2 in parallel → P1 → P4 → P5 → P6a → P6b → P6c.**
 
 P0 comes first because it can invalidate the packaging decision. P3 and P2 are
 independent of the SPA conversion and deliver value to the existing web app
@@ -138,7 +140,7 @@ swapped.
   correct metadata and no buttons at all. This cost a debugging round.
 - **`apps/web` needs no native dependency.** The player module feature-detects
   `window.Capacitor.Plugins.MediaSession` and falls back to
-  `navigator.mediaSession`, so the browser build is untouched. P6 may still
+  `navigator.mediaSession`, so the browser build is untouched. P6b may still
   prefer the npm package for its types once the SPA is bundled.
 - **`navigator.mediaSession` requires a secure context.** Over plain HTTP on a
   LAN address it does not exist, so browser-based testing needs Chrome's
@@ -154,7 +156,7 @@ swapped.
 
 **Still unverified:** iOS (out of scope), and whether the plugin's own service
 makes a separate keep-alive service redundant — the spike ran both deliberately,
-to keep background playback constant while testing media controls. P6 should
+to keep background playback constant while testing media controls. P6b should
 try the plugin alone first.
 
 ## P1 — SPA conversion
@@ -339,17 +341,19 @@ solves the API and not playback.
    cleanup task. The session id is already a capability token; this stops
    requiring that it arrive in a cookie.
 2. Short-lived signed URLs for media. `/stream`, `/download` and `/covers`
-   additionally accept `?token=`, an HMAC over `(track_id, profile,
-   session_id, exp)` with a server secret, minted by `POST
-   /api/auth/media-token`. Short TTL, scrubbed from access logs. The signed
-   form avoids parking a long-lived credential in URLs and log files.
-3. CORS via the existing `CORS_ALLOWED_ORIGINS` config
-   (`apps/server/src/config.rs`), documented with the app origin as a value to
-   add.
+   additionally accept `?token=`, an HMAC over `(session_id, exp)` with a
+   server secret, minted by `POST /api/auth/media-token`. It is scoped to
+   the session rather than to one resource, so one token serves every track,
+   cover and lockscreen artwork. Scrubbed from access logs. The signed form
+   avoids parking the long-lived session id in URLs and log files.
+3. CORS always allows `https://localhost`, without credentials, in addition
+   to the existing `CORS_ALLOWED_ORIGINS` config (`apps/server/src/config.rs`).
 4. Cookies are unchanged for browser clients, which remain same-origin. No
    regression path to the existing web login.
 
 A side benefit is that the API becomes usable by third-party clients.
+
+Built in P6a. Recorded in `docs/adr/0002-app-auth-bearer-sessions-and-media-tokens.md`.
 
 **Rejected:** routing requests through Capacitor's native HTTP bridge. It
 handles cookies natively and bypasses CORS, but it buffers whole responses
@@ -427,7 +431,7 @@ resume of interrupted transfers via Range. Partial OPFS writes are discarded on
 failure, so byte-level resume would need a second write path, and a lost
 transfer costs only one track: a group can be resumed, and resuming skips what
 is already on the device. The "download over Wi-Fi only" preference and the
-transcode profile for downloads moved to P6.
+transcode profile for downloads moved to P6b.
 
 Specified in `.scratch/downloads-view/spec.md`.
 
@@ -489,45 +493,133 @@ not queued (defect 1 in `docs/outbox-checklist.md`).
 
 ## P6 — Capacitor packaging and release CI
 
-- An `apps/mobile` Capacitor project wrapping the static bundle produced by
-  `apps/web`.
-- A first-launch onboarding screen capturing the server URL, persisted via
-  `@capacitor/preferences`; the app boots to it whenever unset, and it is
-  changeable later from settings.
-- Plugins: `@capacitor/filesystem`, `@capacitor/preferences`,
-  `@capacitor/network`, plus whichever media/foreground-service plugin P0
-  validates.
-- `CapacitorBlobStore`, and the CORS header and media token that the
-  cross-origin stream needs.
-- From P5: a "download over Wi-Fi only" preference backed by
-  `@capacitor/network`, and a single global transcode profile for downloads, so
-  that a phone is not asked to store FLAC. P5 downloads `original` only.
-- Check `navigator.storage.persisted()` in an installed app. It was `false`
-  after a 545 MB download on `localhost`, which leaves downloads evictable.
+Split three ways, because each part carries its own risk and P6a can be
+proven without a phone. Each part gets its own spec and checklist.
 
-### Release workflow
+## P6a — Cross-origin auth
+
+Builds *Auth and origin* above. Lands alone, and is tested from a browser on
+a second origin before any Android work.
+
+- **Bearer sessions.** `extract_session` falls back to `Authorization: Bearer
+  <session_id>` when there is no cookie. Login returns the session id in the
+  body only when the request opts in with `{"client":"app"}`, so the
+  browser's HttpOnly cookie keeps its protection. The app keeps the id in
+  `@capacitor/preferences`.
+- **Media token.** An HMAC over `(session_id, exp)`, with a TTL of 6 hours,
+  minted by `POST /api/auth/media-token` and refreshed at half-life.
+  Validation also requires a live session, so signing out ends it. `token` is
+  scrubbed from access logs.
+- **Client.** The token and bearer header are added only when the API base
+  is cross-origin (non-empty), which in practice means the packaged app.
+  `mediaUrl()` appends the token, so none of its call sites change. The web
+  deployment's URLs, ETags and caches stay as they are.
+- **Expiry mid-track.** A media 401 on the current track re-resolves its URL
+  with a fresh token and resumes at the same position, once, before giving up.
+- **CORS.** `https://localhost` is always allowed, without credentials.
+- **Server identity.** A **Server** (see `GLOSSARY.md`) generates a random
+  UUID on first start and stores it in the database. The migration creates
+  the row when it is missing. An unauthenticated `GET /api/server` returns
+  `{ product: "amaterasu", instanceId, version }`.
+
+## P6b — Capacitor shell
+
+- An `apps/mobile` Capacitor project wrapping the static bundle produced by
+  `apps/web`. `applicationId` is `dev.amaterasu.player`, display name
+  "Amaterasu", and the launcher icons are generated from the P4 icon set
+  (adaptive: the existing mark on a flat theme-colour background). The
+  application id can never change once installs exist.
+- Plugins: `@capacitor/filesystem`, `@capacitor/file-transfer`,
+  `@capacitor/preferences`, `@capacitor/network` and
+  `@capgo/capacitor-media-session`.
+
+### Onboarding and Server changes
+
+- A first-launch screen captures the server address. The app boots to it
+  whenever no address is set.
+- Release builds accept only `https://` addresses. The app origin is
+  `https://localhost`, so an `http://` server would be blocked as mixed
+  content. LAN `http` is for dev builds (`server.cleartext`) only.
+- Before saving, onboarding probes `GET /api/server`. "Can't reach it" and
+  "reachable, but not Amaterasu" get different messages. The address is
+  stored with the Server's `instanceId`.
+- The app warns, without blocking, when the Server's `version` is older than
+  the minimum the app needs (the release that ships P6a).
+- The login screen shows the current address with a "Change server" link,
+  which goes back to onboarding. A new address that answers with the same
+  `instanceId` keeps everything. A different Server asks for confirmation,
+  then clears the Downloads and the Outbox, because their track ids and
+  Accounts mean nothing there. Signing out behaves as it does today.
+
+### Downloads in the app
+
+- **`fetchInto` seam.** Streaming tens of megabytes across the bridge as
+  base64 `appendFile` chunks is slow and uses a lot of memory, so the fetch
+  moves into the store. `BlobStore.put(key, stream)` becomes
+  `fetchInto(key, url, headers, signal, onProgress)`. `OpfsBlobStore` does
+  internally the `fetch` and stream it does now. `CapacitorBlobStore` uses
+  `@capacitor/file-transfer` (`Filesystem.downloadFile` has been deprecated
+  since 7.1) to download into `Directory.Data` under a temporary name and
+  renames it when complete, keeping the contract that a failed write leaves
+  nothing behind. Retry and abort stay in the queue.
+- **Orphan reconciliation.** Audio files are not evictable, but the
+  IndexedDB metadata is if `persisted()` is `false`. At launch,
+  `CapacitorBlobStore` deletes files that no `downloads` record points to.
+- **Download profile.** One global setting, `Mp3_320` by default, applied to
+  new downloads only. Existing Downloads keep the profile they were fetched
+  with. The streaming profile stays `Original` and is out of scope.
+- **Wi-Fi only.** App-only, on by default, backed by `@capacitor/network`.
+  On cellular, queued downloads wait and show "Waiting for Wi-Fi". A
+  download running when Wi-Fi drops is aborted and requeued. The browser PWA
+  neither shows nor enforces the preference.
+
+### Background playback
+
+- Try `@capgo/capacitor-media-session` alone first. If it does not survive 15
+  minutes with the screen off on default battery settings, fall back to a
+  small local plugin in `apps/mobile` that holds a `mediaPlayback` foreground
+  service, rather than a third-party package.
+- Offline lockscreen artwork: the native side cannot fetch a `blob:` URL, so
+  a Download's cover is passed as a `data:` URL built from its IndexedDB
+  blob. If the plugin rejects that, write the cover next to the audio and
+  pass its `convertFileSrc` path.
+
+### Checked on a device
+
+`navigator.storage.persisted()` in the installed app (it was `false` after a
+545 MB download on `localhost`), and offline lockscreen artwork.
+
+## P6c — Release CI
 
 `.github/workflows/android-release.yml`, on the GitHub push mirror alongside
 the existing Docker workflow:
 
 - Pull requests build an unsigned debug APK, so packaging breakage surfaces on
   the PR rather than at tag time.
-- Pushes to `main` publish a rolling nightly artifact.
+- Pushes to `main` publish a rolling nightly, signed with the release key
+  under the `dev.amaterasu.player.nightly` application id, so it installs
+  alongside a release build and never has to upgrade across signatures.
 - `v*.*.*` tags build a signed release APK and attach it to the GitHub Release
   — the same trigger as `docker-publish.yml`, so app and image versions move
   together and server/app compatibility stays legible.
 
 Steps: checkout, Bun install and static build, Java and Android SDK setup,
 `cap sync android`, Gradle assemble, sign, attach. Gradle and Bun caches are
-keyed as in the existing workflow. `versionName` is the tag; `versionCode`
-derives monotonically from the semver components.
+keyed as in the existing workflow. For tags, `versionName` is the tag and
+`versionCode` is `major*1_000_000 + minor*1_000 + patch`. Nightlies use the
+workflow run number, which cannot collide because the application id differs.
 
 Secrets: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`,
 `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`.
 
 **Keystore custody:** back the keystore up outside CI at the moment it is
 created. If it is lost, existing installations can never be upgraded — only
-uninstalled and reinstalled.
+uninstalled and reinstalled. A wizard script walks through `keytool`, the
+off-CI backup and `gh secret set`, so this one-way step is scripted instead
+of remembered.
+
+No in-app updater. Users learn of new versions from the GitHub Release and
+from the old-Server warning. "A newer app is available" is a later decision.
 
 ## Risk register
 
