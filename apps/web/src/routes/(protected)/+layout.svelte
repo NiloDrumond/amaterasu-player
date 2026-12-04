@@ -11,9 +11,13 @@
 		hydratePlayerFromStorage,
 		setupPlayerPersistence,
 	} from '$lib/player/player-persistence.svelte';
+	import { getOfflineStorage } from '$lib/offline/offline-storage';
 	import { getCurrentUser } from '$lib/services/auth-service';
+	import { logger } from '$lib/services/logger';
+	import { scrobbleTrack } from '$lib/services/track-service';
 	import { usePlayerShortcuts } from '$lib/shortcuts/player-shortcuts.svelte';
 	import { createConnectivitySource } from '$lib/state/connectivity.svelte';
+	import { Outbox } from '$lib/state/outbox';
 	import { getVolume, initUserPreferences, setVolume } from '$lib/state/user-preferences.svelte';
 	import { setPageHeading } from '$lib/state/page-heading.svelte';
 	import {
@@ -23,9 +27,25 @@
 		intervalTimer,
 		setSessionRecheck,
 	} from '$lib/state/session-recheck';
+	import { uuidV4 } from '$lib/utils/uuid';
 
 	let { data, children } = $props();
-	const player = setPlayer();
+	const outbox = new Outbox({
+		connectivity: createConnectivitySource(),
+		visibility: createVisibilitySource(),
+		timer: intervalTimer,
+		store: getOfflineStorage().store,
+		scrobble: async (trackId, params) => (await scrobbleTrack(fetch, trackId, params)).status,
+		log: (message, context) => logger.warn(message, context),
+		now: () => new Date(),
+		newId: () => uuidV4(),
+	});
+	onDestroy(outbox.start());
+	// The cached profile's email during a stale session, so plays made offline
+	// are stamped with the account that made them.
+	$effect(() => outbox.setAccount(data.user.email));
+	onDestroy(() => outbox.setAccount(null));
+	const player = setPlayer((play) => outbox.scrobble(play));
 	setPageHeading();
 	usePlayerShortcuts(player);
 	// svelte-ignore state_referenced_locally

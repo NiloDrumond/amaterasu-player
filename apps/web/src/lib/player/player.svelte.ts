@@ -6,6 +6,7 @@ import {
 	resolveStreamUrl,
 	type ResolvedUrl,
 } from '$lib/offline/resolve-stream-url';
+import type { Play } from '$lib/state/outbox';
 import { shuffle } from '$lib/utils/shuffle';
 import { getContext, onDestroy, setContext } from 'svelte';
 
@@ -46,6 +47,14 @@ const VISUALIZER_DECAY = 0.85;
 
 export type StreamUrlResolver = (track: TrackResponse) => Promise<ResolvedUrl>;
 
+/** Records a play. The protected shell passes the Outbox's, so a play with no server waits. */
+export type Scrobbler = (play: Play) => Promise<void> | void;
+
+/** Sends the play once and forgets it, for a player built outside the shell. */
+const sendScrobble: Scrobbler = async ({ trackId, contextAlbumId, contextPlaylistId }) => {
+	await scrobbleTrack(fetch, trackId, { contextAlbumId, contextPlaylistId });
+};
+
 /**
  * Reaches for the offline stores inside the call, never at construction:
  * `PlayerState` is built under node by the unit tests, where there is no
@@ -82,6 +91,7 @@ export class PlayerState {
 	private freqBuffer: Uint8Array<ArrayBuffer> | null = null;
 	private rafId: number | null = null;
 	private resolve: StreamUrlResolver;
+	private scrobble: Scrobbler;
 	/** The track `streamUrl` was resolved for, or is resolving for. */
 	private urlTrackId: string | null = null;
 	/** Bumped per track change, so a late resolution can tell it is stale. */
@@ -104,8 +114,12 @@ export class PlayerState {
 	);
 	hasPrev = $derived(this.index > 0);
 
-	constructor(resolve: StreamUrlResolver = resolveFromOfflineStorage) {
+	constructor(
+		resolve: StreamUrlResolver = resolveFromOfflineStorage,
+		scrobble: Scrobbler = sendScrobble,
+	) {
 		this.resolve = resolve;
+		this.scrobble = scrobble;
 	}
 
 	/**
@@ -421,7 +435,8 @@ export class PlayerState {
 		if (!halfway && !longEnough) return;
 
 		this.scrobbledTrackKey = playKey;
-		void scrobbleTrack(fetch, item.track.id, {
+		void this.scrobble({
+			trackId: item.track.id,
 			contextAlbumId: item.origin.albumId ?? null,
 			contextPlaylistId: item.origin.playlistId ?? null,
 		});
@@ -494,8 +509,8 @@ export class PlayerState {
 	}
 }
 
-export function setPlayer(): PlayerState {
-	const player = new PlayerState();
+export function setPlayer(scrobble?: Scrobbler): PlayerState {
+	const player = new PlayerState(undefined, scrobble);
 	onDestroy(() => player.destroy());
 	return setContext(PLAYER_KEY, player);
 }
