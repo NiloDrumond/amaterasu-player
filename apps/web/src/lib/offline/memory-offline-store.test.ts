@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { TrackResponse } from '$lib/bindings/response/track/track-response';
 import { MemoryOfflineStore } from './memory-offline-store';
-import type { DownloadRecord } from './records';
+import type { DownloadRecord, OutboxEntry } from './records';
 
 function track(id: string): TrackResponse {
 	return {
@@ -23,6 +23,18 @@ function track(id: string): TrackResponse {
 		tags: [],
 		favorite: false,
 		createdAt: '2026-01-01T00:00:00Z',
+	};
+}
+
+function play(account: string, trackId: string): OutboxEntry {
+	return {
+		kind: 'scrobble',
+		account,
+		trackId,
+		clientPlayId: `play-${trackId}`,
+		playedAt: '2026-12-01T10:00:00.000Z',
+		contextAlbumId: null,
+		contextPlaylistId: null,
 	};
 }
 
@@ -107,5 +119,39 @@ describe('MemoryOfflineStore', () => {
 
 		expect(await store.getCover('album:1')).toBe(blob);
 		expect(await store.getCover('album:2')).toBeNull();
+	});
+
+	describe('outbox', () => {
+		it('lists one account’s entries, oldest first, each with its id', async () => {
+			const store = new MemoryOfflineStore();
+			const first = await store.addOutboxEntry(play('ana@example.com', 'b'));
+			await store.addOutboxEntry(play('bo@example.com', 'x'));
+			const second = await store.addOutboxEntry(play('ana@example.com', 'a'));
+
+			expect(await store.listOutbox('ana@example.com')).toEqual([
+				{ ...play('ana@example.com', 'b'), id: first },
+				{ ...play('ana@example.com', 'a'), id: second },
+			]);
+		});
+
+		it('deletes only the entry it is given', async () => {
+			const store = new MemoryOfflineStore();
+			const gone = await store.addOutboxEntry(play('ana@example.com', 'a'));
+			await store.addOutboxEntry(play('ana@example.com', 'b'));
+
+			await store.deleteOutboxEntry(gone);
+
+			const left = await store.listOutbox('ana@example.com');
+			expect(left.map((e) => e.trackId)).toEqual(['b']);
+		});
+
+		it('is left alone by clearing the library', async () => {
+			const store = new MemoryOfflineStore();
+			await store.addOutboxEntry(play('ana@example.com', 'a'));
+
+			await store.clearLibrary();
+
+			expect(await store.listOutbox('ana@example.com')).toHaveLength(1);
+		});
 	});
 });

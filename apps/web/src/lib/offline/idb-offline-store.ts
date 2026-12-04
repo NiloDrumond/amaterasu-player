@@ -1,5 +1,11 @@
 import type { OfflineStore } from './offline-store';
-import type { CoverRecord, DownloadGroupRecord, DownloadRecord } from './records';
+import type {
+	CoverRecord,
+	DownloadGroupRecord,
+	DownloadRecord,
+	OutboxEntry,
+	StoredOutboxEntry,
+} from './records';
 
 export const DB_NAME = 'amaterasu-offline';
 export const DB_VERSION = 1;
@@ -7,9 +13,9 @@ export const DB_VERSION = 1;
 const DOWNLOADS = 'downloads';
 const GROUPS = 'download_groups';
 const COVERS = 'covers';
-// Unused until the outbox lands. Created in v1 so that plan ships without a
+// Created in v1, before anything wrote to it, so the Outbox shipped without a
 // version bump and an upgrade path: the IndexedDB equivalent of a
-// backward-compatible migration.
+// backward-compatible migration. Its autoincrement key orders entries.
 const OUTBOX = 'outbox';
 
 function openDatabase(): Promise<IDBDatabase> {
@@ -145,5 +151,21 @@ export class IdbOfflineStore implements OfflineStore {
 			tx.onerror = () => reject(tx.error);
 			tx.onabort = () => reject(tx.error ?? new Error('Transaction aborted'));
 		});
+	}
+
+	async addOutboxEntry(entry: OutboxEntry): Promise<number> {
+		// The store has no index on `account`, since adding one needs a version
+		// bump. An entry carries no `id`, so the autoincrement key assigns one.
+		return (await this.#run(OUTBOX, 'readwrite', (s) => s.add(entry))) as number;
+	}
+
+	/** Every account's entries come back in key order, oldest first, and are filtered here. */
+	async listOutbox(account: string): Promise<StoredOutboxEntry[]> {
+		const all = await this.#run<StoredOutboxEntry[]>(OUTBOX, 'readonly', (s) => s.getAll());
+		return all.filter((e) => e.account === account);
+	}
+
+	async deleteOutboxEntry(id: number): Promise<void> {
+		await this.#run(OUTBOX, 'readwrite', (s) => s.delete(id));
 	}
 }

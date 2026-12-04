@@ -1,4 +1,10 @@
-import type { CoverRecord, DownloadGroupRecord, DownloadRecord } from './records';
+import type {
+	CoverRecord,
+	DownloadGroupRecord,
+	DownloadRecord,
+	OutboxEntry,
+	StoredOutboxEntry,
+} from './records';
 
 /**
  * Where offline metadata lives. Consumers take this interface, never an
@@ -21,4 +27,9 @@ export interface OfflineStore {
 	deleteCover(key: string): Promise<void>;
 	/** Deletes every download record, group and cover. The outbox is not touched. */
 	clearLibrary(): Promise<void>;
+	/** Queues an entry and resolves its id. */
+	addOutboxEntry(entry: OutboxEntry): Promise<number>;
+	/** One account's entries, oldest first. Every other account's are left out. */
+	listOutbox(account: string): Promise<StoredOutboxEntry[]>;
+	deleteOutboxEntry(id: number): Promise<void>;
 }

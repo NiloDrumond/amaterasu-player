@@ -1,5 +1,11 @@
 import type { OfflineStore } from './offline-store';
-import type { CoverRecord, DownloadGroupRecord, DownloadRecord } from './records';
+import type {
+	CoverRecord,
+	DownloadGroupRecord,
+	DownloadRecord,
+	OutboxEntry,
+	StoredOutboxEntry,
+} from './records';
 
 /**
  * An `OfflineStore` over plain `Map`s.
@@ -12,6 +18,10 @@ export class MemoryOfflineStore implements OfflineStore {
 	#downloads = new Map<string, DownloadRecord>();
 	#groups = new Map<string, DownloadGroupRecord>();
 	#covers = new Map<string, Blob>();
+	// A Map iterates in insertion order, so with ids that only grow it lists
+	// oldest first, as the autoincrement key does in IndexedDB.
+	#outbox = new Map<number, StoredOutboxEntry>();
+	#nextOutboxId = 1;
 
 	async getDownload(trackId: string): Promise<DownloadRecord | null> {
 		return this.#downloads.get(trackId) ?? null;
@@ -61,5 +71,19 @@ export class MemoryOfflineStore implements OfflineStore {
 		this.#downloads.clear();
 		this.#groups.clear();
 		this.#covers.clear();
+	}
+
+	async addOutboxEntry(entry: OutboxEntry): Promise<number> {
+		const id = this.#nextOutboxId++;
+		this.#outbox.set(id, { ...entry, id });
+		return id;
+	}
+
+	async listOutbox(account: string): Promise<StoredOutboxEntry[]> {
+		return [...this.#outbox.values()].filter((e) => e.account === account);
+	}
+
+	async deleteOutboxEntry(id: number): Promise<void> {
+		this.#outbox.delete(id);
 	}
 }

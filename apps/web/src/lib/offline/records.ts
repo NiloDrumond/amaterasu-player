@@ -42,3 +42,29 @@ export type DownloadGroupRecord = {
 };
 
 export type CoverRecord = { key: string; blob: Blob };
+
+/**
+ * A play that got no response, waiting in the Outbox to be replayed. It keeps
+ * the id and time of the live attempt, so a replay lands when the play happened
+ * and counts once even if the live attempt reached the server after all.
+ */
+export type ScrobbleOutboxEntry = {
+	kind: 'scrobble';
+	/**
+	 * The email of the account that made it, the only account that may send it.
+	 * The email is what identifies an account on the client: it is unique, it
+	 * never changes, and the cached profile has no other id.
+	 */
+	account: string;
+	trackId: string;
+	clientPlayId: string;
+	/** ISO 8601, the moment the scrobble threshold was crossed. */
+	playedAt: string;
+	contextAlbumId: string | null;
+	contextPlaylistId: string | null;
+};
+
+export type OutboxEntry = ScrobbleOutboxEntry;
+
+/** An entry as stored, with the id that orders it: a later entry has a higher one. */
+export type StoredOutboxEntry = OutboxEntry & { id: number };
