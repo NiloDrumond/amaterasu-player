@@ -205,20 +205,17 @@ describe('Outbox', () => {
 			},
 		);
 
-		it.each([401, 500, 502, 503, null])(
-			'keeps an entry answered %s and stops',
-			async (status) => {
-				const { store, scrobble, outbox } = await seeded([entry('a'), entry('b')]);
-				scrobble.mockResolvedValueOnce(status);
-				outbox.setAccount(ANA);
+		it.each([401, 500, 502, 503, null])('keeps an entry answered %s and stops', async (status) => {
+			const { store, scrobble, outbox } = await seeded([entry('a'), entry('b')]);
+			scrobble.mockResolvedValueOnce(status);
+			outbox.setAccount(ANA);
 
-				await outbox.replay();
+			await outbox.replay();
 
-				expect(sentTracks(scrobble)).toEqual(['a']);
-				const left = await store.listOutbox(ANA);
-				expect(left.map((e) => e.trackId)).toEqual(['a', 'b']);
-			},
-		);
+			expect(sentTracks(scrobble)).toEqual(['a']);
+			const left = await store.listOutbox(ANA);
+			expect(left.map((e) => e.trackId)).toEqual(['a', 'b']);
+		});
 
 		it('sends only the current account’s entries and leaves the rest on the device', async () => {
 			const { store, scrobble, outbox } = await seeded([
@@ -276,10 +273,7 @@ describe('Outbox', () => {
 	});
 
 	describe('triggers', () => {
-		async function started(
-			entries: OutboxEntry[],
-			options?: Parameters<typeof setup>[0],
-		) {
+		async function started(entries: OutboxEntry[], options?: Parameters<typeof setup>[0]) {
 			const context = setup(options);
 			for (const e of entries) await context.store.addOutboxEntry(e);
 			// Every send fails until a test says otherwise, so entries stay waiting.
