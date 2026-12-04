@@ -24,6 +24,8 @@ export interface FavoriteAnswer {
 export interface FavoriteOverrides {
 	set(trackId: string, favorite: boolean): void;
 	clear(trackId: string): void;
+	/** Forgets every override, such as another account's. */
+	clearAll(): void;
 }
 
 export interface OutboxOptions {
@@ -109,6 +111,9 @@ export class Outbox {
 	setAccount(account: string | null): void {
 		if (account === this.#account) return;
 		this.#account = account;
+		// Overrides outlive a sign-out without a reload, and the next account's
+		// hearts must not show the last one's changes.
+		this.#options.overrides.clearAll();
 		this.#setWaiting(false);
 		void this.replay();
 	}

@@ -17,7 +17,11 @@
 	import { favoriteTrack, scrobbleTrack, unfavoriteTrack } from '$lib/services/track-service';
 	import { usePlayerShortcuts } from '$lib/shortcuts/player-shortcuts.svelte';
 	import { createConnectivitySource } from '$lib/state/connectivity.svelte';
-	import { clearFavoriteOverride, setFavoriteOverride } from '$lib/state/favorites.svelte';
+	import {
+		clearAllFavoriteOverrides,
+		clearFavoriteOverride,
+		setFavoriteOverride,
+	} from '$lib/state/favorites.svelte';
 	import { Outbox, setOutbox } from '$lib/state/outbox';
 	import { getVolume, initUserPreferences, setVolume } from '$lib/state/user-preferences.svelte';
 	import { setPageHeading } from '$lib/state/page-heading.svelte';
@@ -43,7 +47,11 @@
 				: await unfavoriteTrack(fetch, trackId);
 			return { status, error };
 		},
-		overrides: { set: setFavoriteOverride, clear: clearFavoriteOverride },
+		overrides: {
+			set: setFavoriteOverride,
+			clear: clearFavoriteOverride,
+			clearAll: clearAllFavoriteOverrides,
+		},
 		log: (message, context) => logger.warn(message, context),
 		now: () => new Date(),
 		newId: () => uuidV4(),

@@ -28,3 +28,7 @@ export function setFavoriteOverride(id: string, value: boolean) {
 export function clearFavoriteOverride(id: string) {
 	overrides.delete(id);
 }
+
+export function clearAllFavoriteOverrides() {
+	overrides.clear();
+}

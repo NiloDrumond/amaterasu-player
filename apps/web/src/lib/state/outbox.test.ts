@@ -93,6 +93,7 @@ function setup({ online = true, visible = true } = {}) {
 		overrides: {
 			set: (trackId, value) => overrides.set(trackId, value),
 			clear: (trackId) => overrides.delete(trackId),
+			clearAll: () => overrides.clear(),
 		},
 		log,
 		now: () => new Date('2026-12-04T09:30:00.000Z'),
@@ -393,6 +394,20 @@ describe('Outbox', () => {
 
 			expect(Object.fromEntries(overrides)).toEqual({ mine: true, unloved: false });
 		});
+
+		it.each([BO, null])(
+			'forgets the previous account’s hearts when the account becomes %s',
+			async (next) => {
+				const { overrides, outbox } = await seeded([favoriteEntry('theirs', true, BO)]);
+				outbox.setAccount(ANA);
+				await outbox.favorite('mine', true);
+
+				outbox.setAccount(next);
+				await settle();
+
+				expect(Object.fromEntries(overrides)).toEqual(next === BO ? { theirs: true } : {});
+			},
+		);
 
 		it('sends nothing without an account', async () => {
 			const { scrobble, outbox } = await seeded([entry('a')]);
