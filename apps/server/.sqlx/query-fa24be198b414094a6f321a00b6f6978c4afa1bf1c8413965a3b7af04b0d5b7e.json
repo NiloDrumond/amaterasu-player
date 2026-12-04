@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            WITH track AS (\n                SELECT id FROM tracks WHERE id = $2\n            ),\n            inserted AS (\n                INSERT INTO track_favorites (user_id, track_id)\n                SELECT $1, track.id FROM track\n                ON CONFLICT (user_id, track_id) DO NOTHING\n                RETURNING 1\n            )\n            SELECT\n                EXISTS (SELECT 1 FROM track) AS \"track_exists!\",\n                EXISTS (SELECT 1 FROM inserted) AS \"inserted!\"\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "track_exists!",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 1,
+        "name": "inserted!",
+        "type_info": "Bool"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "fa24be198b414094a6f321a00b6f6978c4afa1bf1c8413965a3b7af04b0d5b7e"
+}

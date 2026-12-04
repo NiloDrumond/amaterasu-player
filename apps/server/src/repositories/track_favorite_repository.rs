@@ -1,30 +1,43 @@
 use sqlx::PgExecutor;
 use uuid::Uuid;
 
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 
 pub struct TrackFavoriteRepository;
 
 impl TrackFavoriteRepository {
     /// Marks a track as favorited by the user. Idempotent: a second call is a
-    /// no-op. Returns true if a new row was inserted.
+    /// no-op. Returns true if a new row was inserted. A track that no longer
+    /// exists is `NotFound`.
     pub async fn favorite(
         executor: impl PgExecutor<'_>,
         user_id: Uuid,
         track_id: Uuid,
     ) -> AppResult<bool> {
-        let result = sqlx::query!(
+        let row = sqlx::query!(
             r#"
-            INSERT INTO track_favorites (user_id, track_id)
-            VALUES ($1, $2)
-            ON CONFLICT (user_id, track_id) DO NOTHING
+            WITH track AS (
+                SELECT id FROM tracks WHERE id = $2
+            ),
+            inserted AS (
+                INSERT INTO track_favorites (user_id, track_id)
+                SELECT $1, track.id FROM track
+                ON CONFLICT (user_id, track_id) DO NOTHING
+                RETURNING 1
+            )
+            SELECT
+                EXISTS (SELECT 1 FROM track) AS "track_exists!",
+                EXISTS (SELECT 1 FROM inserted) AS "inserted!"
             "#,
             user_id,
             track_id,
         )
-        .execute(executor)
+        .fetch_one(executor)
         .await?;
-        Ok(result.rows_affected() > 0)
+        if !row.track_exists {
+            return Err(AppError::NotFound);
+        }
+        Ok(row.inserted)
     }
 
     /// Removes a track from the user's favorites. Returns true if a row was
