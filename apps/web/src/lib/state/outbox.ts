@@ -168,39 +168,44 @@ export class Outbox {
 			if (await this.#queueFavorite(account, trackId, favorite)) return null;
 		} else if (error === null) {
 			// Sent, so a change still waiting for this track is out of date.
-			if (account !== null) await this.#replaceFavorite(account, trackId, null);
+			if (account !== null) await this.#dropFavorite(account, trackId);
 			return null;
 		}
 		overrides.clear(trackId);
 		return error;
 	}
 
-	/** Queues a favourite change in place of any waiting for the same track. */
+	/**
+	 * Queues a favourite change in place of any waiting for the same track.
+	 * Answers whether the store took it.
+	 */
 	async #queueFavorite(account: string, trackId: string, favorite: boolean): Promise<boolean> {
-		if (!(await this.#replaceFavorite(account, trackId, favorite))) return false;
-		if (account === this.#account) this.#setWaiting(true);
-		return true;
+		const stored = await this.#storing(trackId, async () => {
+			await this.#deleteFavorites(account, trackId);
+			await this.#options.store.addOutboxEntry({ kind: 'favorite', account, trackId, favorite });
+		});
+		if (stored && account === this.#account) this.#setWaiting(true);
+		return stored;
 	}
 
-	/**
-	 * Deletes the account's waiting changes for a track, then queues `favorite`
-	 * unless it is null. Answers whether the store took it.
-	 */
-	async #replaceFavorite(
-		account: string,
-		trackId: string,
-		favorite: boolean | null,
-	): Promise<boolean> {
+	/** Drops the account's waiting change for a track, now out of date. */
+	async #dropFavorite(account: string, trackId: string): Promise<void> {
+		await this.#storing(trackId, () => this.#deleteFavorites(account, trackId));
+	}
+
+	async #deleteFavorites(account: string, trackId: string): Promise<void> {
 		const { store } = this.#options;
+		for (const entry of await store.listOutbox(account)) {
+			if (entry.kind === 'favorite' && entry.trackId === trackId) {
+				await store.deleteOutboxEntry(entry.id);
+			}
+		}
+	}
+
+	/** Runs a store write, logging a failure. Answers whether it succeeded. */
+	async #storing(trackId: string, write: () => Promise<void>): Promise<boolean> {
 		try {
-			for (const entry of await store.listOutbox(account)) {
-				if (entry.kind === 'favorite' && entry.trackId === trackId) {
-					await store.deleteOutboxEntry(entry.id);
-				}
-			}
-			if (favorite !== null) {
-				await store.addOutboxEntry({ kind: 'favorite', account, trackId, favorite });
-			}
+			await write();
 			return true;
 		} catch (error) {
 			this.#options.log('Outbox entry could not be stored', { trackId, error: String(error) });
@@ -251,9 +256,9 @@ export class Outbox {
 					continue;
 				}
 				const status = await this.#send(entry);
-				const answer = classify(status);
-				if (answer === 'keep') break;
-				if (answer === 'reject') {
+				const outcome = replayOutcome(status);
+				if (outcome === 'keep') break;
+				if (outcome === 'drop') {
 					this.#options.log('Outbox entry rejected, dropped', {
 						kind: entry.kind,
 						trackId: entry.trackId,
@@ -309,15 +314,21 @@ export class Outbox {
 }
 
 /**
- * What a replay does with an answer. A 401 is kept for the account to sign in
- * again, and a 5xx or no answer for a server that is not back yet; either way
- * the entries behind it would get the same answer, so the replay stops. Any
- * other 4xx can never succeed, so it is dropped rather than block the rest.
+ * What a replay does with an entry, given the answer to it. A 401 is kept for
+ * the account to sign in again, and a 5xx or no answer for a server that is not
+ * back yet; either way the entries behind it would get the same answer, so the
+ * replay stops. Any other 4xx can never succeed, so it is dropped rather than
+ * block the rest.
+ *
+ * The spec leaves a 1xx or 3xx unspecified. Neither reaches here in practice
+ * (fetch follows redirects and hides 1xx), so they are kept, which is the safe
+ * choice: an entry is never lost to an answer nobody planned for.
  */
-function classify(status: number | null): 'sent' | 'reject' | 'keep' {
+function replayOutcome(status: number | null): 'sent' | 'drop' | 'keep' {
 	if (status === null || status === 401) return 'keep';
 	if (status >= 200 && status < 300) return 'sent';
-	if (status >= 400 && status < 500) return 'reject';
+	if (status >= 400 && status < 500) return 'drop';
+	// 1xx, 3xx and 5xx.
 	return 'keep';
 }
 
