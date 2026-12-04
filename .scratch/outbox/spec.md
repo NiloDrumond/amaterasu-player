@@ -63,8 +63,8 @@ Terms follow `GLOSSARY.md`: Outbox. The client id is explained in `docs/adr/0001
 
 ### What enters the Outbox
 
-- A mutation is queued only when it gets no response, meaning `status === null`. That is the app's only offline signal, as `navigator.onLine` reports true on a LAN with the server down.
-- A live failure with any other status behaves as it does today.
+- A mutation is queued only when it gets no response. That is `status === null`, or a gateway error (502, 503 or 504), which is a proxy in front of the server saying it cannot reach it. The image runs nginx in front of the server and many installs add their own reverse proxy, so a server that is down or restarting often answers 502 rather than dropping the connection. This is the same reading as the auth guard's, through `isGatewayFailure`. `navigator.onLine` is not a signal, as it reports true on a LAN with the server down.
+- A live failure with any other status, including a plain 500, behaves as it does today.
 
 ### Scrobbles
 
@@ -89,7 +89,7 @@ Replay takes the current account's entries, oldest first.
 | 2xx | Drop the entry, carry on |
 | 401 | Keep the entry, stop this replay |
 | Any other 4xx | Drop the entry, carry on |
-| 5xx or no response | Keep the entry, stop this replay |
+| 5xx (gateway errors included) or no response | Keep the entry, stop this replay |
 
 - Entries for another account stay on the device until that account signs in. An entry too old by then answers 400 and is dropped.
 - A dropped entry is logged through the existing client logger rather than shown.
@@ -100,7 +100,7 @@ A good test exercises external behaviour through a public interface, with expect
 
 - **`playedAt` validation (server, unit).** The boundaries at 5 minutes ahead and 90 days behind, and absent. Prior art: the unit tests beside the server's modules.
 - **Replay (web, unit).** Each trigger, nothing when empty, one replay at a time, hidden tab not ticking, each row of the answer table, oldest first, and another account's entries left alone. Prior art: `session-recheck.test.ts`.
-- **Queueing (web, unit).** Queued on null only, a live scrobble sending no `playedAt`, a replay sending both, and the same id on both.
+- **Queueing (web, unit).** Queued on null or a gateway error only, a 500 not queued, a live scrobble sending no `playedAt`, a replay sending both, and the same id on both.
 - **Favourites (web, unit).** The last action wins, overrides are seeded on start, and a dropped entry clears its override.
 
 The repo has no DB-backed handler tests, and this spec does not add any. The insert conflict, the 404s and the missing-context case are checked against a real server during the browser walkthrough, recorded in `docs/outbox-checklist.md`, with a real outage, including a lost response.
@@ -110,7 +110,7 @@ The repo has no DB-backed handler tests, and this spec does not add any. The ins
 - Queueing playlist mutations. They stay rejected offline.
 - Queueing anything other than plays and favourite changes.
 - An interface for pending entries.
-- Queueing a live failure that got a response, such as a 5xx.
+- Queueing a live failure that got a response from the server, such as a 500. A gateway error counts as no response, not as a response.
 - The Downloads view. See `.scratch/downloads-view/spec.md`.
 - Bulk replay endpoints. Entries go one at a time.
 
