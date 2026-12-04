@@ -64,7 +64,20 @@ export type ScrobbleOutboxEntry = {
 	contextPlaylistId: string | null;
 };
 
-export type OutboxEntry = ScrobbleOutboxEntry;
+/**
+ * A favourite change that got no response. An account holds at most one per
+ * track: a later change replaces it, so only the last action is sent.
+ */
+export type FavoriteOutboxEntry = {
+	kind: 'favorite';
+	/** The email of the account that made it, as on a scrobble entry. */
+	account: string;
+	trackId: string;
+	/** True to favourite the track, false to unfavourite it. */
+	favorite: boolean;
+};
+
+export type OutboxEntry = ScrobbleOutboxEntry | FavoriteOutboxEntry;
 
 /** An entry as stored, with the id that orders it: a later entry has a higher one. */
 export type StoredOutboxEntry = OutboxEntry & { id: number };

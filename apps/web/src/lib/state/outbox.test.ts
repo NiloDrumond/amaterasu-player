@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ScrobbleParams } from '$lib/bindings/request/track/scrobble-params';
 import { MemoryOfflineStore } from '$lib/offline/memory-offline-store';
-import type { OutboxEntry } from '$lib/offline/records';
+import type { OutboxEntry, ScrobbleOutboxEntry } from '$lib/offline/records';
 import type { ConnectivitySource } from './connectivity.svelte';
-import { Outbox } from './outbox';
+import { Outbox, type FavoriteAnswer } from './outbox';
 import { intervalTimer, type VisibilitySource } from './session-recheck';
 
 const ANA = 'ana@example.com';
@@ -47,7 +47,7 @@ function fakeVisibility(initial: boolean) {
 	};
 }
 
-function entry(trackId: string, overrides: Partial<OutboxEntry> = {}): OutboxEntry {
+function entry(trackId: string, overrides: Partial<ScrobbleOutboxEntry> = {}): OutboxEntry {
 	return {
 		kind: 'scrobble',
 		account: ANA,
@@ -60,6 +60,10 @@ function entry(trackId: string, overrides: Partial<OutboxEntry> = {}): OutboxEnt
 	};
 }
 
+function favoriteEntry(trackId: string, favorite: boolean, account: string = ANA): OutboxEntry {
+	return { kind: 'favorite', account, trackId, favorite };
+}
+
 /** Lets settled sends and store calls run under fake timers. */
 const settle = () => vi.advanceTimersByTimeAsync(0);
 
@@ -70,6 +74,13 @@ function setup({ online = true, visible = true } = {}) {
 	const scrobble = vi.fn(
 		async (_trackId: string, _params: ScrobbleParams): Promise<number | null> => 204,
 	);
+	const favorite = vi.fn(
+		async (_trackId: string, _favorite: boolean): Promise<FavoriteAnswer> => ({
+			status: 204,
+			error: null,
+		}),
+	);
+	const overrides = new Map<string, boolean>();
 	const log = vi.fn();
 	let ids = 0;
 	const outbox = new Outbox({
@@ -78,11 +89,16 @@ function setup({ online = true, visible = true } = {}) {
 		timer: intervalTimer,
 		store,
 		scrobble,
+		favorite,
+		overrides: {
+			set: (trackId, value) => overrides.set(trackId, value),
+			clear: (trackId) => overrides.delete(trackId),
+		},
 		log,
 		now: () => new Date('2026-12-04T09:30:00.000Z'),
 		newId: () => `id-${++ids}`,
 	});
-	return { connectivity, visibility, store, scrobble, log, outbox };
+	return { connectivity, visibility, store, scrobble, favorite, overrides, log, outbox };
 }
 
 /** Which tracks were sent, in order. */
@@ -161,6 +177,78 @@ describe('Outbox', () => {
 		});
 	});
 
+	describe('a favourite change', () => {
+		it('keeps the heart, shows no error and is queued when it gets no response', async () => {
+			const { store, favorite, overrides, outbox } = setup();
+			outbox.setAccount(ANA);
+			favorite.mockResolvedValueOnce({ status: null, error: 'Network error' });
+
+			const error = await outbox.favorite('t1', true);
+
+			expect(error).toBeNull();
+			expect(overrides.get('t1')).toBe(true);
+			expect(await store.listOutbox(ANA)).toEqual([
+				{ id: expect.any(Number), kind: 'favorite', account: ANA, trackId: 't1', favorite: true },
+			]);
+		});
+
+		it.each([400, 404, 500])(
+			'reverts, answers the error and queues nothing when answered %s',
+			async (status) => {
+				const { store, favorite, overrides, outbox } = setup();
+				outbox.setAccount(ANA);
+				favorite.mockResolvedValueOnce({ status, error: 'Nope' });
+
+				const error = await outbox.favorite('t1', true);
+
+				expect(error).toBe('Nope');
+				expect(overrides.has('t1')).toBe(false);
+				expect(await store.listOutbox(ANA)).toEqual([]);
+			},
+		);
+
+		it('keeps the heart and answers no error when sent', async () => {
+			const { overrides, favorite, outbox } = setup();
+			outbox.setAccount(ANA);
+
+			const error = await outbox.favorite('t1', false);
+
+			expect(error).toBeNull();
+			expect(favorite).toHaveBeenCalledWith('t1', false);
+			expect(overrides.get('t1')).toBe(false);
+		});
+
+		it('leaves one entry, the last action, when toggled repeatedly', async () => {
+			const { store, favorite, outbox } = setup();
+			outbox.setAccount(ANA);
+			favorite.mockResolvedValue({ status: null, error: 'Network error' });
+
+			await outbox.favorite('t1', true);
+			await outbox.favorite('t1', false);
+			await outbox.favorite('t1', true);
+			await outbox.favorite('t2', true);
+			await outbox.favorite('t1', false);
+
+			const left = await store.listOutbox(ANA);
+			expect(left.map((e) => e.kind === 'favorite' && [e.trackId, e.favorite])).toEqual([
+				['t2', true],
+				['t1', false],
+			]);
+		});
+
+		it('drops a waiting change once a later one is sent', async () => {
+			const { store, favorite, overrides, outbox } = setup();
+			outbox.setAccount(ANA);
+			favorite.mockResolvedValueOnce({ status: null, error: 'Network error' });
+			await outbox.favorite('t1', true);
+
+			await outbox.favorite('t1', false);
+
+			expect(await store.listOutbox(ANA)).toEqual([]);
+			expect(overrides.get('t1')).toBe(false);
+		});
+	});
+
 	describe('replay', () => {
 		/** Queues entries straight into the store, as a past session left them. */
 		async function seeded(entries: OutboxEntry[], options?: Parameters<typeof setup>[0]) {
@@ -229,6 +317,81 @@ describe('Outbox', () => {
 			expect(sentTracks(scrobble)).toEqual(['mine']);
 			const theirs = await store.listOutbox(BO);
 			expect(theirs.map((e) => e.trackId)).toEqual(['theirs']);
+		});
+
+		it('sends a favourite change in order with the plays', async () => {
+			const { scrobble, favorite, outbox } = await seeded([
+				entry('a'),
+				favoriteEntry('f', false),
+				entry('b'),
+			]);
+			const order: string[] = [];
+			scrobble.mockImplementation(async (trackId) => (order.push(trackId), 204));
+			favorite.mockImplementation(
+				async (trackId) => (order.push(trackId), { status: 204, error: null }),
+			);
+			outbox.setAccount(ANA);
+
+			await outbox.replay();
+
+			expect(order).toEqual(['a', 'f', 'b']);
+			expect(favorite).toHaveBeenCalledWith('f', false);
+		});
+
+		it('keeps a favourite change that gets no response', async () => {
+			const { store, favorite, overrides, outbox } = await seeded([favoriteEntry('f', true)]);
+			favorite.mockResolvedValueOnce({ status: null, error: 'Network error' });
+			outbox.setAccount(ANA);
+
+			await outbox.replay();
+
+			expect(await store.listOutbox(ANA)).toHaveLength(1);
+			expect(overrides.get('f')).toBe(true);
+		});
+
+		it('keeps the heart of a favourite change once sent', async () => {
+			const { store, overrides, outbox } = await seeded([favoriteEntry('f', true)]);
+			outbox.setAccount(ANA);
+
+			await outbox.replay();
+
+			expect(await store.listOutbox(ANA)).toEqual([]);
+			expect(overrides.get('f')).toBe(true);
+		});
+
+		it('clears the override of a dropped favourite change', async () => {
+			const { store, favorite, overrides, log, outbox } = await seeded([
+				favoriteEntry('gone', true),
+				favoriteEntry('kept', false),
+			]);
+			favorite.mockResolvedValueOnce({ status: 404, error: 'Not found' });
+			outbox.setAccount(ANA);
+
+			await outbox.replay();
+
+			expect(await store.listOutbox(ANA)).toEqual([]);
+			expect(overrides.has('gone')).toBe(false);
+			expect(overrides.get('kept')).toBe(false);
+			expect(log.mock.calls[0][1]).toMatchObject({
+				kind: 'favorite',
+				trackId: 'gone',
+				status: 404,
+			});
+		});
+
+		it('seeds the favourite overrides on start, for the current account only', async () => {
+			const { favorite, overrides, outbox } = await seeded([
+				favoriteEntry('mine', true),
+				favoriteEntry('unloved', false),
+				entry('played'),
+				favoriteEntry('theirs', true, BO),
+			]);
+			favorite.mockResolvedValue({ status: null, error: 'Network error' });
+
+			outbox.setAccount(ANA);
+			await settle();
+
+			expect(Object.fromEntries(overrides)).toEqual({ mine: true, unloved: false });
 		});
 
 		it('sends nothing without an account', async () => {

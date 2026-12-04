@@ -1,5 +1,7 @@
 import type { ScrobbleParams } from '$lib/bindings/request/track/scrobble-params';
+import { getContext, setContext } from 'svelte';
 import type { OfflineStore } from '$lib/offline/offline-store';
+import type { StoredOutboxEntry } from '$lib/offline/records';
 import type { ConnectivitySource } from './connectivity.svelte';
 import type { Timer, VisibilitySource } from './session-recheck';
 
@@ -10,6 +12,20 @@ export interface Play {
 	contextPlaylistId: string | null;
 }
 
+/** How a favourite change was answered. */
+export interface FavoriteAnswer {
+	/** Null if it never answered. */
+	status: number | null;
+	/** The message to show, null on success. */
+	error: string | null;
+}
+
+/** The favourite overrides shared by every heart on the page. */
+export interface FavoriteOverrides {
+	set(trackId: string, favorite: boolean): void;
+	clear(trackId: string): void;
+}
+
 export interface OutboxOptions {
 	connectivity: ConnectivitySource;
 	visibility: VisibilitySource;
@@ -17,6 +33,9 @@ export interface OutboxOptions {
 	store: Pick<OfflineStore, 'addOutboxEntry' | 'listOutbox' | 'deleteOutboxEntry'>;
 	/** Sends a scrobble. Answers its status, null if it never answered. */
 	scrobble: (trackId: string, params: ScrobbleParams) => Promise<number | null>;
+	/** Favourites a track, or unfavourites it when `favorite` is false. */
+	favorite: (trackId: string, favorite: boolean) => Promise<FavoriteAnswer>;
+	overrides: FavoriteOverrides;
 	log: (message: string, context: Record<string, unknown>) => void;
 	now: () => Date;
 	/** A new UUID for a play. */
@@ -26,9 +45,9 @@ export interface OutboxOptions {
 const REPLAY_INTERVAL_MS = 30_000;
 
 /**
- * Keeps the plays that got no response and sends them once the server can be
- * reached. Each entry belongs to the account that made it, and only that
- * account's session sends it.
+ * Keeps the plays and favourite changes that got no response and sends them
+ * once the server can be reached. Each entry belongs to the account that made
+ * it, and only that account's session sends it.
  *
  * Shaped like `SessionRecheck` but separate from it: that one runs only while
  * the session is stale, and a server that goes down mid-session never makes it
@@ -128,6 +147,60 @@ export class Outbox {
 	}
 
 	/**
+	 * Favourites or unfavourites a track, showing the change straight away. A
+	 * change with no response keeps it and waits in the Outbox. Answers the
+	 * error to show, null when there is none.
+	 */
+	async favorite(trackId: string, favorite: boolean): Promise<string | null> {
+		const { overrides } = this.#options;
+		const account = this.#account;
+		overrides.set(trackId, favorite);
+		const { status, error } = await this.#options.favorite(trackId, favorite);
+		if (status === null && account !== null) {
+			if (await this.#queueFavorite(account, trackId, favorite)) return null;
+		} else if (error === null) {
+			// Sent, so a change still waiting for this track is out of date.
+			if (account !== null) await this.#replaceFavorite(account, trackId, null);
+			return null;
+		}
+		overrides.clear(trackId);
+		return error;
+	}
+
+	/** Queues a favourite change in place of any waiting for the same track. */
+	async #queueFavorite(account: string, trackId: string, favorite: boolean): Promise<boolean> {
+		if (!(await this.#replaceFavorite(account, trackId, favorite))) return false;
+		if (account === this.#account) this.#setWaiting(true);
+		return true;
+	}
+
+	/**
+	 * Deletes the account's waiting changes for a track, then queues `favorite`
+	 * unless it is null. Answers whether the store took it.
+	 */
+	async #replaceFavorite(
+		account: string,
+		trackId: string,
+		favorite: boolean | null,
+	): Promise<boolean> {
+		const { store } = this.#options;
+		try {
+			for (const entry of await store.listOutbox(account)) {
+				if (entry.kind === 'favorite' && entry.trackId === trackId) {
+					await store.deleteOutboxEntry(entry.id);
+				}
+			}
+			if (favorite !== null) {
+				await store.addOutboxEntry({ kind: 'favorite', account, trackId, favorite });
+			}
+			return true;
+		} catch (error) {
+			this.#options.log('Outbox entry could not be stored', { trackId, error: String(error) });
+			return false;
+		}
+	}
+
+	/**
 	 * Sends the current account's entries, oldest first. Resolves when the
 	 * replay is done; during one, resolves with that one instead of starting
 	 * another.
@@ -151,24 +224,26 @@ export class Outbox {
 		if (account === null) return;
 		const { store } = this.#options;
 		try {
-			for (const entry of await store.listOutbox(account)) {
+			const entries = await store.listOutbox(account);
+			// Overrides live in memory, and a snapshot's `favorite` goes stale, so a
+			// launch shows the waiting changes again.
+			for (const entry of entries) {
+				if (entry.kind === 'favorite') this.#options.overrides.set(entry.trackId, entry.favorite);
+			}
+			for (const entry of entries) {
 				// An entry is sent only by its own account's session.
 				if (this.#account !== account) break;
-				const { trackId, clientPlayId, playedAt, contextAlbumId, contextPlaylistId } = entry;
-				const status = await this.#options.scrobble(trackId, {
-					contextAlbumId,
-					contextPlaylistId,
-					clientPlayId,
-					playedAt,
-				});
+				const status = await this.#send(entry);
 				const answer = classify(status);
 				if (answer === 'keep') break;
 				if (answer === 'reject') {
 					this.#options.log('Outbox entry rejected, dropped', {
 						kind: entry.kind,
-						trackId,
+						trackId: entry.trackId,
 						status,
 					});
+					// The server will never take it, so its heart goes back to the server's.
+					if (entry.kind === 'favorite') this.#options.overrides.clear(entry.trackId);
 				}
 				await store.deleteOutboxEntry(entry.id);
 			}
@@ -180,6 +255,20 @@ export class Outbox {
 			// the next trigger.
 			this.#options.log('Outbox replay failed', { error: String(error) });
 		}
+	}
+
+	/** Sends an entry as a replay. Answers its status, null if it never answered. */
+	async #send(entry: StoredOutboxEntry): Promise<number | null> {
+		if (entry.kind === 'favorite') {
+			return (await this.#options.favorite(entry.trackId, entry.favorite)).status;
+		}
+		const { trackId, clientPlayId, playedAt, contextAlbumId, contextPlaylistId } = entry;
+		return this.#options.scrobble(trackId, {
+			contextAlbumId,
+			contextPlaylistId,
+			clientPlayId,
+			playedAt,
+		});
 	}
 
 	#setWaiting(waiting: boolean): void {
@@ -209,4 +298,15 @@ function classify(status: number | null): 'sent' | 'reject' | 'keep' {
 	if (status >= 200 && status < 300) return 'sent';
 	if (status >= 400 && status < 500) return 'reject';
 	return 'keep';
+}
+
+const KEY = Symbol('outbox');
+
+export function setOutbox(outbox: Outbox): void {
+	setContext(KEY, outbox);
+}
+
+/** Undefined outside the protected shell, such as under the root error boundary. */
+export function getOutbox(): Outbox | undefined {
+	return getContext<Outbox | undefined>(KEY);
 }
