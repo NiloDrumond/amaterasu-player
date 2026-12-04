@@ -2,6 +2,7 @@ import type { ScrobbleParams } from '$lib/bindings/request/track/scrobble-params
 import { getContext, setContext } from 'svelte';
 import type { OfflineStore } from '$lib/offline/offline-store';
 import type { StoredOutboxEntry } from '$lib/offline/records';
+import { isServerUnreachable } from '$lib/utils/gateway-failure';
 import type { ConnectivitySource } from './connectivity.svelte';
 import { listenForTriggers, type Timer, type VisibilitySource } from './triggers';
 
@@ -115,8 +116,9 @@ export class Outbox {
 
 	/**
 	 * Sends a play live, with its client id and no `playedAt`, so the server's
-	 * clock stamps it. Queues it only when it gets no response: any answer at
-	 * all means the server is there, and a failure is handled as it always was.
+	 * clock stamps it. Queues it only when it gets no response, or a gateway
+	 * error that says the server behind the proxy is down: any answer from the
+	 * server itself means it is there, and a failure is handled as it always was.
 	 */
 	async scrobble(play: Play): Promise<void> {
 		const { trackId, contextAlbumId, contextPlaylistId } = play;
@@ -128,7 +130,7 @@ export class Outbox {
 			contextPlaylistId,
 			clientPlayId,
 		});
-		if (status !== null || account === null) return;
+		if (!isServerUnreachable(status) || account === null) return;
 		try {
 			await this.#options.store.addOutboxEntry({
 				kind: 'scrobble',
@@ -148,15 +150,15 @@ export class Outbox {
 
 	/**
 	 * Favourites or unfavourites a track, showing the change straight away. A
-	 * change with no response keeps it and waits in the Outbox. Answers the
-	 * error to show, null when there is none.
+	 * change with no response, or a gateway error, keeps it and waits in the
+	 * Outbox. Answers the error to show, null when there is none.
 	 */
 	async favorite(trackId: string, favorite: boolean): Promise<string | null> {
 		const { overrides } = this.#options;
 		const account = this.#account;
 		overrides.set(trackId, favorite);
 		const { status, error } = await this.#options.favorite(trackId, favorite);
-		if (status === null && account !== null) {
+		if (isServerUnreachable(status) && account !== null) {
 			if (await this.#queueFavorite(account, trackId, favorite)) return null;
 		} else if (error === null) {
 			// Sent, so a change still waiting for this track is out of date.

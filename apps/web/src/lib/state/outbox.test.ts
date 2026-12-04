@@ -129,28 +129,35 @@ describe('Outbox', () => {
 			});
 		});
 
-		it('is queued for the account, with its id and time, when it gets no response', async () => {
-			const { store, scrobble, outbox } = setup();
-			outbox.setAccount(ANA);
-			scrobble.mockResolvedValueOnce(null);
+		it.each([null, 502, 503, 504])(
+			'is queued for the account, with its id and time, when answered %s (no response)',
+			async (status) => {
+				const { store, scrobble, outbox } = setup();
+				outbox.setAccount(ANA);
+				scrobble.mockResolvedValueOnce(status);
 
-			await outbox.scrobble({ trackId: 't1', contextAlbumId: 'album-1', contextPlaylistId: null });
-
-			expect(await store.listOutbox(ANA)).toEqual([
-				{
-					id: expect.any(Number),
-					kind: 'scrobble',
-					account: ANA,
+				await outbox.scrobble({
 					trackId: 't1',
-					clientPlayId: 'id-1',
-					playedAt: '2026-12-04T09:30:00.000Z',
 					contextAlbumId: 'album-1',
 					contextPlaylistId: null,
-				},
-			]);
-		});
+				});
 
-		it.each([204, 400, 401, 404, 500, 503])('is not queued when answered %s', async (status) => {
+				expect(await store.listOutbox(ANA)).toEqual([
+					{
+						id: expect.any(Number),
+						kind: 'scrobble',
+						account: ANA,
+						trackId: 't1',
+						clientPlayId: 'id-1',
+						playedAt: '2026-12-04T09:30:00.000Z',
+						contextAlbumId: 'album-1',
+						contextPlaylistId: null,
+					},
+				]);
+			},
+		);
+
+		it.each([204, 400, 401, 404, 500])('is not queued when answered %s', async (status) => {
 			const { store, scrobble, outbox } = setup();
 			outbox.setAccount(ANA);
 			scrobble.mockResolvedValueOnce(status);
@@ -179,19 +186,27 @@ describe('Outbox', () => {
 	});
 
 	describe('a favourite change', () => {
-		it('keeps the heart, shows no error and is queued when it gets no response', async () => {
-			const { store, favorite, overrides, outbox } = setup();
-			outbox.setAccount(ANA);
-			favorite.mockResolvedValueOnce({ status: null, error: 'Network error' });
+		it.each([
+			[null, 'Network error'],
+			[502, 'Bad Gateway'],
+			[503, 'Service Unavailable'],
+			[504, 'Gateway Timeout'],
+		])(
+			'keeps the heart, shows no error and is queued when answered %s (no response)',
+			async (status, message) => {
+				const { store, favorite, overrides, outbox } = setup();
+				outbox.setAccount(ANA);
+				favorite.mockResolvedValueOnce({ status, error: message });
 
-			const error = await outbox.favorite('t1', true);
+				const error = await outbox.favorite('t1', true);
 
-			expect(error).toBeNull();
-			expect(overrides.get('t1')).toBe(true);
-			expect(await store.listOutbox(ANA)).toEqual([
-				{ id: expect.any(Number), kind: 'favorite', account: ANA, trackId: 't1', favorite: true },
-			]);
-		});
+				expect(error).toBeNull();
+				expect(overrides.get('t1')).toBe(true);
+				expect(await store.listOutbox(ANA)).toEqual([
+					{ id: expect.any(Number), kind: 'favorite', account: ANA, trackId: 't1', favorite: true },
+				]);
+			},
+		);
 
 		it.each([400, 404, 500])(
 			'reverts, answers the error and queues nothing when answered %s',
@@ -294,17 +309,20 @@ describe('Outbox', () => {
 			},
 		);
 
-		it.each([401, 500, 502, 503, null])('keeps an entry answered %s and stops', async (status) => {
-			const { store, scrobble, outbox } = await seeded([entry('a'), entry('b')]);
-			scrobble.mockResolvedValueOnce(status);
-			outbox.setAccount(ANA);
+		it.each([401, 500, 502, 503, 504, null])(
+			'keeps an entry answered %s and stops',
+			async (status) => {
+				const { store, scrobble, outbox } = await seeded([entry('a'), entry('b')]);
+				scrobble.mockResolvedValueOnce(status);
+				outbox.setAccount(ANA);
 
-			await outbox.replay();
+				await outbox.replay();
 
-			expect(sentTracks(scrobble)).toEqual(['a']);
-			const left = await store.listOutbox(ANA);
-			expect(left.map((e) => e.trackId)).toEqual(['a', 'b']);
-		});
+				expect(sentTracks(scrobble)).toEqual(['a']);
+				const left = await store.listOutbox(ANA);
+				expect(left.map((e) => e.trackId)).toEqual(['a', 'b']);
+			},
+		);
 
 		it('sends only the current account’s entries and leaves the rest on the device', async () => {
 			const { store, scrobble, outbox } = await seeded([
