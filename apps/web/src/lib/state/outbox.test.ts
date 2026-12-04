@@ -244,12 +244,190 @@ describe('Outbox', () => {
 
 		it('leaves entries alone when the account signs out', async () => {
 			const { store, scrobble, outbox } = await seeded([entry('a')]);
+			scrobble.mockResolvedValue(null);
+			outbox.setAccount(ANA);
+			await outbox.replay();
+
+			outbox.setAccount(null);
+			await outbox.replay();
+
+			expect(await store.listOutbox(ANA)).toHaveLength(1);
+		});
+
+		it('stops sending an account’s entries once another account takes over', async () => {
+			const { store, scrobble, outbox } = await seeded([
+				entry('a'),
+				entry('b'),
+				entry('c', { account: BO }),
+			]);
+			const answer = Promise.withResolvers<number | null>();
+			scrobble.mockReturnValueOnce(answer.promise);
 			outbox.setAccount(ANA);
 			await settle();
-			scrobble.mockClear();
-			outbox.setAccount(null);
 
-			await outbox.replay();
+			outbox.setAccount(BO);
+			answer.resolve(204);
+			await settle();
+
+			expect(sentTracks(scrobble)).toEqual(['a', 'c']);
+			const left = await store.listOutbox(ANA);
+			expect(left.map((e) => e.trackId)).toEqual(['b']);
+		});
+	});
+
+	describe('triggers', () => {
+		async function started(
+			entries: OutboxEntry[],
+			options?: Parameters<typeof setup>[0],
+		) {
+			const context = setup(options);
+			for (const e of entries) await context.store.addOutboxEntry(e);
+			// Every send fails until a test says otherwise, so entries stay waiting.
+			context.scrobble.mockResolvedValue(null);
+			const listOutbox = vi.spyOn(context.store, 'listOutbox');
+			const stop = context.outbox.start();
+			context.outbox.setAccount(ANA);
+			await settle();
+			return { ...context, listOutbox, stop };
+		}
+
+		it('replays on launch', async () => {
+			const { scrobble } = await started([entry('a')]);
+
+			expect(sentTracks(scrobble)).toEqual(['a']);
+		});
+
+		it('replays on a connectivity transition to online', async () => {
+			const { connectivity, scrobble } = await started([entry('a')], { online: false });
+			scrobble.mockClear();
+
+			connectivity.push(true);
+			await settle();
+
+			expect(sentTracks(scrobble)).toEqual(['a']);
+		});
+
+		it('does not replay when connectivity repeats online', async () => {
+			const { connectivity, scrobble } = await started([entry('a')], { online: true });
+			scrobble.mockClear();
+
+			connectivity.push(true);
+			await settle();
+
+			expect(scrobble).not.toHaveBeenCalled();
+		});
+
+		it('replays when the tab becomes visible', async () => {
+			const { visibility, scrobble } = await started([entry('a')], { visible: false });
+			scrobble.mockClear();
+
+			visibility.push(true);
+			await settle();
+
+			expect(sentTracks(scrobble)).toEqual(['a']);
+		});
+
+		it('replays every 30 seconds while entries wait', async () => {
+			const { scrobble } = await started([entry('a')]);
+			scrobble.mockClear();
+
+			await vi.advanceTimersByTimeAsync(29_999);
+			expect(scrobble).not.toHaveBeenCalled();
+			await vi.advanceTimersByTimeAsync(1);
+			expect(scrobble).toHaveBeenCalledOnce();
+			await vi.advanceTimersByTimeAsync(30_000);
+			expect(scrobble).toHaveBeenCalledTimes(2);
+		});
+
+		it('does not tick while the tab is hidden', async () => {
+			const { visibility, scrobble } = await started([entry('a')]);
+			scrobble.mockClear();
+
+			visibility.push(false);
+			await vi.advanceTimersByTimeAsync(120_000);
+
+			expect(scrobble).not.toHaveBeenCalled();
+		});
+
+		it('does not tick when it starts in a hidden tab', async () => {
+			const { scrobble } = await started([entry('a')], { visible: false });
+			scrobble.mockClear();
+
+			await vi.advanceTimersByTimeAsync(120_000);
+
+			expect(scrobble).not.toHaveBeenCalled();
+		});
+
+		it('does nothing on any trigger with no entries for this account', async () => {
+			const { connectivity, visibility, listOutbox } = await started(
+				[entry('theirs', { account: BO })],
+				{ online: false },
+			);
+			listOutbox.mockClear();
+
+			connectivity.push(true);
+			visibility.push(false);
+			visibility.push(true);
+			await vi.advanceTimersByTimeAsync(120_000);
+
+			expect(listOutbox).not.toHaveBeenCalled();
+		});
+
+		it('stops ticking once every entry is sent', async () => {
+			const { scrobble, listOutbox } = await started([entry('a')]);
+			scrobble.mockResolvedValue(204);
+			await vi.advanceTimersByTimeAsync(30_000);
+			listOutbox.mockClear();
+			scrobble.mockClear();
+
+			await vi.advanceTimersByTimeAsync(120_000);
+
+			expect(listOutbox).not.toHaveBeenCalled();
+			expect(scrobble).not.toHaveBeenCalled();
+		});
+
+		it('starts ticking once a scrobble is queued', async () => {
+			const { scrobble, outbox } = await started([]);
+			await outbox.scrobble({ trackId: 't1', contextAlbumId: null, contextPlaylistId: null });
+			scrobble.mockClear();
+
+			await vi.advanceTimersByTimeAsync(30_000);
+
+			expect(sentTracks(scrobble)).toEqual(['t1']);
+		});
+
+		it('runs one replay at a time and ignores a trigger during one', async () => {
+			const { connectivity, visibility, scrobble } = await started([entry('a'), entry('b')], {
+				online: false,
+			});
+			const answer = Promise.withResolvers<number | null>();
+			scrobble.mockClear().mockReturnValueOnce(answer.promise);
+			visibility.push(false);
+			visibility.push(true);
+			await settle();
+
+			connectivity.push(true);
+			visibility.push(false);
+			visibility.push(true);
+			await settle();
+			expect(sentTracks(scrobble)).toEqual(['a']);
+
+			answer.resolve(204);
+			await settle();
+			expect(sentTracks(scrobble)).toEqual(['a', 'b']);
+		});
+
+		it('stops listening once stopped', async () => {
+			const { connectivity, visibility, scrobble, stop } = await started([entry('a')], {
+				online: false,
+			});
+			scrobble.mockClear();
+			stop();
+
+			connectivity.push(true);
+			visibility.push(false);
+			visibility.push(true);
+			await vi.advanceTimersByTimeAsync(120_000);
 
 			expect(scrobble).not.toHaveBeenCalled();
 		});
