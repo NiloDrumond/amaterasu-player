@@ -185,7 +185,10 @@ at their 8% floor in the automated window, which says nothing about the page.
    `WHERE pt.track_id = $2`, which is the track id. Seen while setting up the
    ticket 07 rows. Sending the track id gave 204. This predates the Downloads view
    (`f4d9e26`) and is outside its spec.
-   **Status:** open, needs its own ticket.
+   **Status:** fixed on 2026-12-04. The playlist page now passes the row's track
+   id. Checked against a rebuilt image: the row menu's "Remove from playlist" sent
+   `DELETE …/tracks/7812a72d-…` and got 204. The row went, the server's playlist
+   fell from 2 tracks to 1, and the "Track removed" toast showed.
 
 **Expected, not defects:**
 

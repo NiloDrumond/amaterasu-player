@@ -6,9 +6,9 @@
 
 	let {
 		playlistId,
-		playlistTrackId,
+		trackId,
 		onRemoved,
-	}: { playlistId: string; playlistTrackId: string; onRemoved?: () => void } = $props();
+	}: { playlistId: string; trackId: string; onRemoved?: () => void } = $props();
 </script>
 
 <DropdownMenu.Root>
@@ -21,6 +21,6 @@
 		{/snippet}
 	</DropdownMenu.Trigger>
 	<DropdownMenu.Content>
-		<PlaylistTrackActionItems {playlistId} {playlistTrackId} {onRemoved} />
+		<PlaylistTrackActionItems {playlistId} {trackId} {onRemoved} />
 	</DropdownMenu.Content>
 </DropdownMenu.Root>

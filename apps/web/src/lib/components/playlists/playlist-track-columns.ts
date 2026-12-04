@@ -104,7 +104,7 @@ export function playlistTrackColumns(
 			cell: ({ row }) =>
 				renderComponent(PlaylistTrackActions, {
 					playlistId,
-					playlistTrackId: row.original.playlistTrackId,
+					trackId: row.original.id,
 					onRemoved,
 				}),
 		},

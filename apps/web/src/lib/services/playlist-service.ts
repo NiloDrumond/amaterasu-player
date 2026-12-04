@@ -78,9 +78,9 @@ export function addTracksToPlaylist(
 export function removeTrackFromPlaylist(
 	fetch: Fetch,
 	playlistId: string,
-	playlistTrackId: string,
+	trackId: string,
 ): Promise<Result<void>> {
-	return api<void>(fetch, `/api/playlists/${playlistId}/tracks/${playlistTrackId}`, {
+	return api<void>(fetch, `/api/playlists/${playlistId}/tracks/${trackId}`, {
 		method: 'DELETE',
 	});
 }

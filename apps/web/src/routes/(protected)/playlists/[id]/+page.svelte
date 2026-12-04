@@ -253,7 +253,7 @@
 			{#snippet rowContextMenu({ row, trigger })}
 				<PlaylistTrackRowContextMenu
 					playlistId={data.playlist.id}
-					playlistTrackId={row.playlistTrackId}
+					trackId={row.id}
 					onRemoved={() => invalidateAll()}
 					{trigger}
 				/>
@@ -263,7 +263,7 @@
 					{#snippet actions()}
 						<PlaylistTrackActions
 							playlistId={data.playlist.id}
-							playlistTrackId={row.playlistTrackId}
+							trackId={row.id}
 							onRemoved={() => invalidateAll()}
 						/>
 					{/snippet}

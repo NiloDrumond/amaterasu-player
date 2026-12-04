@@ -23,4 +23,4 @@
 
 Walked on 2026-12-04 against `amaterasu-dl09-verify` (`2cbb17f840d1`, tree `515812a`) on a fresh origin, `localhost:4603`. The offline rows ran with the app container stopped. Every row is recorded in `docs/downloads-view-checklist.md`, together with the substitutions that were needed: `.click()`, no frames in the automated window, a planted outbox marker, and no HTTP cache clear. Nilo confirmed audible offline playback with the visualizer moving.
 
-The walk found one defect, and it predates this work: removing a track from a playlist in the app always returns 404, because the client sends `playlistTrackId` and the server deletes by track id. It is recorded in the checklist and still needs its own ticket. Defects 1 and 4 in `docs/offline-playback-checklist.md` are updated.
+The walk found one defect, and it predates this work: removing a track from a playlist in the app always returns 404, because the client sends `playlistTrackId` and the server deletes by track id. It is now fixed: the client sends the track id, which was checked in the browser. Defects 1 and 4 in `docs/offline-playback-checklist.md` are updated.

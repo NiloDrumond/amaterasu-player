@@ -5,12 +5,12 @@
 
 	let {
 		playlistId,
-		playlistTrackId,
+		trackId,
 		onRemoved,
 		trigger,
 	}: {
 		playlistId: string;
-		playlistTrackId: string;
+		trackId: string;
 		onRemoved?: () => void;
 		trigger: Snippet<[{ props: Record<string, unknown> }]>;
 	} = $props();
@@ -23,6 +23,6 @@
 		{/snippet}
 	</ContextMenu.Trigger>
 	<ContextMenu.Content>
-		<PlaylistTrackActionItems {playlistId} {playlistTrackId} {onRemoved} />
+		<PlaylistTrackActionItems {playlistId} {trackId} {onRemoved} />
 	</ContextMenu.Content>
 </ContextMenu.Root>
