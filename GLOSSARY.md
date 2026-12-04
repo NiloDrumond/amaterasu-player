@@ -4,6 +4,20 @@ A self-hosted music player. This glossary covers the language of listening witho
 
 ## Language
 
+### Listening
+
+**Account**:
+A person's identity on the server, the one that owns their plays and favourites. A device can be signed in to different accounts in turn.
+_Avoid_: User, profile
+
+**Play**:
+One listen to a track that lasted long enough to count, credited to an account at the moment it happened. Plays drive play counts and the home page's sections.
+_Avoid_: Listen, stream
+
+**Scrobble**:
+Telling the server about a Play. A Play is scrobbled once, but may be sent more than once when an answer is lost.
+_Avoid_: Play report, play event
+
 ### Offline
 
 **Download**:
