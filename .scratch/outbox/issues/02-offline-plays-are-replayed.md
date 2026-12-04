@@ -10,7 +10,7 @@ Every scrobble gets a `clientPlayId`. A live attempt sends no `playedAt`, and a 
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] The outbox joins the offline store's interface and in-memory double, with no schema version bump
 - [x] Only a null status queues a scrobble
@@ -21,8 +21,8 @@ Every scrobble gets a `clientPlayId`. A live attempt sends no `playedAt`, and a 
 - [x] Each row of the answer table behaves as specified
 - [x] Another account's entries stay on the device and are not sent
 - [x] Sign-out and clear-all leave entries alone
-- [ ] In the browser, plays during a real outage land in `track_plays` at their real times, once the server returns, with no action
-- [ ] In the browser, a mid-session outage with `navigator.onLine` true replays too
+- [x] In the browser, plays during a real outage land in `track_plays` at their real times, once the server returns, with no action
+- [x] In the browser, a mid-session outage with `navigator.onLine` true replays too
 - [x] `mise run check` is at 0 errors and 0 warnings
 
 ## Comments
@@ -30,3 +30,5 @@ Every scrobble gets a `clientPlayId`. A live attempt sends no `playedAt`, and a 
 **2026-12-04, implementation.** `Outbox` in `apps/web/src/lib/state/outbox.ts` (tests in `outbox.test.ts`) owns queueing and replay. The store gained `addOutboxEntry`, `listOutbox(account)` and `deleteOutboxEntry` on `OfflineStore`, `MemoryOfflineStore` and `IdbOfflineStore`, with `DB_VERSION` still 1. Entries are stamped with the account's id, which `CurrentUserResponse` gained for this (a cached profile from before it is ignored until the next online load caches it again). The first cut used the email, before review asked for the id the spec names. `clientPlayId` comes from `uuidV4` in `apps/web/src/lib/utils/uuid.ts`, because `crypto.randomUUID` is missing on a plain-HTTP LAN origin. `PlayerState` takes a `Scrobbler`, and the protected layout passes `outbox.scrobble`.
 
 The two browser boxes are left unticked. Both dev servers ran, but the browser had no session, and the only test credentials in the project (the commented-out admin in `apps/server/.env.example`) are rejected by the local database's existing admin. The agent does not sign in with a real password. Ticket 04 walks both in `docs/outbox-checklist.md`.
+
+**2026-12-04, browser walk (ticket 04).** Both browser boxes were walked against the built image with a real outage. See `docs/outbox-checklist.md`, "Plays". Three plays made with the app stopped landed in `track_plays` at their real times when the 30 second timer replayed them, with `navigator.onLine` true and no action.

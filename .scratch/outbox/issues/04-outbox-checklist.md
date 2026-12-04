@@ -4,13 +4,17 @@
 
 **Blocked by:** 01, 02, 03, and `.scratch/downloads-view/issues/09-downloads-view-checklist.md`
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] The checklist has a row for each browser criterion in tickets 01 to 03
-- [ ] A lost response is simulated by dropping an answer at a proxy, and the play counts once
-- [ ] A replay for a deleted track and for a deleted album leaves the rest of the outbox moving
-- [ ] An expired session keeps its entries, and signing in again sends them
-- [ ] A second account signing in sends none of the first account's entries
-- [ ] An idle app with an empty outbox sends no extra requests
-- [ ] Defects found are recorded with a status
-- [ ] P5 is marked done in `docs/android-app-design.md`
+- [x] The checklist has a row for each browser criterion in tickets 01 to 03
+- [x] A lost response is simulated by dropping an answer at a proxy, and the play counts once
+- [x] A replay for a deleted track and for a deleted album leaves the rest of the outbox moving
+- [x] An expired session keeps its entries, and signing in again sends them
+- [x] A second account signing in sends none of the first account's entries
+- [x] An idle app with an empty outbox sends no extra requests
+- [x] Defects found are recorded with a status
+- [x] P5 is marked done in `docs/android-app-design.md`
+
+## Comments
+
+**2026-12-04, walk.** Walked in `docs/outbox-checklist.md` against image `bac2253dfbcb`, built from `3daf4c2`, with two throwaway accounts, a real outage, and a local proxy that drops a scrobble's answer. Every row was seen. One defect is open: a 502 from a proxy in front of a dead server is not queued, so the play is lost and a favourite reverts. The spec rules this out of scope, but the image's own nginx answers 502, so it needs a decision.

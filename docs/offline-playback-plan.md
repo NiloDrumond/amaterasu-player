@@ -84,6 +84,11 @@ line names the test that pins it and the task that owns it.
   `DEFAULT now()`, so the amendment the spec asks for needs no migration — it
   is a field on `ScrobbleParams` plus validation, and it belongs with the
   outbox that uses it.
+  *Since done:* the Outbox (`.scratch/outbox/spec.md`) now queues and replays
+  plays and favourite changes. It did need a migration after all, for the
+  `client_play_id` that makes a replayed play count once
+  (`docs/adr/0001-client-ids-for-replayed-scrobbles.md`). Verified in
+  `docs/outbox-checklist.md`.
 - **No `CapacitorBlobStore`.** Nothing here can exercise it: there is no device
   and no packaged app until P6. The interface is designed for it, which is the
   part that has to be right now.
@@ -218,7 +223,8 @@ Expected: PASS, and `mise run check` clean.
 | `covers` | `key` |
 | `outbox` | `id`, `autoIncrement: true` |
 
-`outbox` is created here and used by no one until the next plan. Creating it
+`outbox` is created here and used by no one until the next plan (the
+Outbox, which uses it at version 1 as planned). Creating it
 now means that plan ships without a version bump and an upgrade path — the
 same instinct as a backward-compatible migration.
 

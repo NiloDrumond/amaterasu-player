@@ -58,7 +58,7 @@ defines their shape and the seams between them.
 | P2 | Mobile responsive UI | — |
 | P3 | Transcode subsystem (server) | — |
 | P4 | PWA shell | P1 |
-| P5 | Offline store and downloads | P1, P3, P4 |
+| P5 | Offline store and downloads (done) | P1, P3, P4 |
 | P6 | Capacitor packaging and release CI | P0, P1–P5 |
 
 **Order: P0 → P3 and P2 in parallel → P1 → P4 → P5 → P6.**
@@ -479,6 +479,13 @@ Specified in `.scratch/outbox/spec.md`.
 The store and queue logic is pure enough to test headlessly under vitest
 against a fake `BlobStore`: queue state transitions, group resume, eviction of
 removed groups, outbox replay ordering and idempotency.
+
+**Done 2026-12-04.** Planned in `docs/offline-playback-plan.md`, then
+specified in `.scratch/downloads-view/spec.md` and `.scratch/outbox/spec.md`.
+Verified against `docs/offline-playback-checklist.md`,
+`docs/downloads-view-checklist.md` and `docs/outbox-checklist.md`. One Outbox
+defect is open for a decision: a 502 from a proxy in front of a dead server is
+not queued (defect 1 in `docs/outbox-checklist.md`).
 
 ## P6 — Capacitor packaging and release CI
 
