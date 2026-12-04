@@ -1,5 +1,5 @@
 import type { CurrentUserResponse } from '$lib/bindings/response/auth/current-user-response';
-import { isGatewayFailure } from '$lib/utils/gateway-failure';
+import { isServerUnreachable } from '$lib/utils/gateway-failure';
 
 export type GuardOutcome = 'authenticated' | 'login' | 'offline' | 'error';
 
@@ -15,7 +15,7 @@ export type GuardOutcome = 'authenticated' | 'login' | 'offline' | 'error';
  */
 export function classifyGuardResult(status: number | null): GuardOutcome {
 	if (status === 401) return 'login';
-	if (status === null || isGatewayFailure(status)) return 'offline';
+	if (isServerUnreachable(status)) return 'offline';
 	if (status >= 400) return 'error';
 	return 'authenticated';
 }
@@ -56,7 +56,7 @@ export function classifyPageFailure(
 	status: number | null,
 	message: string | null,
 ): [number, App.Error] {
-	if (status === null || isGatewayFailure(status)) {
+	if (isServerUnreachable(status)) {
 		return [503, { message: "You're offline", offline: true }];
 	}
 	// `error()` itself throws on anything outside this range.
