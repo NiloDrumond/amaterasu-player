@@ -6,21 +6,32 @@ use crate::error::{AppError, AppResult};
 
 pub struct TrackPlayRepository;
 
+/// A play to record. Named fields, since three of them are optional ids that
+/// would be easy to swap by position.
+pub struct NewTrackPlay {
+    pub user_id: Uuid,
+    pub track_id: Uuid,
+    pub context_album_id: Option<Uuid>,
+    pub context_playlist_id: Option<Uuid>,
+    pub client_play_id: Option<Uuid>,
+    pub played_at: Option<DateTime<Utc>>,
+}
+
 impl TrackPlayRepository {
     /// Records a play. A `client_play_id` the user has already sent is
     /// accepted and ignored, so a replayed scrobble counts once. A context
     /// album or playlist that no longer exists is recorded as no context.
     /// `played_at` defaults to now. A track that no longer exists is
     /// `NotFound`.
-    pub async fn record(
-        executor: impl PgExecutor<'_>,
-        user_id: Uuid,
-        track_id: Uuid,
-        context_album_id: Option<Uuid>,
-        context_playlist_id: Option<Uuid>,
-        client_play_id: Option<Uuid>,
-        played_at: Option<DateTime<Utc>>,
-    ) -> AppResult<()> {
+    pub async fn record(executor: impl PgExecutor<'_>, play: NewTrackPlay) -> AppResult<()> {
+        let NewTrackPlay {
+            user_id,
+            track_id,
+            context_album_id,
+            context_playlist_id,
+            client_play_id,
+            played_at,
+        } = play;
         let row = sqlx::query!(
             r#"
             WITH track AS (

@@ -40,6 +40,6 @@ pub use session_repository::SessionRepository;
 pub use tag_category_repository::TagCategoryRepository;
 pub use tag_repository::TagRepository;
 pub use track_favorite_repository::TrackFavoriteRepository;
-pub use track_play_repository::TrackPlayRepository;
+pub use track_play_repository::{NewTrackPlay, TrackPlayRepository};
 pub use track_repository::{TrackRepository, TrackSortKey};
 pub use user_repository::UserRepository;
