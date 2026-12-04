@@ -187,7 +187,10 @@ stands now.
    The bar and the queue drawer do not use it. The analyser runs and nothing
    shows it. The next plan's Downloads view should fix this by being a track
    list that works offline; if it does not, this stays true.
-   **Status:** open, waits on the Downloads view.
+   **Status:** fixed by the Downloads view. A group's page is a track list that
+   renders offline, and on 2026-12-04 a cold offline launch reached it, played
+   from `blob:`, and the bars moved on the playing row (seen by Nilo). See
+   `docs/downloads-view-checklist.md`.
 2. **The main pane reads `Error / Network error` on a cold offline `/albums`,**
    inside the shell rather than as the offline panel. Already tracked:
    `.scratch/offline-shell-recovery/issues/02-page-failures-say-what-happened.md`
@@ -209,7 +212,10 @@ stands now.
    retry replaces it, and it costs no space. If the track is never retried the
    stub stays, so any later OPFS accounting or clear-all should walk the
    directory rather than the records.
-   **Status:** open and harmless; the note above is for clear-all.
+   **Status:** still true, and now cleaned up. Clear-all walks the OPFS
+   directory, and on 2026-12-04 it removed a real stub left by a killed Katana
+   ZERO download. The storage total counts such bytes too. See
+   `docs/downloads-view-checklist.md`.
 5. **`navigator.storage.persisted()` was `false` after a 545 MB download,** so
    these downloads remain evictable. Eviction degrades safely, since a record
    with no bytes resolves to the stream, but offline that is a track that no
