@@ -14,10 +14,11 @@
 	import { getOfflineStorage } from '$lib/offline/offline-storage';
 	import { getCurrentUser } from '$lib/services/auth-service';
 	import { logger } from '$lib/services/logger';
-	import { scrobbleTrack } from '$lib/services/track-service';
+	import { favoriteTrack, scrobbleTrack, unfavoriteTrack } from '$lib/services/track-service';
 	import { usePlayerShortcuts } from '$lib/shortcuts/player-shortcuts.svelte';
 	import { createConnectivitySource } from '$lib/state/connectivity.svelte';
-	import { Outbox } from '$lib/state/outbox';
+	import { clearFavoriteOverride, setFavoriteOverride } from '$lib/state/favorites.svelte';
+	import { Outbox, setOutbox } from '$lib/state/outbox';
 	import { getVolume, initUserPreferences, setVolume } from '$lib/state/user-preferences.svelte';
 	import { setPageHeading } from '$lib/state/page-heading.svelte';
 	import {
@@ -36,10 +37,18 @@
 		timer: intervalTimer,
 		store: getOfflineStorage().store,
 		scrobble: async (trackId, params) => (await scrobbleTrack(fetch, trackId, params)).status,
+		favorite: async (trackId, favorite) => {
+			const { status, error } = favorite
+				? await favoriteTrack(fetch, trackId)
+				: await unfavoriteTrack(fetch, trackId);
+			return { status, error };
+		},
+		overrides: { set: setFavoriteOverride, clear: clearFavoriteOverride },
 		log: (message, context) => logger.warn(message, context),
 		now: () => new Date(),
 		newId: () => uuidV4(),
 	});
+	setOutbox(outbox);
 	onDestroy(outbox.start());
 	// The cached profile's email during a stale session, so plays made offline
 	// are stamped with the account that made them.
