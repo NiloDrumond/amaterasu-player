@@ -3,7 +3,7 @@
 	import { Button } from '$lib/components/ui/button';
 	import { Icons } from '$lib/components/ui/icons';
 	import { cn } from '$lib/utils';
-	import { favoriteTrack, unfavoriteTrack } from '$lib/services/track-service';
+	import { setTrackFavorite } from '$lib/services/track-service';
 	import {
 		clearFavoriteOverride,
 		isFavorited,
@@ -30,7 +30,7 @@
 	async function send(id: string, next: boolean): Promise<string | null> {
 		if (outbox) return outbox.favorite(id, next);
 		setFavoriteOverride(id, next);
-		const { error } = next ? await favoriteTrack(fetch, id) : await unfavoriteTrack(fetch, id);
+		const { error } = await setTrackFavorite(fetch, id, next);
 		if (error) clearFavoriteOverride(id);
 		return error;
 	}

@@ -44,6 +44,15 @@ export function unfavoriteTrack(fetch: Fetch, id: string): Promise<Result<void>>
 	return api<void>(fetch, `/api/tracks/${id}/favorite`, { method: 'DELETE' });
 }
 
+/** Favourites a track, or unfavourites it when `favorite` is false. */
+export function setTrackFavorite(
+	fetch: Fetch,
+	id: string,
+	favorite: boolean,
+): Promise<Result<void>> {
+	return favorite ? favoriteTrack(fetch, id) : unfavoriteTrack(fetch, id);
+}
+
 export function scrobbleTrack(
 	fetch: Fetch,
 	id: string,

@@ -14,7 +14,7 @@
 	import { getOfflineStorage } from '$lib/offline/offline-storage';
 	import { getCurrentUser } from '$lib/services/auth-service';
 	import { logger } from '$lib/services/logger';
-	import { favoriteTrack, scrobbleTrack, unfavoriteTrack } from '$lib/services/track-service';
+	import { scrobbleTrack, setTrackFavorite } from '$lib/services/track-service';
 	import { usePlayerShortcuts } from '$lib/shortcuts/player-shortcuts.svelte';
 	import { createConnectivitySource } from '$lib/state/connectivity.svelte';
 	import {
@@ -41,9 +41,7 @@
 		store: getOfflineStorage().store,
 		scrobble: async (trackId, params) => (await scrobbleTrack(fetch, trackId, params)).status,
 		favorite: async (trackId, favorite) => {
-			const { status, error } = favorite
-				? await favoriteTrack(fetch, trackId)
-				: await unfavoriteTrack(fetch, trackId);
+			const { status, error } = await setTrackFavorite(fetch, trackId, favorite);
 			return { status, error };
 		},
 		overrides: {
