@@ -37,7 +37,7 @@ export class MediaTokenHolder {
 	#schedule: Schedule;
 	#held: Held | null = null;
 	#active = false;
-	#inFlight: Promise<void> | null = null;
+	#inFlight: Promise<boolean> | null = null;
 	#cancelTimer: (() => void) | null = null;
 	/** A failed mint holds back on-demand reads until the retry. */
 	#coolingDown = false;
@@ -71,6 +71,17 @@ export class MediaTokenHolder {
 		return this.#fresh()?.token ?? null;
 	}
 
+	/**
+	 * A newly minted token, even if the one held still looks fresh: the
+	 * Server's clock decides expiry, not this device's. Null when no new token
+	 * can be had, as with the Server unreachable.
+	 */
+	async renew(): Promise<string | null> {
+		this.#active = true;
+		const minted = await this.#refresh();
+		return minted ? (this.#fresh()?.token ?? null) : null;
+	}
+
 	/** Drops the token and stops refreshing, as signing out does. */
 	clear(): void {
 		this.#active = false;
@@ -84,14 +95,15 @@ export class MediaTokenHolder {
 		return this.#held && this.#held.expiresAt > Date.now() ? this.#held : null;
 	}
 
-	#refresh(): Promise<void> {
+	/** Mints, joining a mint already in flight. Answers whether a token was minted. */
+	#refresh(): Promise<boolean> {
 		this.#inFlight ??= this.#mintOnce().finally(() => {
 			this.#inFlight = null;
 		});
 		return this.#inFlight;
 	}
 
-	async #mintOnce(): Promise<void> {
+	async #mintOnce(): Promise<boolean> {
 		this.#cancelTimer?.();
 		this.#cancelTimer = null;
 		let result: Result<MediaTokenResponse>;
@@ -100,7 +112,7 @@ export class MediaTokenHolder {
 		} catch {
 			result = { data: null, error: 'Failed to mint a media token', status: null };
 		}
-		if (!this.#active) return;
+		if (!this.#active) return false;
 
 		if (result.data) {
 			const expiresAt = Date.parse(result.data.expiresAt);
@@ -108,16 +120,17 @@ export class MediaTokenHolder {
 			this.#coolingDown = false;
 			const halfLife = Math.max((expiresAt - Date.now()) / 2, RETRY_MS);
 			this.#cancelTimer = this.#schedule(() => void this.#refresh(), halfLife);
-			return;
+			return true;
 		}
 		if (result.status === 401) {
 			// The session is gone: there is nothing to mint for until a sign-in.
 			this.clear();
-			return;
+			return false;
 		}
 		// Unreachable or failing: keep a token still in date, and try again.
 		this.#coolingDown = true;
 		this.#cancelTimer = this.#schedule(() => void this.#refresh(), RETRY_MS);
+		return false;
 	}
 }
 

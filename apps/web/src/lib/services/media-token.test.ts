@@ -110,6 +110,28 @@ describe('MediaTokenHolder', () => {
 		await expect(holder.ensure()).resolves.toBe('fresh');
 	});
 
+	it('renew() mints a new token even while the one held looks fresh', async () => {
+		// The Server rejected it: its clock, not this device's, decides expiry.
+		const { holder, mint } = setup();
+		await holder.start();
+
+		await expect(holder.renew()).resolves.toBe('token-2');
+
+		expect(mint).toHaveBeenCalledTimes(2);
+		expect(holder.current()).toBe('token-2');
+	});
+
+	it('renew() answers null when the Server cannot be reached', async () => {
+		const mint = vi
+			.fn<() => Promise<Result<MediaTokenResponse>>>()
+			.mockResolvedValueOnce(minted('first'))
+			.mockResolvedValue(UNREACHABLE);
+		const holder = new MediaTokenHolder({ mint });
+		await holder.start();
+
+		await expect(holder.renew()).resolves.toBeNull();
+	});
+
 	it('mints once for several readers at the same time', async () => {
 		const { holder, mint } = setup();
 
