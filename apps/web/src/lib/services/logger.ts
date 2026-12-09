@@ -78,7 +78,7 @@ function flush() {
 	fetch(ENDPOINT, {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify({ entries: batch }),
+		body: serialize(batch),
 		keepalive: true,
 	})
 		.catch(() => {
@@ -95,11 +95,25 @@ function flushBeacon() {
 	const batch = queue;
 	queue = [];
 	try {
-		const blob = new Blob([JSON.stringify({ entries: batch })], { type: 'application/json' });
+		const blob = new Blob([serialize(batch)], { type: 'application/json' });
 		navigator.sendBeacon(ENDPOINT, blob);
 	} catch {
 		// sendBeacon can throw on oversized payloads; drop quietly.
 	}
+}
+
+/**
+ * Replaces every media token in `text`. A media URL is a working key to the
+ * library for hours, so one that ends up in an error or its context must not
+ * reach the Server's logs. Applied to the serialized batch, so it covers the
+ * page URL, messages, stacks and context alike.
+ */
+export function scrubMediaTokens(text: string): string {
+	return text.replace(/([?&]token=)[^&\s"'#\\]+/g, '$1REDACTED');
+}
+
+function serialize(batch: QueuedEntry[]): string {
+	return scrubMediaTokens(JSON.stringify({ entries: batch }));
 }
 
 function truncate(s: string): string {

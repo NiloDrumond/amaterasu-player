@@ -84,6 +84,34 @@ RETURNING
         Ok(session)
     }
 
+    /// The ids of an account's live sessions, newest first. There are at most
+    /// `MAX_USER_SESSIONS` of them, since sign-in caps the count.
+    pub async fn find_live_ids_by_user(
+        executor: impl PgExecutor<'_>,
+        user_id: Uuid,
+    ) -> AppResult<Vec<String>> {
+        let ids = sqlx::query_scalar!(
+            r#"
+            SELECT
+                id
+            FROM
+                sessions
+            WHERE
+                user_id = $1
+                AND expires_at >= now()
+            ORDER BY
+                created_at DESC
+            LIMIT $2
+"#,
+            user_id,
+            MAX_USER_SESSIONS
+        )
+        .fetch_all(executor)
+        .await?;
+
+        Ok(ids)
+    }
+
     pub async fn delete_by_id(executor: impl PgExecutor<'_>, id: &str) -> AppResult<Session> {
         let session = sqlx::query_as!(
             Session,

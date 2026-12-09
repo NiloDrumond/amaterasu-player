@@ -20,6 +20,10 @@ pub enum AuthError {
     #[error("Session not found: {0}")]
     SessionNotFound(String),
 
+    /// Carries nothing of the token, so it never reaches a log line.
+    #[error("Media token is malformed, expired or matches no live session")]
+    InvalidMediaToken,
+
     #[error("Session is no longer valid")]
     ExpiredSession,
 

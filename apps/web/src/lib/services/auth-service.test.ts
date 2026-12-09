@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { setApiBase } from '$lib/config';
+import { mediaUrl, setApiBase } from '$lib/config';
 import { makeUser, stubLocalStorage } from './auth-test-support';
 import { getCurrentUser, signIn, signOut } from './auth-service';
+import { stopMediaTokens } from './media-token';
 import { readCachedUser, writeCachedUser } from './offline-identity';
 import {
 	heldSessionCredential,
@@ -63,8 +64,14 @@ describe('session credential in cross-origin mode', () => {
 	beforeEach(() => {
 		resetSessionCredentialForTests();
 		setApiBase(SERVER);
+		// Sign-in starts the media token holder, which reaches the Server
+		// through the global fetch: keep it off the network.
+		vi.stubGlobal('fetch', vi.fn(unreachable));
 	});
-	afterEach(() => setApiBase(''));
+	afterEach(() => {
+		stopMediaTokens();
+		setApiBase('');
+	});
 
 	it('sign-in asks for the session id and keeps it', async () => {
 		const fetch = vi.fn(respond(200, { sessionId: 's3ss10n' }));
@@ -143,5 +150,75 @@ describe('sign-in with an empty API base', () => {
 			body: JSON.stringify(credentials),
 		});
 		expect(await heldSessionCredential()).toBeNull();
+	});
+});
+
+describe('media token', () => {
+	const SERVER = 'https://music.example.com';
+	const credentials = { email: 'nilo@example.com', password: 'secret1' };
+	const expiresAt = () => new Date(Date.now() + 6 * 60 * 60 * 1000).toISOString();
+
+	/** The Server as the holder reaches it, through the global fetch. */
+	function stubServer() {
+		const fetch = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) =>
+			String(input).endsWith('/api/auth/media-token')
+				? new Response(JSON.stringify({ token: 'm3d1a', expiresAt: expiresAt() }), { status: 200 })
+				: new Response(null, { status: 204 }),
+		);
+		vi.stubGlobal('fetch', fetch);
+		return fetch;
+	}
+	const mediaTokenRequests = (fetch: ReturnType<typeof stubServer>) =>
+		fetch.mock.calls.filter(([url]) => String(url).endsWith('/api/auth/media-token'));
+
+	beforeEach(() => {
+		resetSessionCredentialForTests();
+		stopMediaTokens();
+	});
+	afterEach(() => {
+		stopMediaTokens();
+		setApiBase('');
+	});
+
+	it('the web deployment makes no media-token request', async () => {
+		const fetch = stubServer();
+
+		await signIn(fetch, credentials);
+		mediaUrl('/api/tracks/abc/stream');
+
+		expect(mediaTokenRequests(fetch)).toHaveLength(0);
+		expect(mediaUrl('/api/tracks/abc/stream')).toBe('/api/tracks/abc/stream');
+	});
+
+	it('cross-origin sign-in mints one, and media URLs carry it', async () => {
+		setApiBase(SERVER);
+		const global = stubServer();
+
+		await signIn(respond(200, { sessionId: 's3ss10n' }), credentials);
+
+		expect(mediaTokenRequests(global)).toHaveLength(1);
+		const [, init] = mediaTokenRequests(global)[0] as unknown as [string, RequestInit];
+		expect(init.headers).toEqual({ Authorization: 'Bearer s3ss10n' });
+		expect(mediaUrl('/api/tracks/abc/stream')).toBe(`${SERVER}/api/tracks/abc/stream?token=m3d1a`);
+	});
+
+	it('sign-out drops it', async () => {
+		setApiBase(SERVER);
+		stubServer();
+		await signIn(respond(200, { sessionId: 's3ss10n' }), credentials);
+
+		await signOut(respond(204));
+
+		expect(mediaUrl('/api/tracks/abc/stream')).toBe(`${SERVER}/api/tracks/abc/stream`);
+	});
+
+	it('a definite 401 from the current-user check drops it', async () => {
+		setApiBase(SERVER);
+		stubServer();
+		await signIn(respond(200, { sessionId: 's3ss10n' }), credentials);
+
+		await getCurrentUser(respond(401, { error: 'Unauthorized' }));
+
+		expect(mediaUrl('/api/covers/a.jpg')).toBe(`${SERVER}/api/covers/a.jpg`);
 	});
 });

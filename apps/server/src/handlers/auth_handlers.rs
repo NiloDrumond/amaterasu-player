@@ -8,12 +8,13 @@ use axum::{
 };
 use axum_extra::extract::cookie::{Cookie, CookieJar};
 use axum_valid::Garde;
+use chrono::Utc;
 
 use crate::{
-    auth::{AuthUser, ExtractedSession, SESSION_COOKIE_NAME, SESSION_DURATION_HOURS},
+    auth::{media_token, AuthUser, ExtractedSession, SESSION_COOKIE_NAME, SESSION_DURATION_HOURS},
     dto::{
         request::{SignInClient, SignInEmailParams, UpdatePreferencesParams},
-        response::{CurrentUserResponse, SignInResponse},
+        response::{CurrentUserResponse, MediaTokenResponse, SignInResponse},
     },
     error::AppResult,
     repositories::UserRepository,
@@ -122,6 +123,23 @@ pub async fn sign_out(
         .max_age(time::Duration::ZERO);
 
     Ok(CookieJar::new().add(cookie))
+}
+
+/// Mints a media token for the session the request is authenticated by.
+pub async fn mint_media_token(
+    State(state): State<AppState>,
+    auth_user: AuthUser,
+) -> Json<MediaTokenResponse> {
+    let minted = media_token::mint(
+        state.server_identity.media_token_secret(),
+        auth_user.user.id,
+        &auth_user.session.id,
+        Utc::now(),
+    );
+    Json(MediaTokenResponse {
+        token: minted.token,
+        expires_at: minted.expires_at,
+    })
 }
 
 pub async fn get_current_user(auth_user: AuthUser) -> Json<CurrentUserResponse> {

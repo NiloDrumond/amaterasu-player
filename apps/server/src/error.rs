@@ -59,6 +59,7 @@ impl IntoResponse for AppError {
                 AuthError::MissingSession
                 | AuthError::SessionNotFound(_)
                 | AuthError::ExpiredSession
+                | AuthError::InvalidMediaToken
                 | AuthError::UserNotFoundForSession(_) => {
                     (StatusCode::UNAUTHORIZED, "Unauthorized")
                 }

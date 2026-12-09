@@ -1,4 +1,5 @@
 use amaterasu_macros::api_type;
+use chrono::{DateTime, Utc};
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -22,6 +23,15 @@ pub struct CurrentUserResponse {
 #[derive(Debug, Serialize)]
 pub struct SignInResponse {
     pub session_id: String,
+}
+
+/// A media token for the calling session, to append as `?token=` to stream,
+/// download and cover URLs.
+#[api_type("response/auth")]
+#[derive(Debug, Serialize)]
+pub struct MediaTokenResponse {
+    pub token: String,
+    pub expires_at: DateTime<Utc>,
 }
 
 impl From<User> for CurrentUserResponse {

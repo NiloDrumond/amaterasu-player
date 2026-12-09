@@ -32,6 +32,31 @@ export function setApiBase(base: string): void {
 const ABSOLUTE = /^(?:[a-z][a-z\d+\-.]*:|\/\/)/i;
 
 /**
+ * The Server's media paths, which `<audio>` and `<img>` fetch by themselves
+ * and so cannot send a bearer header: a track's stream and download, and a
+ * cover. Only these take a media token.
+ */
+const MEDIA_PATH = /^\/api\/(?:tracks\/[^/?#]+\/(?:stream|download)|covers\/[^?#]+)(?:[?#]|$)/;
+
+/** Answers the media token to use right now, or null when none is held. */
+let mediaTokenSource: () => string | null = () => null;
+
+/**
+ * Where `mediaUrl()` reads the current media token from. The token holder
+ * sets this; it stays synchronous so every call site keeps working unchanged.
+ */
+export function setMediaTokenSource(source: () => string | null): void {
+	mediaTokenSource = source;
+}
+
+function withMediaToken(path: string): string {
+	if (!isCrossOriginMode() || !MEDIA_PATH.test(path)) return path;
+	const token = mediaTokenSource();
+	if (!token) return path;
+	return `${path}${path.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`;
+}
+
+/**
  * Resolve a URL the API emitted (or that we built against it) into one the
  * browser can fetch.
  *
@@ -39,11 +64,14 @@ const ABSOLUTE = /^(?:[a-z][a-z\d+\-.]*:|\/\/)/i;
  * is correct: the same instance legitimately answers on a LAN IP and on a
  * domain, so it cannot know its own public address. Resolving them is the
  * client's job, because only the client knows which origin it asked.
+ *
+ * In cross-origin mode a stream, download or cover path also gets the current
+ * media token, since the element that fetches it cannot send a header.
  */
 export function mediaUrl(path: string): string;
 export function mediaUrl(path: string | null | undefined): string | undefined;
 export function mediaUrl(path: string | null | undefined): string | undefined {
 	if (path === null || path === undefined) return undefined;
 	if (ABSOLUTE.test(path)) return path;
-	return `${apiBase}${path}`;
+	return `${apiBase}${withMediaToken(path)}`;
 }

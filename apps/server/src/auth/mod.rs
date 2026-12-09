@@ -1,5 +1,6 @@
 pub mod credential;
 pub mod error;
+pub mod media_token;
 pub mod middleware;
 pub mod password_hash;
 

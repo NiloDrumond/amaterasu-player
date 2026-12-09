@@ -1,6 +1,7 @@
 import type { LayoutLoad } from './$types';
 import { error, redirect } from '@sveltejs/kit';
 import { getCurrentUser } from '$lib/services/auth-service';
+import { startMediaTokens } from '$lib/services/media-token';
 import { resolveSession } from '$lib/services/auth-guard';
 import { readCachedUser } from '$lib/services/offline-identity';
 import { getRecentPlaylists } from '$lib/services/playlist-service';
@@ -30,6 +31,8 @@ export const load: LayoutLoad = async ({ fetch, url, depends }): Promise<LoadDat
 	if (session.stale) {
 		return { user: session.user, recentPlaylists: [], stale: true };
 	}
-	const { data: recent } = await getRecentPlaylists(fetch, 10);
+	// Before any page renders a cover or the player resolves a stream, so their
+	// URLs carry the token. Cross-origin mode only; it never throws.
+	const [{ data: recent }] = await Promise.all([getRecentPlaylists(fetch, 10), startMediaTokens()]);
 	return { user: session.user, recentPlaylists: recent ?? [], stale: false };
 };

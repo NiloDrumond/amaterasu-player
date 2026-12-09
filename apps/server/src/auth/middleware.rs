@@ -2,9 +2,11 @@ use crate::{
     auth::{
         credential::{select_credential, SessionCredential},
         error::AuthError,
+        media_token,
     },
     db::entities::{Session, User},
     error::{AppError, AppResult},
+    repositories::SessionRepository,
     services::auth_service::AuthService,
     state::AppState,
 };
@@ -14,6 +16,7 @@ use axum::{
     response::Response,
     Extension, RequestPartsExt,
 };
+use chrono::Utc;
 
 #[derive(Debug, Clone)]
 pub struct AuthUser {
@@ -46,12 +49,12 @@ where
             .map_err(|err| match err {
                 MissingExtension(err) => AppError::Internal(anyhow::anyhow!(
                     "Missing Extension ExtractedSession for route {} that expected it. Err: {}",
-                    parts.uri,
+                    parts.uri.path(),
                     err
                 )),
                 _ => AppError::Internal(anyhow::anyhow!(
                     "Failed to extract Extension ExtractedSession for route {}",
-                    parts.uri
+                    parts.uri.path()
                 )),
             })?;
         match extracted_session {
@@ -68,16 +71,36 @@ async fn extract_session(
     let Some(credential) = credential else {
         return Ok(ExtractedSession::Invalid(AuthError::MissingSession));
     };
-    let session_id = match &credential {
+    let session_id = match credential {
         SessionCredential::Cookie(id) | SessionCredential::Bearer(id) => id,
+        SessionCredential::MediaToken(token) => {
+            match media_token_session(&app_state, &token).await? {
+                Some(id) => id,
+                None => return Ok(ExtractedSession::Invalid(AuthError::InvalidMediaToken)),
+            }
+        }
     };
 
     let service = AuthService::new(app_state.db.clone());
-    match service.validate_session(session_id).await {
+    match service.validate_session(&session_id).await {
         Ok((session, user)) => Ok(ExtractedSession::Valid(AuthUser { session, user })),
         Err(AppError::Auth(auth_error)) => Ok(ExtractedSession::Invalid(auth_error)),
         Err(err) => Err(err),
     }
+}
+
+/// The live session a media token was minted for, if it is well formed, not
+/// expired and its MAC matches one of its account's sessions.
+async fn media_token_session(app_state: &AppState, token: &str) -> AppResult<Option<String>> {
+    let Some(token) = media_token::read(token, Utc::now()) else {
+        return Ok(None);
+    };
+    let session_ids =
+        SessionRepository::find_live_ids_by_user(&app_state.db, token.user_id()).await?;
+    let secret = app_state.server_identity.media_token_secret();
+    Ok(token
+        .session_among(secret, session_ids.iter().map(String::as_str))
+        .map(str::to_owned))
 }
 
 pub async fn session_extractor(
