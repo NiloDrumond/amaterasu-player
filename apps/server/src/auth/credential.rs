@@ -39,8 +39,14 @@ pub fn select_credential(parts: &Parts) -> Option<SessionCredential> {
 /// fetches by itself. Matched with or without the `/api` prefix, which a
 /// nested router strips before its middleware runs.
 fn is_media_path(path: &str) -> bool {
-    let path = path.strip_prefix("/api").unwrap_or(path);
-    let segments: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+    let path = match path.strip_prefix("/api") {
+        Some(rest) if rest.starts_with('/') => rest,
+        _ => path,
+    };
+    let Some(path) = path.strip_prefix('/') else {
+        return false;
+    };
+    let segments: Vec<&str> = path.split('/').collect();
     matches!(
         segments.as_slice(),
         ["tracks", id, "stream" | "download"] if !id.is_empty()
@@ -208,6 +214,20 @@ mod tests {
             let parts = parts_at(&format!("{path}?token=t0k3n"), &[]);
             assert_eq!(select_credential(&parts), None, "for {path}");
         }
+    }
+
+    #[test]
+    fn the_api_prefix_must_end_at_a_slash() {
+        for path in [
+            "/apitracks/0b6f6c1e-8a43-4d2b-9f57-3a8e1f0c2d44/stream",
+            "/apicovers/abc.jpg",
+            "/api//tracks/0b6f6c1e-8a43-4d2b-9f57-3a8e1f0c2d44/stream",
+            "tracks/0b6f6c1e-8a43-4d2b-9f57-3a8e1f0c2d44/stream",
+        ] {
+            assert!(!is_media_path(path), "for {path}");
+        }
+        assert!(is_media_path("/tracks/x/stream"));
+        assert!(is_media_path("/covers/abc.jpg"));
     }
 
     #[test]
