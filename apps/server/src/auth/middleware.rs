@@ -1,17 +1,18 @@
+use crate::{
+    auth::{
+        credential::{select_credential, SessionCredential},
+        error::AuthError,
+    },
+    db::entities::{Session, User},
+    error::{AppError, AppResult},
+    services::auth_service::AuthService,
+    state::AppState,
+};
 use axum::{
     extract::{rejection::ExtensionRejection::MissingExtension, FromRequestParts, Request, State},
     middleware::Next,
     response::Response,
     Extension, RequestPartsExt,
-};
-use axum_extra::extract::CookieJar;
-
-use crate::{
-    auth::{error::AuthError, SESSION_COOKIE_NAME},
-    db::entities::{Session, User},
-    error::{AppError, AppResult},
-    services::auth_service::AuthService,
-    state::AppState,
 };
 
 #[derive(Debug, Clone)]
@@ -60,34 +61,34 @@ where
     }
 }
 
-async fn extract_session(app_state: AppState, jar: CookieJar) -> AppResult<ExtractedSession> {
-    let cookie = jar.get(SESSION_COOKIE_NAME);
-    if let Some(cookie) = cookie {
-        let session_id = cookie.value();
+async fn extract_session(
+    app_state: AppState,
+    credential: Option<SessionCredential>,
+) -> AppResult<ExtractedSession> {
+    let Some(credential) = credential else {
+        return Ok(ExtractedSession::Invalid(AuthError::MissingSession));
+    };
+    let session_id = match &credential {
+        SessionCredential::Cookie(id) | SessionCredential::Bearer(id) => id,
+    };
 
-        let service = AuthService::new(app_state.db.clone());
-        let result = service.validate_session(session_id).await;
-        match result {
-            Ok((session, user)) => {
-                let auth_user = AuthUser { session, user };
-                Ok(ExtractedSession::Valid(auth_user))
-            }
-            Err(AppError::Auth(auth_errr)) => Ok(ExtractedSession::Invalid(auth_errr)),
-            Err(err) => Err(err),
-        }
-    } else {
-        Ok(ExtractedSession::Invalid(AuthError::MissingSessionCookie))
+    let service = AuthService::new(app_state.db.clone());
+    match service.validate_session(session_id).await {
+        Ok((session, user)) => Ok(ExtractedSession::Valid(AuthUser { session, user })),
+        Err(AppError::Auth(auth_error)) => Ok(ExtractedSession::Invalid(auth_error)),
+        Err(err) => Err(err),
     }
 }
 
 pub async fn session_extractor(
     State(state): State<AppState>,
-    jar: CookieJar,
-    mut request: Request,
+    request: Request,
     next: Next,
 ) -> AppResult<Response> {
-    let extracted_session = extract_session(state, jar).await?;
+    let (parts, body) = request.into_parts();
+    let extracted_session = extract_session(state, select_credential(&parts)).await?;
 
+    let mut request = Request::from_parts(parts, body);
     request.extensions_mut().insert(extracted_session);
 
     let response = next.run(request).await;

@@ -16,7 +16,7 @@ use crate::routes::track_routes::tracks_routes;
 use crate::routes::transcode_routes::transcode_routes;
 use crate::state::AppState;
 use axum::extract::{DefaultBodyLimit, State};
-use axum::http::{HeaderValue, Method, StatusCode};
+use axum::http::StatusCode;
 use axum::middleware;
 use axum::{
     routing::{any, get},
@@ -27,7 +27,6 @@ use governor::middleware::NoOpMiddleware;
 use tower_governor::governor::GovernorConfig;
 use tower_governor::key_extractor::SmartIpKeyExtractor;
 use tower_governor::GovernorLayer;
-use tower_http::cors::CorsLayer;
 
 mod admin_routes;
 mod album_collection_routes;
@@ -35,6 +34,7 @@ mod album_routes;
 mod artist_routes;
 mod auth_routes;
 mod client_log_routes;
+mod cors;
 mod cover_routes;
 mod home_routes;
 mod playlist_routes;
@@ -106,32 +106,11 @@ pub fn create_api_router(
             session_extractor,
         ));
 
-    let cors = match cors_origins {
-        Some(origins) => {
-            let allowed: Vec<HeaderValue> = origins
-                .split(',')
-                .filter_map(|o| o.trim().parse().ok())
-                .collect();
-            CorsLayer::new()
-                .allow_origin(allowed)
-                .allow_methods([
-                    Method::GET,
-                    Method::POST,
-                    Method::PUT,
-                    Method::PATCH,
-                    Method::DELETE,
-                ])
-                .allow_headers([axum::http::header::CONTENT_TYPE])
-                .allow_credentials(true)
-        }
-        None => CorsLayer::new(),
-    };
-
     Router::new()
         .route("/health", get(health_check))
         .nest("/api", api_routes)
         .merge(grafana_proxy_routes)
-        .layer(cors)
+        .layer(cors::cors_layer(cors_origins))
         .layer(DefaultBodyLimit::max(16 * 1024 * 1024))
         .with_state(state)
 }

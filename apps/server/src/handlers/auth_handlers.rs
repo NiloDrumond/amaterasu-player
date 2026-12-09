@@ -3,7 +3,7 @@ use std::net::{IpAddr, SocketAddr};
 use axum::{
     extract::{ConnectInfo, State},
     http::{HeaderMap, StatusCode},
-    response::IntoResponse,
+    response::{IntoResponse, Response},
     Extension, Json,
 };
 use axum_extra::extract::cookie::{Cookie, CookieJar};
@@ -12,8 +12,8 @@ use axum_valid::Garde;
 use crate::{
     auth::{AuthUser, ExtractedSession, SESSION_COOKIE_NAME, SESSION_DURATION_HOURS},
     dto::{
-        request::{SignInEmailParams, UpdatePreferencesParams},
-        response::CurrentUserResponse,
+        request::{SignInClient, SignInEmailParams, UpdatePreferencesParams},
+        response::{CurrentUserResponse, SignInResponse},
     },
     error::AppResult,
     repositories::UserRepository,
@@ -81,15 +81,29 @@ pub async fn sign_in_email(
         .sign_in_email(&body.email, &body.password, Some(ip))
         .await?;
 
+    Ok(signed_in(
+        session.id,
+        body.client,
+        request_is_secure(&headers, state.trust_proxy_headers),
+    ))
+}
+
+/// The answer to a successful sign-in. The cookie is set for every client; a
+/// cross-site cookie is never stored, so it costs the app nothing.
+fn signed_in(session_id: String, client: Option<SignInClient>, secure: bool) -> Response {
     let max_age = SESSION_DURATION_HOURS * 60 * 60;
-    let cookie = Cookie::build((SESSION_COOKIE_NAME, session.id))
+    let cookie = Cookie::build((SESSION_COOKIE_NAME, session_id.clone()))
         .path("/")
         .http_only(true)
-        .secure(request_is_secure(&headers, state.trust_proxy_headers))
+        .secure(secure)
         .same_site(axum_extra::extract::cookie::SameSite::Lax)
         .max_age(time::Duration::seconds(max_age as i64));
 
-    Ok(CookieJar::new().add(cookie))
+    let jar = CookieJar::new().add(cookie);
+    match client {
+        Some(SignInClient::App) => (jar, Json(SignInResponse { session_id })).into_response(),
+        None => jar.into_response(),
+    }
 }
 
 pub async fn sign_out(
@@ -123,4 +137,50 @@ pub async fn update_preferences(
         serde_json::to_value(body.preferences).expect("UserPreferences is always serializable");
     UserRepository::update_preferences(&state.db, auth_user.user.id, &prefs).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{body::to_bytes, http::header};
+
+    async fn sign_in_as(body: serde_json::Value) -> (Option<String>, Vec<u8>) {
+        let params: SignInEmailParams = serde_json::from_value(body).unwrap();
+        let response = signed_in("s3ss10n".to_owned(), params.client, false);
+        let cookie = response
+            .headers()
+            .get(header::SET_COOKIE)
+            .map(|v| v.to_str().unwrap().to_owned());
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        (cookie, body.to_vec())
+    }
+
+    #[tokio::test]
+    async fn the_browser_gets_the_cookie_and_an_empty_body() {
+        let (cookie, body) =
+            sign_in_as(serde_json::json!({ "email": "a@b.co", "password": "secret1" })).await;
+
+        assert!(cookie.unwrap().starts_with("SESSION=s3ss10n;"));
+        assert!(body.is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_app_gets_the_session_id_in_the_body_and_the_cookie_too() {
+        let (cookie, body) = sign_in_as(
+            serde_json::json!({ "email": "a@b.co", "password": "secret1", "client": "app" }),
+        )
+        .await;
+
+        assert!(cookie.unwrap().starts_with("SESSION=s3ss10n;"));
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body, serde_json::json!({ "sessionId": "s3ss10n" }));
+    }
+
+    #[test]
+    fn an_unknown_client_is_rejected() {
+        let parsed = serde_json::from_value::<SignInEmailParams>(
+            serde_json::json!({ "email": "a@b.co", "password": "secret1", "client": "tv" }),
+        );
+        assert!(parsed.is_err());
+    }
 }

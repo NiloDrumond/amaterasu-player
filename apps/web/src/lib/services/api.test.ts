@@ -1,6 +1,12 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setApiBase } from '$lib/config';
 import { api } from './api';
+import { stubLocalStorage } from './auth-test-support';
+import {
+	forgetSessionCredential,
+	keepSessionCredential,
+	resetSessionCredentialForTests,
+} from './session-credential';
 
 function makeFetch(status: number, body: unknown): typeof fetch {
 	return vi.fn().mockResolvedValue({
@@ -144,5 +150,73 @@ describe('api', () => {
 		const result = await api(mockFetch, '/api/test');
 
 		expect(result.error).toBe('HTTP 500');
+	});
+});
+
+describe('api bearer session', () => {
+	const okFetch = () =>
+		vi.fn().mockResolvedValue({
+			ok: true,
+			status: 200,
+			json: () => Promise.resolve(null),
+		}) as unknown as typeof fetch & ReturnType<typeof vi.fn>;
+
+	beforeEach(() => {
+		stubLocalStorage();
+		resetSessionCredentialForTests();
+	});
+	afterEach(() => {
+		setApiBase('');
+		vi.unstubAllGlobals();
+	});
+
+	it('sends the held session as a bearer header to a Server on another origin', async () => {
+		setApiBase('https://music.example.com');
+		await keepSessionCredential('s3ss10n');
+		const mockFetch = okFetch();
+
+		await api(mockFetch, '/api/test', { method: 'POST', body: { a: 1 } });
+
+		expect(mockFetch).toHaveBeenCalledWith('https://music.example.com/api/test', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json', Authorization: 'Bearer s3ss10n' },
+			body: JSON.stringify({ a: 1 }),
+		});
+	});
+
+	it('picks up a credential kept before a reload', async () => {
+		setApiBase('https://music.example.com');
+		await keepSessionCredential('s3ss10n');
+		resetSessionCredentialForTests();
+		const mockFetch = okFetch();
+
+		await api(mockFetch, '/api/test');
+
+		expect(mockFetch).toHaveBeenCalledWith('https://music.example.com/api/test', {
+			headers: { Authorization: 'Bearer s3ss10n' },
+		});
+	});
+
+	it('sends no header to a Server on another origin when no credential is held', async () => {
+		setApiBase('https://music.example.com');
+		await forgetSessionCredential();
+		const mockFetch = okFetch();
+
+		await api(mockFetch, '/api/test');
+
+		expect(mockFetch).toHaveBeenCalledWith('https://music.example.com/api/test', {});
+	});
+
+	it('never sends a bearer header with an empty base, even if a credential is held', async () => {
+		await keepSessionCredential('s3ss10n');
+		const mockFetch = okFetch();
+
+		await api(mockFetch, '/api/test', { method: 'POST', body: { a: 1 } });
+
+		expect(mockFetch).toHaveBeenCalledWith('/api/test', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ a: 1 }),
+		});
 	});
 });

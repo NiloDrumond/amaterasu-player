@@ -56,7 +56,7 @@ impl IntoResponse for AppError {
                     tracing::error!("Auth error: {:?}", e);
                     (StatusCode::INTERNAL_SERVER_ERROR, "Internal server error")
                 }
-                AuthError::MissingSessionCookie
+                AuthError::MissingSession
                 | AuthError::SessionNotFound(_)
                 | AuthError::ExpiredSession
                 | AuthError::UserNotFoundForSession(_) => {
@@ -111,5 +111,12 @@ mod tests {
         let response = AppError::Database(sqlx::Error::PoolTimedOut).into_response();
 
         assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    }
+
+    #[test]
+    fn a_request_with_no_session_credential_responds_401() {
+        let response = AppError::Auth(AuthError::MissingSession).into_response();
+
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     }
 }

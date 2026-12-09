@@ -1,3 +1,4 @@
+pub mod credential;
 pub mod error;
 pub mod middleware;
 pub mod password_hash;

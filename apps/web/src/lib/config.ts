@@ -13,6 +13,15 @@ export function getApiBase(): string {
 	return apiBase;
 }
 
+/**
+ * Cross-origin mode: the bundle talks to a Server on another origin, as the
+ * packaged app does. The session then travels as a bearer header, because a
+ * cross-site cookie is never sent. Off in the web deployment.
+ */
+export function isCrossOriginMode(): boolean {
+	return apiBase !== '';
+}
+
 export function setApiBase(base: string): void {
 	// Normalise here rather than at every join site, so callers can
 	// concatenate without thinking about it.

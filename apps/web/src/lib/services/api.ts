@@ -1,6 +1,7 @@
 import { browser } from '$app/environment';
-import { getApiBase } from '$lib/config';
+import { getApiBase, isCrossOriginMode } from '$lib/config';
 import { logger } from './logger';
+import { heldSessionCredential } from './session-credential';
 
 export type Result<T> =
 	| { data: T; error: null; status: number }
@@ -30,10 +31,16 @@ export async function api<T>(
 		const fetchOptions: RequestInit = {};
 		if (options?.method) fetchOptions.method = options.method;
 
+		const headers: Record<string, string> = {};
 		if (options?.body !== undefined) {
-			fetchOptions.headers = { 'Content-Type': 'application/json' };
+			headers['Content-Type'] = 'application/json';
 			fetchOptions.body = JSON.stringify(options.body);
 		}
+		// Only a Server on another origin needs it: same origin, the browser
+		// sends the HttpOnly cookie, and a script never sees the session.
+		const credential = isCrossOriginMode() ? await heldSessionCredential() : null;
+		if (credential) headers.Authorization = `Bearer ${credential}`;
+		if (Object.keys(headers).length > 0) fetchOptions.headers = headers;
 
 		// Callers pass origin-relative paths; the base decides which server
 		// that is. An empty base leaves the path exactly as it was.

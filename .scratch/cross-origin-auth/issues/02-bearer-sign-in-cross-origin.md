@@ -15,15 +15,17 @@ Media does not work yet. That is ticket 03.
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Credential order unit tests: cookie before bearer, a present but invalid cookie is not followed by a bearer check, a malformed `Authorization` header counts as absent
-- [ ] Sign-in unit test: the session id is in the body only with `"client":"app"`
-- [ ] CORS unit tests, sending a preflight through the layer in memory: `https://localhost` is allowed without credentials, both with no origins configured and with some configured; configured origins keep credentials; `Authorization` is allowed
-- [ ] The missing-session error is renamed and still answers 401
-- [ ] `api.test.ts`: the bearer header is sent in cross-origin mode while a credential is held, and never with an empty base
-- [ ] Credential store tests: kept on sign-in, cleared on sign-out and on a definite 401, kept on an unreachable Server
-- [ ] A bearer request to sign-out ends the session on the Server
-- [ ] In the browser, the bundle at `https://localhost` signs in to a Server on another origin, keeps the session across a reload, and browses the library
-- [ ] With an empty API base, sign-in requests and responses are unchanged and no credential is stored
-- [ ] `mise run check` is at 0 errors and 0 warnings
+- [x] Credential order unit tests: cookie before bearer, a present but invalid cookie is not followed by a bearer check, a malformed `Authorization` header counts as absent
+- [x] Sign-in unit test: the session id is in the body only with `"client":"app"`
+- [x] CORS unit tests, sending a preflight through the layer in memory: `https://localhost` is allowed without credentials, both with no origins configured and with some configured; configured origins keep credentials; `Authorization` is allowed
+- [x] The missing-session error is renamed and still answers 401
+- [x] `api.test.ts`: the bearer header is sent in cross-origin mode while a credential is held, and never with an empty base
+- [x] Credential store tests: kept on sign-in, cleared on sign-out and on a definite 401, kept on an unreachable Server
+- [x] A bearer request to sign-out ends the session on the Server
+- [x] In the browser, the bundle at `https://localhost` signs in to a Server on another origin, keeps the session across a reload, and browses the library
+- [x] With an empty API base, sign-in requests and responses are unchanged and no credential is stored
+- [x] `mise run check` is at 0 errors and 0 warnings
+
+**Verified:** the browser box was checked locally: `VITE_DEV_API_BASE=http://127.0.0.1:8080 bun run build --mode development`, served by nginx at `https://localhost` with a self-signed cert, driven by headless Chrome with a throwaway profile against a local Server. Sign-in kept a credential, a reload stayed signed in, `/albums` listed the library, and deleting the session on the Server sent the next load to `/login` with the credential cleared. Covers answered 401, as expected until ticket 03. A curl run confirmed a bearer sign-out deletes the session row.

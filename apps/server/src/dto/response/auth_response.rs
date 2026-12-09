@@ -16,6 +16,14 @@ pub struct CurrentUserResponse {
     preferences: UserPreferences,
 }
 
+/// What sign-in answers to the app: the session id it sends back as
+/// `Authorization: Bearer`.
+#[api_type("response/auth")]
+#[derive(Debug, Serialize)]
+pub struct SignInResponse {
+    pub session_id: String,
+}
+
 impl From<User> for CurrentUserResponse {
     fn from(value: User) -> Self {
         Self {
