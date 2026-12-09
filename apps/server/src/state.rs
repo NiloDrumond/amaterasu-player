@@ -29,6 +29,7 @@ pub struct AppState {
     pub trust_proxy_headers: bool,
     /// Loaded once at startup; the row never changes while the Server runs.
     pub server_identity: Arc<ServerIdentity>,
+    pub media_token_ttl: chrono::Duration,
 }
 
 impl FromRef<AppState> for () {
@@ -49,6 +50,7 @@ impl AppState {
         transcoder: Arc<TranscodeService>,
         trust_proxy_headers: bool,
         server_identity: ServerIdentity,
+        media_token_ttl: chrono::Duration,
     ) -> Self {
         Self {
             db,
@@ -63,6 +65,7 @@ impl AppState {
             transcoder,
             trust_proxy_headers,
             server_identity: Arc::new(server_identity),
+            media_token_ttl,
         }
     }
 }

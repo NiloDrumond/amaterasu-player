@@ -77,6 +77,13 @@ async fn main() -> anyhow::Result<()> {
         );
     }
 
+    if config.media_token_ttl != auth::media_token::MEDIA_TOKEN_TTL {
+        tracing::warn!(
+            seconds = config.media_token_ttl.num_seconds(),
+            "MEDIA_TOKEN_TTL_SECS shortens media tokens (dev build only)"
+        );
+    }
+
     let db_pool = db::create_pool(&config.database_url, config.database_max_connections).await?;
     tracing::info!("Database connected");
 
@@ -196,6 +203,7 @@ async fn main() -> anyhow::Result<()> {
         transcoder.clone(),
         config.trust_proxy_headers,
         server_identity,
+        config.media_token_ttl,
     );
 
     let tasks_state = app_state.clone();

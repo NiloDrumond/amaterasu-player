@@ -1,3 +1,4 @@
+use crate::auth::media_token;
 use std::env;
 use std::fmt;
 
@@ -20,6 +21,9 @@ pub struct Config {
     pub cors_allowed_origins: Option<String>,
     pub transcode_concurrency: usize,
     pub transcode_cache_max_bytes: u64,
+    /// Six hours, unless `MEDIA_TOKEN_TTL_SECS` shortens it in a dev build;
+    /// see [`media_token::ttl_from`].
+    pub media_token_ttl: chrono::Duration,
     pub musicbrainz: MusicBrainzConfig,
 }
 
@@ -94,6 +98,7 @@ impl Config {
             transcode_cache_max_bytes: parse_cache_max_bytes(
                 optional_env("TRANSCODE_CACHE_MAX_GB").as_deref(),
             ),
+            media_token_ttl: media_token::ttl_from(optional_env("MEDIA_TOKEN_TTL_SECS").as_deref()),
             musicbrainz,
         })
     }
@@ -152,6 +157,7 @@ impl fmt::Debug for Config {
             .field("cors_allowed_origins", &self.cors_allowed_origins)
             .field("transcode_concurrency", &self.transcode_concurrency)
             .field("transcode_cache_max_bytes", &self.transcode_cache_max_bytes)
+            .field("media_token_ttl", &self.media_token_ttl)
             .field("musicbrainz", &self.musicbrainz)
             .finish()
     }
