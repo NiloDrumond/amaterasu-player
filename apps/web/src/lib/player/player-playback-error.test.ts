@@ -118,8 +118,9 @@ describe('a remote track in cross-origin mode', () => {
 	function crossOrigin(...ids: string[]) {
 		setApiBase('https://music.example');
 		let token = 1;
-		const refreshMediaToken = vi.fn(async () => {
+		const refreshMediaToken = vi.fn(async (): Promise<string | null> => {
 			token += 1;
+			return String(token);
 		});
 		const player = new PlayerState(
 			async (t): Promise<ResolvedUrl> => ({
@@ -145,6 +146,46 @@ describe('a remote track in cross-origin mode', () => {
 		expect(player.isPlaying).toBe(true);
 		expect(player.streamUrl).toBe('/stream/a?token=2');
 		expect(player.takeResumePosition()).toBe(42);
+		expect(player.takeResumePosition()).toBeNull();
+	});
+
+	// Story 10: a token that runs out while the track sits paused.
+	it('refreshes the media token for a paused track and resumes there on the next play', async () => {
+		const { player, refreshMediaToken } = crossOrigin('a', 'b');
+		await vi.waitFor(() => expect(player.streamUrl).toBe('/stream/a?token=1'));
+		player.currentTime = 42;
+		player.toggle();
+
+		expect(await player.onPlaybackError()).toBe('retried');
+
+		expect(refreshMediaToken).toHaveBeenCalledOnce();
+		expect(player.currentTrack?.id).toBe('a');
+		expect(player.isPlaying).toBe(false);
+		expect(player.streamUrl).toBe('/stream/a?token=2');
+		expect(player.takeResumePosition()).toBe(42);
+	});
+
+	it('skips without reloading when no fresh token can be had', async () => {
+		const { player, refreshMediaToken } = crossOrigin('a', 'b');
+		refreshMediaToken.mockResolvedValueOnce(null);
+		await vi.waitFor(() => expect(player.streamUrl).toBe('/stream/a?token=1'));
+
+		expect(await player.onPlaybackError()).toBe('skipped');
+
+		expect(player.currentTrack?.id).toBe('b');
+		expect(player.takeResumePosition()).toBeNull();
+	});
+
+	it('leaves a paused track alone when no fresh token can be had', async () => {
+		const { player, refreshMediaToken } = crossOrigin('a', 'b');
+		refreshMediaToken.mockResolvedValueOnce(null);
+		await vi.waitFor(() => expect(player.streamUrl).toBe('/stream/a?token=1'));
+		player.toggle();
+
+		expect(await player.onPlaybackError()).toBe('ignored');
+
+		expect(player.currentTrack?.id).toBe('a');
+		expect(player.streamUrl).toBe('/stream/a?token=1');
 		expect(player.takeResumePosition()).toBeNull();
 	});
 
@@ -186,7 +227,7 @@ describe('a remote track in cross-origin mode', () => {
 	it('skips a downloaded track straight away', async () => {
 		setApiBase('https://music.example');
 		vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
-		const refreshMediaToken = vi.fn(async () => {});
+		const refreshMediaToken = vi.fn(async () => 'fresh');
 		const player = new PlayerState(
 			async (t): Promise<ResolvedUrl> => ({ url: `blob:${t.id}`, isLocal: true }),
 			undefined,
@@ -204,7 +245,7 @@ describe('a remote track in cross-origin mode', () => {
 
 describe('a remote track in the web deployment', () => {
 	it('skips straight away without asking for a media token', async () => {
-		const refreshMediaToken = vi.fn(async () => {});
+		const refreshMediaToken = vi.fn(async () => 'fresh');
 		const player = new PlayerState(
 			async (t): Promise<ResolvedUrl> => ({ url: `/stream/${t.id}`, isLocal: false }),
 			undefined,

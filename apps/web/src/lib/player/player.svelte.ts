@@ -52,8 +52,8 @@ export type StreamUrlResolver = (track: TrackResponse) => Promise<ResolvedUrl>;
 /** Records a play. The protected shell passes the Outbox's, so a play with no server waits. */
 export type Scrobbler = (play: Play) => Promise<void> | void;
 
-/** Makes sure a fresh media token is held, minting one if it has run out. */
-export type MediaTokenRefresher = () => Promise<unknown>;
+/** Mints a new media token, whatever the one held looks like. Null when none can be had. */
+export type MediaTokenRefresher = () => Promise<string | null>;
 
 /** Sends the play once and forgets it, for a player built outside the shell. */
 const sendScrobble: Scrobbler = async ({ trackId, contextAlbumId, contextPlaylistId }) => {
@@ -127,7 +127,7 @@ export class PlayerState {
 	constructor(
 		resolve: StreamUrlResolver = resolveFromOfflineStorage,
 		scrobble: Scrobbler = sendScrobble,
-		refreshMediaToken: MediaTokenRefresher = () => mediaTokens.ensure(),
+		refreshMediaToken: MediaTokenRefresher = () => mediaTokens.renew(),
 	) {
 		this.resolve = resolve;
 		this.scrobble = scrobble;
@@ -263,10 +263,17 @@ export class PlayerState {
 	 * offline. Moves on, so a mixed queue reaches its next playable track, and
 	 * stops once there is nothing left to try. Repeat one skips too: it would
 	 * only fail the same way again.
+	 *
+	 * A media token can run out while the track sits paused too, so that one
+	 * is retried whether playing or not; any other failure while paused is
+	 * left for the next play.
 	 */
 	async onPlaybackError(): Promise<PlaybackFailure> {
+		if (this.mayBeExpiredToken()) {
+			const retry = await this.retryWithFreshToken();
+			if (retry !== 'no-token') return retry;
+		}
 		if (!this.isPlaying) return 'ignored';
-		if (this.mayBeExpiredToken()) return this.retryWithFreshToken();
 		this.failuresInARow += 1;
 		if (this.stopAfterCurrent || !this.hasNext || this.failuresInARow >= this.queue.length) {
 			this.stopAfterCurrent = false;
@@ -292,14 +299,19 @@ export class PlayerState {
 		);
 	}
 
-	/** Resolves the current track again with a fresh token, to resume where it failed. */
-	private async retryWithFreshToken(): Promise<PlaybackFailure> {
+	/**
+	 * Resolves the current track again with a fresh token, to resume where it
+	 * failed, playing or paused as it was. Reloads nothing when no fresh token
+	 * can be had, as with the Server unreachable.
+	 */
+	private async retryWithFreshToken(): Promise<'retried' | 'ignored' | 'no-token'> {
 		this.retriedWithFreshToken = true;
 		const position = this.currentTime;
 		const resolution = this.resolution;
-		await this.refreshMediaToken();
+		const token = await this.refreshMediaToken();
 		// The listener moved on while the token was minted.
 		if (resolution !== this.resolution) return 'ignored';
+		if (token === null) return 'no-token';
 		this.resumePosition = position;
 		await this.loadUrl(this.currentTrack);
 		return 'retried';
