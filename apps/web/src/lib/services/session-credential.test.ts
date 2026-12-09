@@ -5,14 +5,12 @@ import {
 	heldSessionCredential,
 	keepSessionCredential,
 	localStorageCredentialStore,
-	resetSessionCredentialForTests,
 	setCredentialStore,
 } from './session-credential';
 
 beforeEach(() => {
 	stubLocalStorage();
 	setCredentialStore(localStorageCredentialStore);
-	resetSessionCredentialForTests();
 });
 afterEach(() => {
 	vi.unstubAllGlobals();
@@ -30,7 +28,7 @@ describe('session credential', () => {
 
 	it('survives a reload: a fresh start reads it back from the store', async () => {
 		await keepSessionCredential('s3ss10n');
-		resetSessionCredentialForTests();
+		setCredentialStore(localStorageCredentialStore);
 		expect(await heldSessionCredential()).toBe('s3ss10n');
 	});
 
@@ -38,7 +36,7 @@ describe('session credential', () => {
 		await keepSessionCredential('s3ss10n');
 		await forgetSessionCredential();
 		expect(await heldSessionCredential()).toBeNull();
-		resetSessionCredentialForTests();
+		setCredentialStore(localStorageCredentialStore);
 		expect(await heldSessionCredential()).toBeNull();
 	});
 
@@ -54,7 +52,7 @@ describe('session credential', () => {
 				throw new Error('blocked');
 			},
 		});
-		resetSessionCredentialForTests();
+		setCredentialStore(localStorageCredentialStore);
 		expect(await heldSessionCredential()).toBeNull();
 		await expect(keepSessionCredential('s3ss10n')).resolves.toBeUndefined();
 	});

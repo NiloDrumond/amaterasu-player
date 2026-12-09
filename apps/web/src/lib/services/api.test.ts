@@ -5,7 +5,8 @@ import { stubLocalStorage } from './auth-test-support';
 import {
 	forgetSessionCredential,
 	keepSessionCredential,
-	resetSessionCredentialForTests,
+	localStorageCredentialStore,
+	setCredentialStore,
 } from './session-credential';
 
 function makeFetch(status: number, body: unknown): typeof fetch {
@@ -163,7 +164,7 @@ describe('api bearer session', () => {
 
 	beforeEach(() => {
 		stubLocalStorage();
-		resetSessionCredentialForTests();
+		setCredentialStore(localStorageCredentialStore);
 	});
 	afterEach(() => {
 		setApiBase('');
@@ -187,7 +188,7 @@ describe('api bearer session', () => {
 	it('picks up a credential kept before a reload', async () => {
 		setApiBase('https://music.example.com');
 		await keepSessionCredential('s3ss10n');
-		resetSessionCredentialForTests();
+		setCredentialStore(localStorageCredentialStore);
 		const mockFetch = okFetch();
 
 		await api(mockFetch, '/api/test');

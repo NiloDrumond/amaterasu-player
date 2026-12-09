@@ -7,7 +7,8 @@ import { readCachedUser, writeCachedUser } from './offline-identity';
 import {
 	heldSessionCredential,
 	keepSessionCredential,
-	resetSessionCredentialForTests,
+	localStorageCredentialStore,
+	setCredentialStore,
 } from './session-credential';
 
 const cached = makeUser({ name: 'Cached' });
@@ -62,7 +63,7 @@ describe('session credential in cross-origin mode', () => {
 	const credentials = { email: 'nilo@example.com', password: 'secret1' };
 
 	beforeEach(() => {
-		resetSessionCredentialForTests();
+		setCredentialStore(localStorageCredentialStore);
 		setApiBase(SERVER);
 		// Sign-in starts the media token holder, which reaches the Server
 		// through the global fetch: keep it off the network.
@@ -84,7 +85,7 @@ describe('session credential in cross-origin mode', () => {
 		expect(JSON.parse(init.body as string)).toEqual({ ...credentials, client: 'app' });
 		expect(await heldSessionCredential()).toBe('s3ss10n');
 		// A reload reads it back.
-		resetSessionCredentialForTests();
+		setCredentialStore(localStorageCredentialStore);
 		expect(await heldSessionCredential()).toBe('s3ss10n');
 	});
 
@@ -132,7 +133,7 @@ describe('session credential in cross-origin mode', () => {
 });
 
 describe('sign-in with an empty API base', () => {
-	beforeEach(() => resetSessionCredentialForTests());
+	beforeEach(() => setCredentialStore(localStorageCredentialStore));
 
 	it('sends exactly what it sends today and keeps no credential', async () => {
 		// The Server answers the browser's sign-in with a cookie and no body.
@@ -172,7 +173,7 @@ describe('media token', () => {
 		fetch.mock.calls.filter(([url]) => String(url).endsWith('/api/auth/media-token'));
 
 	beforeEach(() => {
-		resetSessionCredentialForTests();
+		setCredentialStore(localStorageCredentialStore);
 		stopMediaTokens();
 	});
 	afterEach(() => {

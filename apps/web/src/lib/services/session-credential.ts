@@ -46,6 +46,7 @@ let store: CredentialStore = localStorageCredentialStore;
 /** Read from the store once, on first use, then kept in memory. */
 let held: Promise<string | null> | null = null;
 
+/** Swaps the store; the next read loads from it, as a fresh start does. */
 export function setCredentialStore(next: CredentialStore): void {
 	store = next;
 	held = null;
@@ -64,9 +65,4 @@ export async function keepSessionCredential(sessionId: string): Promise<void> {
 export async function forgetSessionCredential(): Promise<void> {
 	held = Promise.resolve(null);
 	await store.clear();
-}
-
-/** Drops the in-memory copy, as a reload does. */
-export function resetSessionCredentialForTests(): void {
-	held = null;
 }
