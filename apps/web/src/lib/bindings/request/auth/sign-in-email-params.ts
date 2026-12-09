@@ -6,7 +6,8 @@ export type SignInEmailParams = {
 	password: string;
 	/**
 	 * Which client is signing in. Only the app asks for the session id in
-	 * the body; the browser keeps it in its HttpOnly cookie alone.
+	 * the body; the browser keeps it in its HttpOnly cookie alone. A value
+	 * this Server does not know counts as absent, so it signs in as the browser.
 	 */
 	client?: SignInClient;
 };

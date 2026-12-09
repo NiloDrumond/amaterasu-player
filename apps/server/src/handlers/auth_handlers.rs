@@ -195,11 +195,22 @@ mod tests {
         assert_eq!(body, serde_json::json!({ "sessionId": "s3ss10n" }));
     }
 
-    #[test]
-    fn an_unknown_client_is_rejected() {
-        let parsed = serde_json::from_value::<SignInEmailParams>(
-            serde_json::json!({ "email": "a@b.co", "password": "secret1", "client": "tv" }),
-        );
-        assert!(parsed.is_err());
+    #[tokio::test]
+    async fn an_unknown_client_signs_in_as_the_browser() {
+        // `client` is optional: a value this Server does not know, as a newer
+        // client might send, counts as leaving it out.
+        for client in [
+            serde_json::json!("tv"),
+            serde_json::json!(5),
+            serde_json::Value::Null,
+        ] {
+            let (cookie, body) = sign_in_as(
+                serde_json::json!({ "email": "a@b.co", "password": "secret1", "client": client }),
+            )
+            .await;
+
+            assert!(cookie.unwrap().starts_with("SESSION=s3ss10n;"));
+            assert!(body.is_empty(), "for {client}");
+        }
     }
 }
