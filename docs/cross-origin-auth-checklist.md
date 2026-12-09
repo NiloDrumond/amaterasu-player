@@ -137,9 +137,9 @@ were told apart.
       `outbox` was empty. `track_plays` had the play at `19:22:26.06`, its real
       time, under the same `client_play_id`, and `track_favorites` had *Old
       Woods*.
-- [ ] **FAILED.** An expired token mid-track, forced with a short TTL in a dev
-      build, resumes once.
-      See "Failed: expiry mid-track" below.
+- [x] An expired token mid-track, forced with a short TTL in a dev build,
+      resumes once. **Failed on the first walk, passed after `ba49da3`.**
+      See "Expiry mid-track: failed, fixed, re-walked" below.
 - [x] Sign-out ends the session, and media URLs stop working.
       Before sign-out, a cover URL, a stream URL and a download URL carrying the
       page's current token all answered 200/206 with no credentials, and the
@@ -181,7 +181,10 @@ were told apart.
       unseen by the protocol rather than unsent: the same cover with no cookie
       answers 401, and this one got 200.
 
-## Failed: expiry mid-track
+## Expiry mid-track: failed, fixed, re-walked
+
+### First walk (failed)
+
 
 Server restarted with `MEDIA_TOKEN_TTL_SECS=30` (it logged `MEDIA_TOKEN_TTL_SECS
 shortens media tokens (dev build only) seconds=30`). Album *The Last Spell
@@ -230,8 +233,65 @@ TTL: with the real 6 h TTL the holder refreshes at half-life.
   paused with the position back at **3.1 s**, where it was paused, not the
   84 s seek target. Pressing Play played on from 3.1 s. No toast and no skip.
 
-Not fixed, as instructed. The box stays open until the playing case resumes
-playing, and then the walk needs repeating.
+Not fixed, as instructed. The box stayed open until the playing case resumed
+playing.
+
+### Causes
+
+1. **The failure's own `pause`.** Chrome fires `pause` right after `error`. The
+   bar mirrors it into `player.isPlaying` while the fresh token is minted, so
+   the retry reloaded a track the player now thought paused.
+2. **The retry was spent per track for good.** *Mist* had started while the
+   holder held only an expired token, so its first URL had no token, got 401
+   and spent the one retry at once (that reload played, after a press of
+   Play). Its later expiry then found the retry gone, and the player skipped.
+   *A Sea Of Laments* then started on a URL with no token in the same way.
+
+### Fix (`ba49da3`)
+
+`onPlaybackError()` reads whether the track was playing when the error
+arrived, before the element's `pause` lands, and a retried track goes on as it
+was; a playing track whose retry gets no token now skips rather than being
+ignored. The retry is re-armed once the track plays (`playing`), so each good
+load of a track earns one retry: a track can no longer spend its retry on a
+stale start. A retry whose reload fails at once still skips. Three new cases
+in `player-playback-error.test.ts` reproduce both causes and failed before the
+fix.
+
+### Re-walk, 2026-12-09
+
+Same setup as above: a dev Server with `MEDIA_TOKEN_TTL_SECS=30` (logged), the
+shipped nginx with the three TLS lines in Docker, a dev bundle at
+`https://localhost`, headless Chrome with a throwaway profile. This time
+`LIBRARY_PATH` was only *The Last Spell Soundtrack* (27 tracks), a throwaway
+database `amaterasu_fix04` and admin `fix04@test.local`. Seeks went through the
+bar's seek slider, as a listener's do.
+
+- **While playing: passed, 3 of 3.** *Commander's Theme (Trailer Version)*,
+  playing, seek 36 s after its `src` was set to an unbuffered 57–62 s: stream
+  **401**, mint 200, the same track with the new token **206**. Trace:
+  `error` → `pause` → `abort` → `emptied` → `play` → `loadstart` →
+  `loadedmetadata` at 62 s → `seeked` → **`playing`** at 62 s. Eight seconds
+  later the element was playing at 70 s and the bar showed **Pause**. No toast,
+  no skip.
+- **A track started on a stale holder (the *Mist* case): passed.** Started
+  *Commander's Theme* 36 s after sign-in, when the holder held only an expired
+  token. Its first URL had **no token** and got 401; the retry loaded it with a
+  fresh token and it **played** from 0 s. 40 s later, a seek to 62 s got 401,
+  a **second** retry (mint, 206), and it played on from 62 s, same track.
+  The same script against a bundle built from `839826d` (before the fix)
+  reproduced both causes: the start stayed paused at 0 s, and after pressing
+  Play the later seek got no retry and the player **skipped** to *Sanctus
+  Overdrive*, whose first URL had no token and which then stayed paused.
+- **While paused: still passes.** *Sanctus Overdrive* paused at 3.2 s, 36 s
+  wait, Play: played on from 3.2 s (buffered, no request). Paused again,
+  36 s wait, seek of the paused element to 100 s: stream 401, mint, 206; the
+  element stayed **paused** at 100 s with the bar on Play, no toast. Play then
+  played on from 100 s.
+
+Everything was removed afterwards: the Server, the nginx container, Chrome and
+its profile, both bundles, the throwaway database, and the dev Postgres
+container was stopped again.
 
 ## Still to repeat against the deployed Server (Nilo)
 

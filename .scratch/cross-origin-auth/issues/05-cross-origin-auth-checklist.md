@@ -14,7 +14,7 @@
 - [x] A download
 - [x] A scrobble and a favourite reach the Server
 - [x] The Outbox replays with the bearer session
-- [ ] An expired token mid-track, forced with a short TTL in a dev build, resumes once
+- [x] An expired token mid-track, forced with a short TTL in a dev build, resumes once
 - [x] Sign-out ends the session, and media URLs stop working
 - [x] The nginx access log shows scrubbed `token` values
 - [x] The browser deployment is unchanged: cookie sign-in, same media URLs, no media-token request
@@ -37,3 +37,10 @@ nginx config in Docker and headless Chrome; recorded in
   redeploy), the nginx access log on the real deployment, the cross-origin walk
   against the deployed Server, the browser deployment there, and hearing
   playback. Steps are in the checklist's last section.
+
+**2026-12-09, expiry fix (agent).** Fixed in `ba49da3` and re-walked locally:
+the playing case now resumes playing at the same position (3 of 3), a track
+that started on a stale token gets a retry again later instead of skipping
+(the 4th-run cause), and the paused case still works. Details under
+"Expiry mid-track: failed, fixed, re-walked" in the checklist. The
+deployed-Server items above are still Nilo's.
