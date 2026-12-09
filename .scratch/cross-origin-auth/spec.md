@@ -143,3 +143,12 @@ The repo has no DB-backed handler tests, and this spec adds none. Session lookup
 - In the app, covers get a new URL every time the token refreshes, so the WebView's HTTP cache misses for them about every 3 hours. This is accepted. Downloaded covers come from IndexedDB and are not affected.
 - The minimum Server version P6b warns about is the release that ships this spec.
 - The term **media token** is new. If it settles, it belongs in `GLOSSARY.md` under Connection.
+
+## Comments
+
+- Review fixes after tickets 01-04: a media token that expires while the track sits paused is retried too, and the retry mints a new token (`MediaTokenHolder.renew()`) instead of trusting the device clock; with no token to be had it falls through to the normal skip. `GET /api/server` has its own rate-limit bucket with sign-in's limits. An unknown `client` value signs in as the browser. `MEDIA_TOKEN_TTL_SECS` is read through `config.rs`.
+- The nginx error log is not scrubbed: nginx has no `log_format` for it, and silencing it would hide real errors. The residual risk is noted in `infra/docker/nginx.conf`.
+- Follow-ups, not fixed here:
+  - `GET /api/server` reports `CARGO_PKG_VERSION`, which is always `0.1.0`. P6c's release must feed the real version into the build, or P6b's minimum-version warning has nothing to compare.
+  - Client logs still post to same-origin `/api/client-logs`, so the app's logs never reach the Server. P6b should route them to the Server's address.
+  - The session id lives in `localStorage` until P6b's `@capacitor/preferences` store replaces it.
