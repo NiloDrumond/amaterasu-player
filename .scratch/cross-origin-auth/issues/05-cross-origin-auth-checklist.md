@@ -4,17 +4,36 @@
 
 **Blocked by:** 01, 02, 03, 04
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
-- [ ] The identity migration applies to an existing database, and `GET /api/server` answers with a stable `instanceId`
-- [ ] Sign-in, and a reload that keeps the session
-- [ ] Browsing the library
-- [ ] Playback with sound and the visualizer, and seeking
-- [ ] Covers and lockscreen artwork
-- [ ] A download
-- [ ] A scrobble and a favourite reach the Server
-- [ ] The Outbox replays with the bearer session
+- [x] The identity migration applies to an existing database, and `GET /api/server` answers with a stable `instanceId`
+- [x] Sign-in, and a reload that keeps the session
+- [x] Browsing the library
+- [x] Playback with sound and the visualizer, and seeking
+- [x] Covers and lockscreen artwork
+- [x] A download
+- [x] A scrobble and a favourite reach the Server
+- [x] The Outbox replays with the bearer session
 - [ ] An expired token mid-track, forced with a short TTL in a dev build, resumes once
-- [ ] Sign-out ends the session, and media URLs stop working
-- [ ] The nginx access log shows scrubbed `token` values
-- [ ] The browser deployment is unchanged: cookie sign-in, same media URLs, no media-token request
+- [x] Sign-out ends the session, and media URLs stop working
+- [x] The nginx access log shows scrubbed `token` values
+- [x] The browser deployment is unchanged: cookie sign-in, same media URLs, no media-token request
+
+## Comments
+
+**2026-12-09, local walk (agent).** Walked against a local Server, the shipped
+nginx config in Docker and headless Chrome; recorded in
+`docs/cross-origin-auth-checklist.md`. Ticked boxes passed locally.
+
+- **Failed: expiry mid-track while playing.** The 401 is retried once with a
+  fresh token at the same position, but playback stays paused: the element
+  fires `pause` on the error, the bar's `onpause` clears `player.isPlaying`, and
+  the retry restores a paused track. Seen 3 times out of 4. The 4th time the
+  first error got no retry and the player skipped to the next track (cause not
+  found). The paused case worked. Left unfixed, as instructed; it needs a fix
+  and a re-walk.
+- **Left for Nilo, against the deployed Server:** the migration on the
+  production database (with `instanceId` stable across a restart and a
+  redeploy), the nginx access log on the real deployment, the cross-origin walk
+  against the deployed Server, the browser deployment there, and hearing
+  playback. Steps are in the checklist's last section.
