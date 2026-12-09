@@ -1,4 +1,5 @@
 use std::net::{IpAddr, SocketAddr};
+use std::sync::LazyLock;
 
 use axum::{
     extract::{ConnectInfo, State},
@@ -8,7 +9,7 @@ use axum::{
 };
 use axum_extra::extract::cookie::{Cookie, CookieJar};
 use axum_valid::Garde;
-use chrono::Utc;
+use chrono::{Duration, Utc};
 
 use crate::{
     auth::{media_token, AuthUser, ExtractedSession, SESSION_COOKIE_NAME, SESSION_DURATION_HOURS},
@@ -125,6 +126,19 @@ pub async fn sign_out(
     Ok(CookieJar::new().add(cookie))
 }
 
+/// The media-token TTL, read once. `MEDIA_TOKEN_TTL_SECS` shortens it in a
+/// dev build only; see [`media_token::ttl_from`].
+static MEDIA_TOKEN_TTL: LazyLock<Duration> = LazyLock::new(|| {
+    let ttl = media_token::ttl_from(std::env::var("MEDIA_TOKEN_TTL_SECS").ok().as_deref());
+    if ttl != media_token::MEDIA_TOKEN_TTL {
+        tracing::warn!(
+            seconds = ttl.num_seconds(),
+            "Media tokens use a shortened dev-build TTL"
+        );
+    }
+    ttl
+});
+
 /// Mints a media token for the session the request is authenticated by.
 pub async fn mint_media_token(
     State(state): State<AppState>,
@@ -135,6 +149,7 @@ pub async fn mint_media_token(
         auth_user.user.id,
         &auth_user.session.id,
         Utc::now(),
+        *MEDIA_TOKEN_TTL,
     );
     Json(MediaTokenResponse {
         token: minted.token,

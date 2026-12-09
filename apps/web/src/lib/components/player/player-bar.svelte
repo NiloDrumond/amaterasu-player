@@ -67,11 +67,19 @@
 		}
 	});
 
-	function onAudioError() {
+	async function onAudioError() {
 		if (audioEl?.error?.code === MediaError.MEDIA_ERR_ABORTED) return;
 		const title = player.currentTrack?.title;
-		if (player.onPlaybackError() === 'ignored') return;
+		const outcome = await player.onPlaybackError();
+		// A retry with a fresh media token is not a failure the listener sees.
+		if (outcome === 'ignored' || outcome === 'retried') return;
 		toast.error(`Couldn't play "${title}"`, { id: PLAYBACK_ERROR_TOAST });
+	}
+
+	/** A track retried with a fresh media token picks up where it failed. */
+	function onLoadedMetadata() {
+		const position = player.takeResumePosition();
+		if (audioEl && position !== null) audioEl.currentTime = position;
 	}
 
 	function onBarClick(e: MouseEvent) {
@@ -113,6 +121,7 @@
 			onpause={() => (player.isPlaying = false)}
 			onplaying={() => player.onPlaybackStarted()}
 			onerror={onAudioError}
+			onloadedmetadata={onLoadedMetadata}
 			ontimeupdate={() => player.maybeScrobble()}
 			onended={() => player.onEnded()}
 			preload="metadata"

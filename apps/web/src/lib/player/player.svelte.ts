@@ -1,4 +1,6 @@
 import type { TrackResponse } from '$lib/bindings/response/track/track-response';
+import { isCrossOriginMode } from '$lib/config';
+import { mediaTokens } from '$lib/services/media-token';
 import { scrobbleTrack } from '$lib/services/track-service';
 import { getOfflineStorage } from '$lib/offline/offline-storage';
 import {
@@ -12,7 +14,7 @@ import { getContext, onDestroy, setContext } from 'svelte';
 
 export type RepeatMode = 'off' | 'all' | 'one';
 
-export type PlaybackFailure = 'ignored' | 'skipped' | 'stopped';
+export type PlaybackFailure = 'ignored' | 'retried' | 'skipped' | 'stopped';
 
 const PLAYER_KEY = Symbol.for('amaterasu-player');
 
@@ -49,6 +51,9 @@ export type StreamUrlResolver = (track: TrackResponse) => Promise<ResolvedUrl>;
 
 /** Records a play. The protected shell passes the Outbox's, so a play with no server waits. */
 export type Scrobbler = (play: Play) => Promise<void> | void;
+
+/** Makes sure a fresh media token is held, minting one if it has run out. */
+export type MediaTokenRefresher = () => Promise<unknown>;
 
 /** Sends the play once and forgets it, for a player built outside the shell. */
 const sendScrobble: Scrobbler = async ({ trackId, contextAlbumId, contextPlaylistId }) => {
@@ -100,6 +105,11 @@ export class PlayerState {
 	private ownedUrl: string | null = null;
 	/** Tracks failed since one last played; bounds skipping round a repeating queue. */
 	private failuresInARow = 0;
+	private refreshMediaToken: MediaTokenRefresher;
+	/** Whether the current track has had its one retry with a fresh media token. */
+	private retriedWithFreshToken = false;
+	/** Where to seek once the element has loaded a retried URL. */
+	private resumePosition: number | null = null;
 
 	currentItem = $derived<QueueItem | null>(this.queue[this.index] ?? null);
 	currentTrack = $derived<TrackResponse | null>(this.currentItem?.track ?? null);
@@ -117,9 +127,11 @@ export class PlayerState {
 	constructor(
 		resolve: StreamUrlResolver = resolveFromOfflineStorage,
 		scrobble: Scrobbler = sendScrobble,
+		refreshMediaToken: MediaTokenRefresher = () => mediaTokens.ensure(),
 	) {
 		this.resolve = resolve;
 		this.scrobble = scrobble;
+		this.refreshMediaToken = refreshMediaToken;
 	}
 
 	/**
@@ -134,6 +146,13 @@ export class PlayerState {
 		// URL every time, so comparing URLs would reassign the same bytes.
 		if (trackId === this.urlTrackId) return;
 		this.urlTrackId = trackId;
+		this.retriedWithFreshToken = false;
+		this.resumePosition = null;
+		await this.loadUrl(track);
+	}
+
+	/** Resolves `track` into `streamUrl`, replacing whatever URL is there. */
+	private async loadUrl(track: TrackResponse | null) {
 		const resolution = ++this.resolution;
 		this.releaseUrl();
 		if (!track) return;
@@ -245,8 +264,9 @@ export class PlayerState {
 	 * stops once there is nothing left to try. Repeat one skips too: it would
 	 * only fail the same way again.
 	 */
-	onPlaybackError(): PlaybackFailure {
+	async onPlaybackError(): Promise<PlaybackFailure> {
 		if (!this.isPlaying) return 'ignored';
+		if (this.mayBeExpiredToken()) return this.retryWithFreshToken();
 		this.failuresInARow += 1;
 		if (this.stopAfterCurrent || !this.hasNext || this.failuresInARow >= this.queue.length) {
 			this.stopAfterCurrent = false;
@@ -256,6 +276,43 @@ export class PlayerState {
 		}
 		this.next();
 		return 'skipped';
+	}
+
+	/**
+	 * An element error cannot show the status, so in cross-origin mode any
+	 * failure of a remote URL may be its media token running out. Local bytes
+	 * and the web deployment carry no token.
+	 */
+	private mayBeExpiredToken(): boolean {
+		return (
+			isCrossOriginMode() &&
+			!this.retriedWithFreshToken &&
+			this.streamUrl !== null &&
+			this.ownedUrl === null
+		);
+	}
+
+	/** Resolves the current track again with a fresh token, to resume where it failed. */
+	private async retryWithFreshToken(): Promise<PlaybackFailure> {
+		this.retriedWithFreshToken = true;
+		const position = this.currentTime;
+		const resolution = this.resolution;
+		await this.refreshMediaToken();
+		// The listener moved on while the token was minted.
+		if (resolution !== this.resolution) return 'ignored';
+		this.resumePosition = position;
+		await this.loadUrl(this.currentTrack);
+		return 'retried';
+	}
+
+	/**
+	 * The position a retried URL should resume at, once its metadata has
+	 * loaded. Answers it once.
+	 */
+	takeResumePosition(): number | null {
+		const position = this.resumePosition;
+		this.resumePosition = null;
+		return position;
 	}
 
 	toggleShuffle() {

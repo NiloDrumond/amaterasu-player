@@ -21,6 +21,23 @@ type HmacSha256 = Hmac<Sha256>;
 /// How long a media token works after it is minted.
 pub const MEDIA_TOKEN_TTL: Duration = Duration::hours(6);
 
+/// The TTL to mint with. A dev build takes `raw`, a number of seconds, to
+/// shorten it, so an expiry mid-track can be forced by hand; it never
+/// lengthens it. A release build ignores `raw`, so production always mints
+/// with [`MEDIA_TOKEN_TTL`].
+pub fn ttl_from(raw: Option<&str>) -> Duration {
+    #[cfg(debug_assertions)]
+    if let Some(seconds) = raw
+        .and_then(|v| v.trim().parse::<i64>().ok())
+        .filter(|s| *s > 0)
+    {
+        return Duration::seconds(seconds).min(MEDIA_TOKEN_TTL);
+    }
+    #[cfg(not(debug_assertions))]
+    let _ = raw;
+    MEDIA_TOKEN_TTL
+}
+
 /// A freshly minted media token.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MintedMediaToken {
@@ -28,14 +45,16 @@ pub struct MintedMediaToken {
     pub expires_at: DateTime<Utc>,
 }
 
-/// Mints a media token for `session_id`, which belongs to `user_id`.
+/// Mints a media token for `session_id`, which belongs to `user_id`, that
+/// lasts `ttl`.
 pub fn mint(
     secret: &[u8],
     user_id: Uuid,
     session_id: &str,
     now: DateTime<Utc>,
+    ttl: Duration,
 ) -> MintedMediaToken {
-    let exp = now.timestamp() + MEDIA_TOKEN_TTL.num_seconds();
+    let exp = now.timestamp() + ttl.num_seconds();
     let mac = URL_SAFE_NO_PAD.encode(
         mac_for(secret, user_id, exp, session_id)
             .finalize()
@@ -43,7 +62,8 @@ pub fn mint(
     );
     MintedMediaToken {
         token: format!("{}.{exp}.{mac}", user_id.simple()),
-        expires_at: DateTime::from_timestamp(exp, 0).expect("a timestamp six hours ahead is valid"),
+        expires_at: DateTime::from_timestamp(exp, 0)
+            .expect("a timestamp at most six hours ahead is valid"),
     }
 }
 
@@ -138,7 +158,7 @@ mod tests {
 
     #[test]
     fn a_minted_token_verifies_for_its_session() {
-        let minted = mint(SECRET, user(), SESSION, now());
+        let minted = mint(SECRET, user(), SESSION, now(), MEDIA_TOKEN_TTL);
 
         assert_eq!(
             verify(&minted.token, now(), &[OTHER_SESSION, SESSION]),
@@ -148,7 +168,7 @@ mod tests {
 
     #[test]
     fn the_token_lasts_six_hours() {
-        let minted = mint(SECRET, user(), SESSION, now());
+        let minted = mint(SECRET, user(), SESSION, now(), MEDIA_TOKEN_TTL);
 
         assert_eq!(
             minted.expires_at,
@@ -163,7 +183,7 @@ mod tests {
 
     #[test]
     fn the_token_fails_once_it_expires() {
-        let minted = mint(SECRET, user(), SESSION, now());
+        let minted = mint(SECRET, user(), SESSION, now(), MEDIA_TOKEN_TTL);
 
         assert_eq!(
             verify(&minted.token, now() + Duration::hours(6), &[SESSION]),
@@ -177,14 +197,14 @@ mod tests {
 
     #[test]
     fn the_token_never_contains_the_session_id() {
-        let minted = mint(SECRET, user(), SESSION, now());
+        let minted = mint(SECRET, user(), SESSION, now(), MEDIA_TOKEN_TTL);
 
         assert!(!minted.token.contains(SESSION), "{}", minted.token);
     }
 
     #[test]
     fn a_tampered_expiry_fails() {
-        let minted = mint(SECRET, user(), SESSION, now());
+        let minted = mint(SECRET, user(), SESSION, now(), MEDIA_TOKEN_TTL);
         let later = (now() + Duration::hours(48)).timestamp().to_string();
 
         assert_eq!(
@@ -195,7 +215,7 @@ mod tests {
 
     #[test]
     fn a_tampered_account_fails() {
-        let minted = mint(SECRET, user(), SESSION, now());
+        let minted = mint(SECRET, user(), SESSION, now(), MEDIA_TOKEN_TTL);
         let other = Uuid::parse_str("7c1d2e3f-4a5b-4c6d-8e7f-901a2b3c4d5e").unwrap();
         let tampered = replace_field(&minted.token, 0, &other.simple().to_string());
 
@@ -206,7 +226,7 @@ mod tests {
 
     #[test]
     fn a_tampered_mac_fails() {
-        let minted = mint(SECRET, user(), SESSION, now());
+        let minted = mint(SECRET, user(), SESSION, now(), MEDIA_TOKEN_TTL);
         let mac = minted.token.rsplit('.').next().unwrap();
         let flipped: String = mac
             .chars()
@@ -236,16 +256,59 @@ mod tests {
 
     #[test]
     fn a_token_minted_under_another_secret_fails() {
-        let minted = mint(b"some-other-secret", user(), SESSION, now());
+        let minted = mint(
+            b"some-other-secret",
+            user(),
+            SESSION,
+            now(),
+            MEDIA_TOKEN_TTL,
+        );
 
         assert_eq!(verify(&minted.token, now(), &[SESSION]), None);
     }
 
     #[test]
     fn a_token_fails_against_a_different_session_of_the_same_account() {
-        let minted = mint(SECRET, user(), SESSION, now());
+        let minted = mint(SECRET, user(), SESSION, now(), MEDIA_TOKEN_TTL);
 
         assert_eq!(verify(&minted.token, now(), &[OTHER_SESSION]), None);
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_dev_build_can_shorten_the_ttl() {
+        assert_eq!(ttl_from(Some("30")), Duration::seconds(30));
+        assert_eq!(ttl_from(Some(" 90 ")), Duration::seconds(90));
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_dev_build_never_lengthens_the_ttl() {
+        assert_eq!(ttl_from(Some("86400")), MEDIA_TOKEN_TTL);
+    }
+
+    #[test]
+    fn an_unset_or_unusable_override_keeps_six_hours() {
+        for raw in [None, Some(""), Some("soon"), Some("0"), Some("-5")] {
+            assert_eq!(ttl_from(raw), MEDIA_TOKEN_TTL, "for {raw:?}");
+        }
+    }
+
+    #[cfg(not(debug_assertions))]
+    #[test]
+    fn a_release_build_ignores_the_override() {
+        assert_eq!(ttl_from(Some("30")), MEDIA_TOKEN_TTL);
+    }
+
+    #[test]
+    fn a_token_minted_with_a_shorter_ttl_expires_then() {
+        let minted = mint(SECRET, user(), SESSION, now(), Duration::seconds(30));
+
+        assert_eq!(minted.expires_at, now() + Duration::seconds(30));
+        assert_eq!(
+            verify(&minted.token, now() + Duration::seconds(30), &[SESSION]),
+            None
+        );
     }
 
     #[test]

@@ -6,11 +6,11 @@ An element error cannot show the status, so every playback error on a remote URL
 
 **Blocked by:** 03
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] `player-playback-error.test.ts`: in cross-origin mode, the first error on a remote track refreshes the token and resumes at the same position
-- [ ] A second error on the same track skips, or stops at the end of the queue
-- [ ] A local Downloads track skips straight away
-- [ ] With an empty API base, the track skips straight away and no token is requested
-- [ ] A dev build can shorten the media-token TTL, so ticket 05 can force an expiry
-- [ ] `mise run check` is at 0 errors and 0 warnings
+- [x] `player-playback-error.test.ts`: in cross-origin mode, the first error on a remote track refreshes the token and resumes at the same position
+- [x] A second error on the same track skips, or stops at the end of the queue
+- [x] A local Downloads track skips straight away
+- [x] With an empty API base, the track skips straight away and no token is requested
+- [x] A dev build can shorten the media-token TTL, so ticket 05 can force an expiry
+- [x] `mise run check` is at 0 errors and 0 warnings
