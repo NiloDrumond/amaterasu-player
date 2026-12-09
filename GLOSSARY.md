@@ -8,7 +8,11 @@ A self-hosted music player. This glossary covers the language of listening witho
 
 **Server**:
 One Amaterasu installation, known by an identity it keeps for life rather than by its address. One Server can be reachable at several addresses, such as a LAN address and a domain. Track ids, Accounts, Downloads and the Outbox only mean something on the Server they came from.
-_Avoid_: Instance, host, backend, server URL
+_Avoid_: Instance, host, backend, server URL. The one exception is `instanceId`, the wire name of the Server's identity in `GET /api/server`.
+
+**Media token**:
+A short-lived key the app adds to media URLs as `?token=`, because `<audio>` and `<img>` cannot send a session. Minted for one session, it opens every stream, download and cover for up to six hours, and stops working when that session ends.
+_Avoid_: Stream token, signed URL, media key
 
 ### Listening
 
