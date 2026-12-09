@@ -50,6 +50,7 @@ pub fn create_api_router(
     auth_governor: GovernorConfig<SmartIpKeyExtractor, NoOpMiddleware<QuantaInstant>>,
     protected_governor: GovernorConfig<SmartIpKeyExtractor, NoOpMiddleware<QuantaInstant>>,
     client_log_governor: GovernorConfig<SmartIpKeyExtractor, NoOpMiddleware<QuantaInstant>>,
+    server_info_governor: GovernorConfig<SmartIpKeyExtractor, NoOpMiddleware<QuantaInstant>>,
     cors_origins: Option<&str>,
 ) -> Router {
     let admin_subtree = Router::new()
@@ -73,18 +74,21 @@ pub fn create_api_router(
         .layer(middleware::from_fn(auth_guard))
         .layer(GovernorLayer::new(protected_governor));
 
-    // `GET /api/server` shares sign-in's limit: both answer anyone.
-    let rate_limited_routes = Router::new()
+    let sign_in_routes = Router::new()
         .merge(auth_routes::public_routes())
-        .merge(server_routes())
         .layer(GovernorLayer::new(auth_governor));
+
+    let server_info_route = Router::new()
+        .merge(server_routes())
+        .layer(GovernorLayer::new(server_info_governor));
 
     let client_log_route = Router::new()
         .merge(client_log_routes())
         .layer(GovernorLayer::new(client_log_governor));
 
     let public_routes = Router::new()
-        .merge(rate_limited_routes)
+        .merge(sign_in_routes)
+        .merge(server_info_route)
         .merge(client_log_route);
 
     let api_routes = Router::new()

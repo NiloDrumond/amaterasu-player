@@ -208,12 +208,18 @@ async fn main() -> anyhow::Result<()> {
     // NOT a per-second rate. (`per_second(30)` means "1 token every 30s", which
     // throttled normal browsing to a crawl.) Express the intended rates as the
     // replenish period instead.
-    let auth_governor = GovernorConfigBuilder::default()
-        .key_extractor(SmartIpKeyExtractor)
-        .period(Duration::from_millis(500)) // ~2 req/s
-        .burst_size(5)
-        .finish()
-        .unwrap();
+    let sign_in_limits = || {
+        GovernorConfigBuilder::default()
+            .key_extractor(SmartIpKeyExtractor)
+            .period(Duration::from_millis(500)) // ~2 req/s
+            .burst_size(5)
+            .finish()
+            .unwrap()
+    };
+    let auth_governor = sign_in_limits();
+    // `GET /api/server` answers anyone too, so it gets sign-in's limits, but in
+    // its own bucket: probing a Server must not spend the sign-in budget.
+    let server_info_governor = sign_in_limits();
     let protected_governor = GovernorConfigBuilder::default()
         .key_extractor(SmartIpKeyExtractor)
         .period(Duration::from_nanos(1_000_000_000 / 30)) // ~30 req/s
@@ -231,6 +237,7 @@ async fn main() -> anyhow::Result<()> {
     let auth_limiter = auth_governor.limiter().clone();
     let protected_limiter = protected_governor.limiter().clone();
     let client_log_limiter = client_log_governor.limiter().clone();
+    let server_info_limiter = server_info_governor.limiter().clone();
     let interval = Duration::from_secs(60);
     tokio::spawn(async move {
         loop {
@@ -238,6 +245,7 @@ async fn main() -> anyhow::Result<()> {
             auth_limiter.retain_recent();
             protected_limiter.retain_recent();
             client_log_limiter.retain_recent();
+            server_info_limiter.retain_recent();
         }
     });
 
@@ -246,6 +254,7 @@ async fn main() -> anyhow::Result<()> {
         auth_governor,
         protected_governor,
         client_log_governor,
+        server_info_governor,
         config.cors_allowed_origins.as_deref(),
     );
 
