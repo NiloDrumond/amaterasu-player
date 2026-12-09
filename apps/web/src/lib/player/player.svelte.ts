@@ -256,6 +256,9 @@ export class PlayerState {
 
 	onPlaybackStarted() {
 		this.failuresInARow = 0;
+		// The URL plays, so its token was good: a later expiry on this track,
+		// say after it started on a stale token, earns a retry of its own.
+		this.retriedWithFreshToken = false;
 	}
 
 	/**
@@ -267,13 +270,20 @@ export class PlayerState {
 	 * A media token can run out while the track sits paused too, so that one
 	 * is retried whether playing or not; any other failure while paused is
 	 * left for the next play.
+	 *
+	 * Whether the track was playing is read on entry: a failing element pauses
+	 * itself right after its error event, and the bar mirrors that pause into
+	 * `isPlaying` while the fresh token is minted. That pause is the failure,
+	 * not the listener's, so a retried track goes on playing.
 	 */
 	async onPlaybackError(): Promise<PlaybackFailure> {
+		const wasPlaying = this.isPlaying;
 		if (this.mayBeExpiredToken()) {
 			const retry = await this.retryWithFreshToken();
+			if (retry === 'retried') this.isPlaying = wasPlaying;
 			if (retry !== 'no-token') return retry;
 		}
-		if (!this.isPlaying) return 'ignored';
+		if (!wasPlaying) return 'ignored';
 		this.failuresInARow += 1;
 		if (this.stopAfterCurrent || !this.hasNext || this.failuresInARow >= this.queue.length) {
 			this.stopAfterCurrent = false;

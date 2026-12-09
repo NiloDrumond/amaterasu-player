@@ -149,6 +149,53 @@ describe('a remote track in cross-origin mode', () => {
 		expect(player.takeResumePosition()).toBeNull();
 	});
 
+	// The element pauses itself when it fails, and the bar mirrors its pause
+	// event into isPlaying before the fresh token arrives.
+	it('keeps playing after the retry even though the failing element paused', async () => {
+		const { player } = crossOrigin('a', 'b');
+		await vi.waitFor(() => expect(player.streamUrl).toBe('/stream/a?token=1'));
+		player.currentTime = 42;
+
+		const outcome = player.onPlaybackError();
+		player.isPlaying = false;
+
+		expect(await outcome).toBe('retried');
+		expect(player.isPlaying).toBe(true);
+		expect(player.streamUrl).toBe('/stream/a?token=2');
+		expect(player.takeResumePosition()).toBe(42);
+	});
+
+	it('skips a playing track whose element paused when no fresh token can be had', async () => {
+		const { player, refreshMediaToken } = crossOrigin('a', 'b');
+		refreshMediaToken.mockResolvedValueOnce(null);
+		await vi.waitFor(() => expect(player.streamUrl).toBe('/stream/a?token=1'));
+
+		const outcome = player.onPlaybackError();
+		player.isPlaying = false;
+
+		expect(await outcome).toBe('skipped');
+		expect(player.currentTrack?.id).toBe('b');
+		expect(player.isPlaying).toBe(true);
+	});
+
+	// A track that starts on an expired token spends its retry at once; once
+	// the retried URL plays, a later expiry on the same track deserves another.
+	it('retries again once the retried URL has played', async () => {
+		const { player, refreshMediaToken } = crossOrigin('a', 'b');
+		await vi.waitFor(() => expect(player.streamUrl).toBe('/stream/a?token=1'));
+
+		expect(await player.onPlaybackError()).toBe('retried');
+		player.onPlaybackStarted();
+		player.currentTime = 84;
+
+		expect(await player.onPlaybackError()).toBe('retried');
+
+		expect(refreshMediaToken).toHaveBeenCalledTimes(2);
+		expect(player.currentTrack?.id).toBe('a');
+		expect(player.streamUrl).toBe('/stream/a?token=3');
+		expect(player.takeResumePosition()).toBe(84);
+	});
+
 	// Story 10: a token that runs out while the track sits paused.
 	it('refreshes the media token for a paused track and resumes there on the next play', async () => {
 		const { player, refreshMediaToken } = crossOrigin('a', 'b');
