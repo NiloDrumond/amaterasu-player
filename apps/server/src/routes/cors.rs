@@ -58,8 +58,6 @@ mod tests {
     };
     use tower::ServiceExt;
 
-    const APP_ORIGIN: &str = "https://localhost";
-
     async fn preflight(configured: Option<&str>, origin: &str, headers: &str) -> HeaderMap {
         let app = Router::new()
             .route("/api/auth/me", get(|| async { "ok" }))
