@@ -18,6 +18,7 @@ pub mod artist_repository;
 pub mod metadata_suggestion_repository;
 pub mod pinned_playlist_repository;
 pub mod playlist_repository;
+pub mod server_identity_repository;
 pub mod session_repository;
 pub mod tag_category_repository;
 pub mod tag_repository;
@@ -36,6 +37,7 @@ pub use metadata_suggestion_repository::{
 };
 pub use pinned_playlist_repository::{PinnedPlaylistRepository, MAX_PINNED_PLAYLISTS};
 pub use playlist_repository::{PlaylistRepository, PlaylistSortKey};
+pub use server_identity_repository::ServerIdentityRepository;
 pub use session_repository::SessionRepository;
 pub use tag_category_repository::TagCategoryRepository;
 pub use tag_repository::TagRepository;

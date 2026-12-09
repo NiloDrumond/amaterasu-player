@@ -10,6 +10,7 @@ pub mod home_handlers;
 pub mod musicbrainz_handlers;
 pub mod playlist_handlers;
 pub mod search_handlers;
+pub mod server_handlers;
 pub mod stream_handlers;
 pub mod tag_category_handlers;
 pub mod tag_handlers;

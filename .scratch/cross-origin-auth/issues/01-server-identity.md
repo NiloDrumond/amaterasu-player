@@ -6,11 +6,11 @@ A migration creates the single identity row when it is missing: a random `instan
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] The migration creates the identity row on a database that has none, and leaves an existing row alone when it runs again
-- [ ] `GET /api/server` answers `{ product: "amaterasu", instanceId, version }` without a session
-- [ ] `instanceId` is the same after a Server restart
-- [ ] The route has the same rate limit as sign-in
-- [ ] The Server can read the media-token secret internally, and no response or log line contains it
-- [ ] `mise run check` is at 0 errors and 0 warnings
+- [x] The migration creates the identity row on a database that has none, and leaves an existing row alone when it runs again
+- [x] `GET /api/server` answers `{ product: "amaterasu", instanceId, version }` without a session
+- [x] `instanceId` is the same after a Server restart
+- [x] The route has the same rate limit as sign-in
+- [x] The Server can read the media-token secret internally, and no response or log line contains it
+- [x] `mise run check` is at 0 errors and 0 warnings

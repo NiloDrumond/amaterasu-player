@@ -9,6 +9,7 @@ use crate::routes::cover_routes::covers_routes;
 use crate::routes::home_routes::home_routes;
 use crate::routes::playlist_routes::playlist_routes;
 use crate::routes::search_routes::search_routes;
+use crate::routes::server_routes::server_routes;
 use crate::routes::tag_category_routes::tag_category_routes;
 use crate::routes::tag_routes::tag_routes;
 use crate::routes::track_routes::tracks_routes;
@@ -38,6 +39,7 @@ mod cover_routes;
 mod home_routes;
 mod playlist_routes;
 mod search_routes;
+mod server_routes;
 mod tag_category_routes;
 mod tag_routes;
 mod track_routes;
@@ -71,8 +73,10 @@ pub fn create_api_router(
         .layer(middleware::from_fn(auth_guard))
         .layer(GovernorLayer::new(protected_governor));
 
+    // `GET /api/server` shares sign-in's limit: both answer anyone.
     let rate_limited_routes = Router::new()
         .merge(auth_routes::public_routes())
+        .merge(server_routes())
         .layer(GovernorLayer::new(auth_governor));
 
     let client_log_route = Router::new()

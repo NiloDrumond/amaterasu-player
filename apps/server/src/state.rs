@@ -4,6 +4,7 @@ use std::sync::Arc;
 use axum::extract::FromRef;
 use sqlx::PgPool;
 
+use crate::db::entities::ServerIdentity;
 use crate::musicbrainz::{LookupSender, MetadataSuggestionService};
 use crate::scanner::LibraryScanner;
 use crate::search::SearchIndex;
@@ -26,6 +27,8 @@ pub struct AppState {
     pub recommendation_cache: Arc<RecommendationCache>,
     pub transcoder: Arc<TranscodeService>,
     pub trust_proxy_headers: bool,
+    /// Loaded once at startup; the row never changes while the Server runs.
+    pub server_identity: Arc<ServerIdentity>,
 }
 
 impl FromRef<AppState> for () {
@@ -45,6 +48,7 @@ impl AppState {
         mb_lookup_sender: Option<LookupSender>,
         transcoder: Arc<TranscodeService>,
         trust_proxy_headers: bool,
+        server_identity: ServerIdentity,
     ) -> Self {
         Self {
             db,
@@ -58,6 +62,7 @@ impl AppState {
             recommendation_cache: Arc::new(RecommendationCache::new()),
             transcoder,
             trust_proxy_headers,
+            server_identity: Arc::new(server_identity),
         }
     }
 }

@@ -85,6 +85,9 @@ async fn main() -> anyhow::Result<()> {
 
     bootstrap_admin(&db_pool, &config).await?;
 
+    let server_identity = repositories::ServerIdentityRepository::get(&db_pool).await?;
+    tracing::info!(instance_id = %server_identity.instance_id, "Server identity loaded");
+
     let covers_dir = std::path::PathBuf::from(&config.data_dir).join("covers");
     std::fs::create_dir_all(&covers_dir)?;
 
@@ -192,6 +195,7 @@ async fn main() -> anyhow::Result<()> {
         mb_lookup_sender,
         transcoder.clone(),
         config.trust_proxy_headers,
+        server_identity,
     );
 
     let tasks_state = app_state.clone();
