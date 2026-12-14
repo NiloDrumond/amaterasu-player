@@ -10,6 +10,10 @@ A self-hosted music player. This glossary covers the language of listening witho
 One Amaterasu installation, known by an identity it keeps for life rather than by its address. One Server can be reachable at several addresses, such as a LAN address and a domain. Track ids, Accounts, Downloads and the Outbox only mean something on the Server they came from.
 _Avoid_: Instance, host, backend, server URL. The one exception is `instanceId`, the wire name of the Server's identity in `GET /api/server`.
 
+**Server address**:
+Where the app finds its Server, saved on the device with the identity that answered there. Changing it to another address of the same Server keeps everything; changing it to a different Server first clears the Downloads, the Outbox and the session. Only the app has one: the browser talks to the Server that served it.
+_Avoid_: Server URL, API base, endpoint, host
+
 **Media token**:
 A short-lived key the app adds to media URLs as `?token=`, because `<audio>` and `<img>` cannot send a session. Minted for one session, it opens every stream, download and cover for up to six hours, and stops working when that session ends.
 _Avoid_: Stream token, signed URL, media key
@@ -39,8 +43,12 @@ The format new Downloads are fetched in: `MP3 320` by default, `Opus 128`, or `O
 _Avoid_: Download quality, transcode setting
 
 **Device setting**:
-A choice made once per device, not per Account, so it outlives signing out. The Download profile is one; an Account preference such as table columns is not.
+A choice made once per device, not per Account, so it outlives signing out. The Download profile, Wi-Fi only and the Server address are device settings; an Account preference such as table columns is not.
 _Avoid_: Local preference, app setting
+
+**Wi-Fi only**:
+A Device setting of the app, on by default: Downloads wait while the device is on cellular, and one in progress stops and goes back to the queue, keeping its place. Any other network, or one the device cannot name, lets them run. The browser neither shows nor enforces it.
+_Avoid_: Cellular downloads, data saver, metered mode
 
 **Download Group**:
 The album or playlist a listener asked to have on the device. It records what was asked for, so it can be partly downloaded: `2 of 76` is a group with 74 tracks still to fetch.
