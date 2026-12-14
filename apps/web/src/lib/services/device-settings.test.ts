@@ -1,0 +1,58 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { stubLocalStorage } from './auth-test-support';
+import { signOut } from './auth-service';
+import {
+	downloadProfile,
+	localStorageDeviceSettingsStore,
+	setDeviceSettingsStore,
+	setDownloadProfile,
+} from './device-settings';
+
+beforeEach(() => {
+	stubLocalStorage();
+	setDeviceSettingsStore(localStorageDeviceSettingsStore);
+});
+afterEach(() => {
+	vi.unstubAllGlobals();
+});
+
+describe('download profile', () => {
+	it('is mp3-320 until one is chosen', async () => {
+		expect(await downloadProfile()).toBe('mp3-320');
+	});
+
+	it('is the one chosen', async () => {
+		await setDownloadProfile('opus-128');
+		expect(await downloadProfile()).toBe('opus-128');
+	});
+
+	it('survives a reload: a fresh start reads it back from the store', async () => {
+		await setDownloadProfile('original');
+		setDeviceSettingsStore(localStorageDeviceSettingsStore);
+		expect(await downloadProfile()).toBe('original');
+	});
+
+	it('survives signing out', async () => {
+		await setDownloadProfile('opus-128');
+		await signOut(async () => new Response(null, { status: 204 }));
+		setDeviceSettingsStore(localStorageDeviceSettingsStore);
+		expect(await downloadProfile()).toBe('opus-128');
+	});
+
+	it('is mp3-320 when the stored value is not a profile', async () => {
+		localStorage.setItem('amaterasu.device-settings.download-profile', 'flac-9000');
+		setDeviceSettingsStore(localStorageDeviceSettingsStore);
+		expect(await downloadProfile()).toBe('mp3-320');
+	});
+
+	it('is mp3-320 when storage throws, and a choice still holds for the session', async () => {
+		const blocked = () => {
+			throw new Error('blocked');
+		};
+		vi.stubGlobal('localStorage', { getItem: blocked, setItem: blocked, removeItem: blocked });
+		setDeviceSettingsStore(localStorageDeviceSettingsStore);
+		expect(await downloadProfile()).toBe('mp3-320');
+		await expect(setDownloadProfile('original')).resolves.toBeUndefined();
+		expect(await downloadProfile()).toBe('original');
+	});
+});

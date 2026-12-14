@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { TrackResponse } from '$lib/bindings/response/track/track-response';
+import type { TranscodeProfile } from '$lib/bindings/response/transcode/transcode-profile';
 import { MemoryBlobStore } from '$lib/offline/blob-store';
 import { MemoryOfflineStore } from '$lib/offline/memory-offline-store';
 import { readGroup, readLibrary } from '$lib/offline/offline-library';
@@ -74,6 +75,7 @@ function setup(overrides: Partial<DownloadDeps> = {}) {
 		fetch: vi.fn<typeof fetch>(async () => audio()),
 		requestPersistence: vi.fn(async () => true),
 		delay: vi.fn(async (_ms: number) => {}),
+		downloadProfile: vi.fn(async (): Promise<TranscodeProfile> => 'mp3-320'),
 		...overrides,
 	};
 	return { deps, downloads: new Downloads(deps) };
@@ -88,13 +90,78 @@ describe('Downloads', () => {
 		await vi.waitFor(() => expect(downloads.statusOf('a')).toBe('done'));
 		expect(downloads.progress['a']).toBe(1);
 		const record = await deps.store.getDownload('a');
-		expect(record).toMatchObject({ status: 'done', profile: 'original', bytes: 30 });
+		expect(record).toMatchObject({ status: 'done', bytes: 30 });
 		expect(record?.track.id).toBe('a');
 		expect(await deps.blobs.has(record?.blobKey ?? '')).toBe(true);
-		expect(deps.fetch).toHaveBeenCalledWith(
-			'/api/tracks/a/download?profile=original',
-			expect.anything(),
+	});
+
+	describe('download profile', () => {
+		it.each(['mp3-320', 'opus-128', 'original'] as const)(
+			'fetches with the current setting, %s, and records it',
+			async (profile) => {
+				const { deps, downloads } = setup({ downloadProfile: async () => profile });
+
+				downloads.enqueueTrack(track('a'));
+
+				await vi.waitFor(() => expect(downloads.statusOf('a')).toBe('done'));
+				expect(deps.fetch).toHaveBeenCalledWith(
+					`/api/tracks/a/download?profile=${profile}`,
+					expect.anything(),
+				);
+				expect((await deps.store.getDownload('a'))?.profile).toBe(profile);
+			},
 		);
+
+		it('reads the setting when a track starts, not when it was queued', async () => {
+			let profile: TranscodeProfile = 'mp3-320';
+			const held = { a: heldAudio(10), b: heldAudio(10) };
+			const fetchMock = vi.fn<typeof fetch>(async (url) => {
+				const id = trackIdOf(url);
+				return id === 'a' || id === 'b' ? held[id].response : audio();
+			});
+			const { deps, downloads } = setup({
+				fetch: fetchMock,
+				downloadProfile: async () => profile,
+			});
+
+			// Two run at once; the third waits for a slot.
+			downloads.enqueueTrack(track('a'));
+			downloads.enqueueTrack(track('b'));
+			downloads.enqueueTrack(track('c'));
+			await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+			profile = 'opus-128';
+			for (const { write, finish } of Object.values(held)) {
+				write(10);
+				finish();
+			}
+			await vi.waitFor(() => expect(downloads.statusOfAll(['a', 'b', 'c'])).toBe('done'));
+
+			expect((await deps.store.getDownload('a'))?.profile).toBe('mp3-320');
+			expect((await deps.store.getDownload('b'))?.profile).toBe('mp3-320');
+			expect((await deps.store.getDownload('c'))?.profile).toBe('opus-128');
+		});
+
+		it('leaves existing records as they are when the setting changes', async () => {
+			let profile: TranscodeProfile = 'original';
+			const fetchMock = vi.fn<typeof fetch>(async () => audio());
+			const { deps, downloads } = setup({
+				fetch: fetchMock,
+				downloadProfile: async () => profile,
+			});
+			downloads.enqueueTrack(track('a'));
+			await vi.waitFor(() => expect(downloads.statusOf('a')).toBe('done'));
+			const before = await deps.store.getDownload('a');
+			fetchMock.mockClear();
+
+			profile = 'opus-128';
+			downloads.enqueueTrack(track('a'));
+			downloads.enqueueTrack(track('b'));
+			await vi.waitFor(() => expect(downloads.statusOf('b')).toBe('done'));
+
+			expect(await deps.store.getDownload('a')).toEqual(before);
+			expect(before?.profile).toBe('original');
+			expect(fetchMock.mock.calls.map(([url]) => trackIdOf(url))).toEqual(['b']);
+		});
 	});
 
 	it('requests persistence once, before the first byte', async () => {
@@ -1099,6 +1166,28 @@ describe('resumeGroup', () => {
 		expect(await deps.blobs.has('track:d')).toBe(true);
 		const { singles } = await readLibrary(deps.store, deps.blobs);
 		expect(singles.trackIds).toEqual(['d']);
+	});
+
+	it('fetches the missing tracks with the profile set now, keeping the ones already there', async () => {
+		let profile: TranscodeProfile = 'original';
+		const fetchMock = server(() => json(['a', 'b'].map(track)), ['b']);
+		const { deps, downloads } = setup({
+			fetch: fetchMock,
+			downloadProfile: async () => profile,
+		});
+		downloads.enqueueAlbum('1', 'Blue', ['a', 'b'].map(track), null);
+		await vi.waitFor(() => expect(downloads.activeIds).toEqual([]));
+		fetchMock.mockImplementation(server(() => json(['a', 'b'].map(track))));
+		fetchMock.mockClear();
+
+		profile = 'mp3-320';
+		expect(await downloads.resumeGroup('album:1')).toBe('resumed');
+
+		await vi.waitFor(() => expect(downloads.statusOfAll(['a', 'b'])).toBe('done'));
+		const downloadUrls = fetchMock.mock.calls.map(([url]) => String(url)).filter(trackIdOf);
+		expect(downloadUrls).toEqual(['/api/tracks/b/download?profile=mp3-320']);
+		expect((await deps.store.getDownload('a'))?.profile).toBe('original');
+		expect((await deps.store.getDownload('b'))?.profile).toBe('mp3-320');
 	});
 
 	it('keeps the group, marked gone, when the album answers 404', async () => {

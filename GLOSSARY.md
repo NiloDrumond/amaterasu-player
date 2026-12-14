@@ -34,6 +34,14 @@ _Avoid_: Play report, play event
 A track's audio held on the device, playable with no server. It belongs to the device and its Server, not to an Account, so it outlives signing out but not a switch to a different Server.
 _Avoid_: Cached track, saved track, offline track
 
+**Download profile**:
+The format new Downloads are fetched in: `MP3 320` by default, `Opus 128`, or `Original`. A Download keeps the profile it was fetched with; changing the setting re-downloads nothing. Streaming always plays `Original`.
+_Avoid_: Download quality, transcode setting
+
+**Device setting**:
+A choice made once per device, not per Account, so it outlives signing out. The Download profile is one; an Account preference such as table columns is not.
+_Avoid_: Local preference, app setting
+
 **Download Group**:
 The album or playlist a listener asked to have on the device. It records what was asked for, so it can be partly downloaded: `2 of 76` is a group with 74 tracks still to fetch.
 _Avoid_: Album download, batch

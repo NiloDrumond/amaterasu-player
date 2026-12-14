@@ -9,6 +9,7 @@ import type { OfflineStore } from '$lib/offline/offline-store';
 import type { DownloadGroupRecord, DownloadStatus } from '$lib/offline/records';
 import { getAlbumTracks } from '$lib/services/album-service';
 import type { Result } from '$lib/services/api';
+import { downloadProfile } from '$lib/services/device-settings';
 import { getPlaylistTracks } from '$lib/services/playlist-service';
 import { asTrackResponse } from '$lib/utils/playlist-track';
 import { requestPersistentStorage } from './storage-persistence';
@@ -20,14 +21,13 @@ export type DownloadDeps = {
 	requestPersistence: () => Promise<boolean>;
 	/** Waits `ms` milliseconds; injected so tests need not wait out the backoff. */
 	delay: (ms: number) => Promise<void>;
+	/** The device's download profile, read as each track starts. */
+	downloadProfile: () => Promise<TranscodeProfile>;
 };
 
 const MAX_CONCURRENT = 2;
 /** Waits before each retry; its length is the number of retries. */
 const RETRY_DELAYS_MS = [2000, 4000, 8000];
-// Transcode selection is a later plan; the record carries the profile so it
-// can vary without a schema change.
-const PROFILE: TranscodeProfile = 'original';
 
 /**
  * How asking the server for a group's tracks ended: `gone` when it no longer has
@@ -491,10 +491,15 @@ export class Downloads {
 	 * and a failed write to storage, fails at once. The retry runs inside the job,
 	 * so a retrying track keeps its slot.
 	 */
-	async #fetchTrack(id: string, blobKey: string, signal: AbortSignal): Promise<number> {
+	async #fetchTrack(
+		id: string,
+		profile: TranscodeProfile,
+		blobKey: string,
+		signal: AbortSignal,
+	): Promise<number> {
 		for (let attempt = 0; ; attempt++) {
 			try {
-				return await this.#tryFetchTrack(id, blobKey, signal);
+				return await this.#tryFetchTrack(id, profile, blobKey, signal);
 			} catch (error) {
 				const retryAfter = RETRY_DELAYS_MS[attempt];
 				if (!(error instanceof Retryable) || signal.aborted || retryAfter === undefined) {
@@ -507,9 +512,14 @@ export class Downloads {
 	}
 
 	/** One try at `#fetchTrack()`. Rejects with a `Retryable` when another try might succeed. */
-	async #tryFetchTrack(id: string, blobKey: string, signal: AbortSignal): Promise<number> {
+	async #tryFetchTrack(
+		id: string,
+		profile: TranscodeProfile,
+		blobKey: string,
+		signal: AbortSignal,
+	): Promise<number> {
 		const { fetch, blobs } = this.#deps;
-		const url = mediaUrl(`/api/tracks/${id}/download?profile=${PROFILE}`);
+		const url = mediaUrl(`/api/tracks/${id}/download?profile=${profile}`);
 		let response: Response;
 		try {
 			response = await untilAborted(fetch(url, { signal }), signal);
@@ -568,7 +578,10 @@ export class Downloads {
 
 			await this.#requestPersistence();
 
-			const bytes = await this.#fetchTrack(id, blobKey, signal);
+			// Read as the track starts, so a change applies to every track not yet
+			// begun, and the record keeps the profile its bytes were fetched with.
+			const profile = await this.#deps.downloadProfile();
+			const bytes = await this.#fetchTrack(id, profile, blobKey, signal);
 
 			// Only now, with every byte stored, does the record say `done`. Written
 			// earlier, an interrupted download would list as available and play a
@@ -577,7 +590,7 @@ export class Downloads {
 			await store.putDownload({
 				trackId: id,
 				status: 'done',
-				profile: PROFILE,
+				profile,
 				bytes,
 				blobKey,
 				groupId,
@@ -698,6 +711,7 @@ export function getDownloads(): Downloads {
 			fetch: (...args) => fetch(...args),
 			requestPersistence: requestPersistentStorage,
 			delay: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+			downloadProfile,
 		});
 	}
 	return instance;
