@@ -1,3 +1,12 @@
+interface CapacitorGlobal {
+	isNativePlatform?: () => boolean;
+	Plugins?: Record<string, unknown>;
+}
+
+function capacitor(): CapacitorGlobal | undefined {
+	return (globalThis as { Capacitor?: CapacitorGlobal }).Capacitor;
+}
+
 /**
  * **In the app**: the bundle runs inside the Capacitor shell on a native
  * platform. Every app-only behaviour is gated on this, never on cross-origin
@@ -8,6 +17,18 @@
  * bundle imports nothing from Capacitor.
  */
 export function isNativeApp(): boolean {
-	const capacitor = (globalThis as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
-	return capacitor?.isNativePlatform?.() === true;
+	return capacitor()?.isNativePlatform?.() === true;
+}
+
+/**
+ * A native plugin, by its Capacitor name (`Preferences`, `Network`, `App`…),
+ * or null outside the app.
+ *
+ * The Android shell injects a proxy for every plugin it was built with into
+ * `window.Capacitor.Plugins`, so the web bundle reaches plugins through this
+ * global and never imports a plugin package: the browser bundle carries no
+ * native code. Each caller declares the subset of the plugin's API it uses.
+ */
+export function capacitorPlugin<T>(name: string): T | null {
+	return (capacitor()?.Plugins?.[name] as T | undefined) ?? null;
 }

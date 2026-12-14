@@ -137,6 +137,17 @@ describe('Capacitor connectivity source', () => {
 		await vi.waitFor(() => expect(fake.remove).toHaveBeenCalledOnce());
 	});
 
+	it('removes the listener on teardown when the shell hands back the handle directly', async () => {
+		// The Android shell's injected plugin proxy returns `{ remove }` from
+		// addListener synchronously; only the npm package wraps it in a promise.
+		const fake = installPlugin(async () => ({ connected: true }));
+		const handle = { remove: fake.remove };
+		(fake.plugin as { addListener: unknown }).addListener = vi.fn(() => handle);
+		const stop = new Connectivity(createConnectivitySource()).start();
+		stop();
+		await vi.waitFor(() => expect(fake.remove).toHaveBeenCalledOnce());
+	});
+
 	it('stays usable, without an unhandled rejection, when the plugin rejects', async () => {
 		const unhandled = vi.fn();
 		process.on('unhandledRejection', unhandled);

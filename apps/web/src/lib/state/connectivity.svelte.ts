@@ -1,3 +1,5 @@
+import { capacitorPlugin } from '$lib/platform';
+
 /** Where connectivity comes from: the browser, or the native shell's own view. */
 export interface ConnectivitySource {
 	isOnline(): boolean;
@@ -35,7 +37,13 @@ interface CapacitorNetworkPlugin {
 	addListener(
 		event: 'networkStatusChange',
 		handler: (status: { connected: boolean }) => void,
-	): Promise<{ remove(): Promise<void> | void }>;
+		// The shell's injected proxy returns the handle itself; the npm package
+		// wraps it in a promise. Either is accepted.
+	): ListenerHandle | Promise<ListenerHandle>;
+}
+
+interface ListenerHandle {
+	remove(): Promise<void> | void;
 }
 
 function browserSource(): ConnectivitySource {
@@ -57,11 +65,7 @@ function browserSource(): ConnectivitySource {
 }
 
 function capacitorSource(): ConnectivitySource | null {
-	const plugin = (
-		globalThis as unknown as {
-			Capacitor?: { Plugins?: { Network?: CapacitorNetworkPlugin } };
-		}
-	).Capacitor?.Plugins?.Network;
+	const plugin = capacitorPlugin<CapacitorNetworkPlugin>('Network');
 	if (!plugin) return null;
 
 	// getStatus() is a promise but the store's first read is synchronous, so
@@ -79,10 +83,12 @@ function capacitorSource(): ConnectivitySource | null {
 		isOnline: () => known ?? browserSource().isOnline(),
 		subscribe(onChange) {
 			let stopped = false;
-			const handle = plugin.addListener('networkStatusChange', (status) => {
-				known = status.connected;
-				onChange(status.connected);
-			});
+			const handle = Promise.resolve(
+				plugin.addListener('networkStatusChange', (status) => {
+					known = status.connected;
+					onChange(status.connected);
+				}),
+			);
 			// The store has already read isOnline() by now, so a native status that
 			// differs from the WebView's flag has to be pushed once it arrives.
 			void initial.then((connected) => {
