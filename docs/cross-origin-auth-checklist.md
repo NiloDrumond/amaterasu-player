@@ -295,6 +295,8 @@ container was stopped again.
 
 ## Still to repeat against the deployed Server (Nilo)
 
+Closed by Nilo on 2026-12-14.
+
 The local walk cannot stand in for these:
 
 1. **The migration on the production database.** Back it up first. Deploy, and

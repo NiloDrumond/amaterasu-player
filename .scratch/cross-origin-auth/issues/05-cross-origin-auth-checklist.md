@@ -4,7 +4,7 @@
 
 **Blocked by:** 01, 02, 03, 04
 
-**Status:** ready-for-human
+**Status:** resolved
 
 - [x] The identity migration applies to an existing database, and `GET /api/server` answers with a stable `instanceId`
 - [x] Sign-in, and a reload that keeps the session
@@ -44,3 +44,6 @@ that started on a stale token gets a retry again later instead of skipping
 (the 4th-run cause), and the paused case still works. Details under
 "Expiry mid-track: failed, fixed, re-walked" in the checklist. The
 deployed-Server items above are still Nilo's.
+
+**2026-12-14.** Closed by Nilo, along with the deployed-Server items in the
+checklist's last section.
