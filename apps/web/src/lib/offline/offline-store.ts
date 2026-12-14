@@ -32,4 +32,8 @@ export interface OfflineStore {
 	/** One account's entries, oldest first. Every other account's are left out. */
 	listOutbox(account: string): Promise<StoredOutboxEntry[]>;
 	deleteOutboxEntry(id: number): Promise<void>;
+	/** How many entries wait, every account's together. */
+	countOutbox(): Promise<number>;
+	/** Deletes every account's entries, as moving to a different Server does. The library is not touched. */
+	clearOutbox(): Promise<void>;
 }

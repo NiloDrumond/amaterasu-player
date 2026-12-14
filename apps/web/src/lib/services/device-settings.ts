@@ -90,3 +90,31 @@ export async function downloadProfile(): Promise<TranscodeProfile> {
 export async function setDownloadProfile(profile: TranscodeProfile): Promise<void> {
 	await write(DOWNLOAD_PROFILE, profile);
 }
+
+const SERVER_ADDRESS = 'server-address';
+
+/** Where the app finds its Server, with the identity that answered there when it was saved. */
+export interface StoredServerAddress {
+	address: string;
+	instanceId: string;
+}
+
+function asStoredServerAddress(raw: string | null): StoredServerAddress | null {
+	if (raw === null) return null;
+	try {
+		const { address, instanceId } = JSON.parse(raw) as Record<string, unknown>;
+		if (typeof address !== 'string' || typeof instanceId !== 'string') return null;
+		return { address, instanceId };
+	} catch {
+		return null;
+	}
+}
+
+/** The saved Server address, or null when none is (the browser deployment never has one). */
+export async function serverAddress(): Promise<StoredServerAddress | null> {
+	return asStoredServerAddress(await read(SERVER_ADDRESS));
+}
+
+export async function setServerAddress(value: StoredServerAddress): Promise<void> {
+	await write(SERVER_ADDRESS, JSON.stringify(value));
+}

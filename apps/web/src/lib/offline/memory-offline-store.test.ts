@@ -153,5 +153,20 @@ describe('MemoryOfflineStore', () => {
 
 			expect(await store.listOutbox('ana@example.com')).toHaveLength(1);
 		});
+
+		it('counts and clears every account’s entries, leaving the library', async () => {
+			const store = new MemoryOfflineStore();
+			await store.addOutboxEntry(play('ana@example.com', 'a'));
+			await store.addOutboxEntry(play('bo@example.com', 'b'));
+			await store.putDownload(record('t1'));
+			expect(await store.countOutbox()).toBe(2);
+
+			await store.clearOutbox();
+
+			expect(await store.countOutbox()).toBe(0);
+			expect(await store.listOutbox('ana@example.com')).toEqual([]);
+			expect(await store.listOutbox('bo@example.com')).toEqual([]);
+			expect(await store.getDownload('t1')).not.toBeNull();
+		});
 	});
 });

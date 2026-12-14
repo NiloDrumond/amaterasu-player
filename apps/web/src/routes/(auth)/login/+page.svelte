@@ -1,5 +1,8 @@
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import LoginForm from './login-form.svelte';
+
+	let { data } = $props();
 </script>
 
 <!-- The shell's title names the playing track, and nothing resets it on the way out. -->
@@ -14,5 +17,13 @@
 		>
 
 		<LoginForm />
+
+		{#if data.server}
+			<p class="text-center text-sm text-muted-foreground">
+				<span class="break-all">{data.server.address}</span>
+				·
+				<a href={resolve('/server')} class="underline-offset-4 hover:underline">Change server</a>
+			</p>
+		{/if}
 	</div>
 </div>

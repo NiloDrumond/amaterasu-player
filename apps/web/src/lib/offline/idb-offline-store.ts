@@ -168,4 +168,12 @@ export class IdbOfflineStore implements OfflineStore {
 	async deleteOutboxEntry(id: number): Promise<void> {
 		await this.#run(OUTBOX, 'readwrite', (s) => s.delete(id));
 	}
+
+	countOutbox(): Promise<number> {
+		return this.#run<number>(OUTBOX, 'readonly', (s) => s.count());
+	}
+
+	async clearOutbox(): Promise<void> {
+		await this.#run(OUTBOX, 'readwrite', (s) => s.clear());
+	}
 }

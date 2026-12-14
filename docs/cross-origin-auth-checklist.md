@@ -30,8 +30,9 @@ tickets 01 to 04 and their review fixes):
   existing server block. The maps, the `scrubbed` log format and every location
   were as shipped. It served the bundle at `https://localhost` and, as in the
   image, proxied `:3000/api/` to the Server.
-- **Bundle:** a dev build, `VITE_DEV_API_BASE=http://127.0.0.1:3000 bun run
-  build --mode development`. So the page at `https://localhost` talked
+- **Bundle:** a dev build (`bun run build --mode development`) pointed at
+  `http://127.0.0.1:3000` by P6a's dev-only startup setting. P6b removed that
+  setting: the onboarding screen at `/server` now sets the address. So the page at `https://localhost` talked
   cross-origin to the Server **through the shipped nginx**, as the app will
   talk to a deployed Server. This also put every tokened media request in
   nginx's access log.
@@ -166,7 +167,7 @@ were told apart.
 
 - [x] The browser deployment is unchanged: cookie sign-in, same media URLs, no
       media-token request.
-      A production build (`bun run build`, no `VITE_DEV_API_BASE`) behind the
+      A production build (`bun run build`, no Server address) behind the
       same nginx, so the page and `/api` were both `https://localhost`. A fresh
       Chrome profile. The sign-in request had **no `client` field**. It got 200
       with an **empty body**, and an `HttpOnly`, `SameSite=Lax` `SESSION`
@@ -310,10 +311,9 @@ The local walk cannot stand in for these:
    proxy such as Caddy sits in front of the image, check its access log too:
    the scrub is in the image's nginx only. The error log is not scrubbed, which
    was accepted (`infra/docker/nginx.conf`).
-3. **Cross-origin against the deployed Server.** Build the dev bundle with
-   `VITE_DEV_API_BASE=https://<deployed server>`, serve it at
-   `https://localhost` exactly (no port: that is the origin CORS always allows),
-   and walk sign-in, reload, browsing, playback and seeking, covers and
+3. **Cross-origin against the deployed Server.** Build the bundle, serve it
+   at `https://localhost` exactly (no port: that is the origin CORS always
+   allows), enter `https://<deployed server>` at `/server`, and walk sign-in, reload, browsing, playback and seeking, covers and
    artwork, a download, a scrobble and a favourite, Outbox replay, and
    sign-out. The deployed Server must be on `https`. An `https` page may call
    loopback over `http`, as this walk did, but not a remote host.

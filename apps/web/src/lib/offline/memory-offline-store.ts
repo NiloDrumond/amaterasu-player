@@ -86,4 +86,12 @@ export class MemoryOfflineStore implements OfflineStore {
 	async deleteOutboxEntry(id: number): Promise<void> {
 		this.#outbox.delete(id);
 	}
+
+	async countOutbox(): Promise<number> {
+		return this.#outbox.size;
+	}
+
+	async clearOutbox(): Promise<void> {
+		this.#outbox.clear();
+	}
 }

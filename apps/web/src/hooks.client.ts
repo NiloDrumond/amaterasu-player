@@ -1,14 +1,16 @@
-import type { HandleClientError } from '@sveltejs/kit';
-import { setApiBase } from '$lib/config';
+import type { ClientInit, HandleClientError } from '@sveltejs/kit';
 import { initClientLogging, logger } from '$lib/services/logger';
+import { bootServerAddress } from '$lib/services/server-address';
 
-// Dev-only: a non-production build can point at a Server on another origin,
-// for the walkthrough that serves the bundle at `https://localhost` the way the
-// app will. P6b's onboarding replaces this with the address the listener types.
-// Set before any load function runs, so the first request already uses it.
-if (import.meta.env.MODE !== 'production' && import.meta.env.VITE_DEV_API_BASE) {
-	setApiBase(import.meta.env.VITE_DEV_API_BASE);
-}
+/**
+ * Runs once, before the first load function. Reading the saved Server address
+ * is asynchronous (preferences in the app), so it happens here rather than at
+ * module scope. The app's preferences-backed stores must be selected above this
+ * read, with `setDeviceSettingsStore` and `setCredentialStore`.
+ */
+export const init: ClientInit = async () => {
+	await bootServerAddress();
+};
 
 // Register global window error / unhandledrejection listeners and the
 // flush-on-unload handlers. Runs once when the client bundle loads.

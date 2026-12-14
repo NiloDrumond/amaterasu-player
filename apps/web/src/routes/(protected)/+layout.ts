@@ -5,6 +5,7 @@ import { startMediaTokens } from '$lib/services/media-token';
 import { resolveSession } from '$lib/services/auth-guard';
 import { readCachedUser } from '$lib/services/offline-identity';
 import { getRecentPlaylists } from '$lib/services/playlist-service';
+import { needsOnboarding } from '$lib/services/server-data';
 import { SESSION_DEPENDENCY } from '$lib/state/session-recheck';
 import type { CurrentUserResponse } from '$lib/bindings/response/auth/current-user-response';
 import type { RecentPlaylistResponse } from '$lib/bindings/response/playlist/recent-playlist-response';
@@ -16,6 +17,7 @@ type LoadData = {
 };
 export const load: LayoutLoad = async ({ fetch, url, depends }): Promise<LoadData> => {
 	depends(SESSION_DEPENDENCY);
+	if (await needsOnboarding()) redirect(303, '/server');
 	const { data: user, error: errorMessage, status } = await getCurrentUser(fetch);
 	const session = resolveSession(status, user, readCachedUser());
 	if (session.kind === 'login') {
