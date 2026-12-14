@@ -4,8 +4,8 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] `logger.test.ts`: in cross-origin mode the batch posts to the Server's address with the bearer header; with an empty base it posts to the same-origin path
-- [ ] The unload flush still works (check what it uses; `sendBeacon` cannot carry headers)
-- [ ] `mise run check` is at 0 errors and 0 warnings, and the web tests pass
+- [x] `logger.test.ts`: in cross-origin mode the batch posts to the Server's address with the bearer header; with an empty base it posts to the same-origin path
+- [x] The unload flush still works (check what it uses; `sendBeacon` cannot carry headers). Same origin it keeps `sendBeacon`; in cross-origin mode it posts with `fetch` + `keepalive` and the bearer instead.
+- [x] `mise run check` is at 0 errors and 0 warnings, and the web tests pass
