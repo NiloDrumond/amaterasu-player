@@ -8,11 +8,11 @@ The download queue reads the current profile when a track starts downloading, pu
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] `downloads.test.ts`: the profile in the download URL and on the record is the current setting
-- [ ] `downloads.test.ts`: changing the setting does not touch existing records; a resumed group fetches its missing tracks with the new profile
-- [ ] Settings store tests: default is `mp3-320`, a choice persists, sign-out does not clear it
-- [ ] The Downloads page shows the profile picker (`MP3 320`, `Opus 128`, `Original`)
-- [ ] Streaming URLs still use `original`
-- [ ] `mise run check` is at 0 errors and 0 warnings, and the web tests pass
+- [x] `downloads.test.ts`: the profile in the download URL and on the record is the current setting
+- [x] `downloads.test.ts`: changing the setting does not touch existing records; a resumed group fetches its missing tracks with the new profile
+- [x] Settings store tests: default is `mp3-320`, a choice persists, sign-out does not clear it
+- [x] The Downloads page shows the profile picker (`MP3 320`, `Opus 128`, `Original`)
+- [x] Streaming URLs still use `original`
+- [x] `mise run check` is at 0 errors and 0 warnings, and the web tests pass
