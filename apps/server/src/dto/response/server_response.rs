@@ -2,7 +2,7 @@ use amaterasu_macros::api_type;
 use serde::Serialize;
 use uuid::Uuid;
 
-use crate::db::entities::ServerIdentity;
+use crate::{db::entities::ServerIdentity, version::SERVER_VERSION};
 
 /// What `GET /api/server` answers before anyone signs in: whether an address
 /// is an Amaterasu Server, which one, and what version it runs.
@@ -19,7 +19,7 @@ impl From<&ServerIdentity> for ServerResponse {
         Self {
             product: "amaterasu".to_owned(),
             instance_id: identity.instance_id,
-            version: env!("CARGO_PKG_VERSION").to_owned(),
+            version: SERVER_VERSION.to_owned(),
         }
     }
 }
@@ -41,7 +41,7 @@ mod tests {
             json!({
                 "product": "amaterasu",
                 "instanceId": "7d1c6f0e-2b7a-4c39-9a51-3f0f2c1d9e88",
-                "version": env!("CARGO_PKG_VERSION"),
+                "version": SERVER_VERSION,
             })
         );
     }

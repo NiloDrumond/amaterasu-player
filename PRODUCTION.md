@@ -81,6 +81,12 @@ push-mirrored to GitHub, which is what triggers the workflow.
   git push origin v1.0.0
   ```
 
+The Server reports its version at `GET /api/server`, which the Android app
+uses to warn about an old Server. The workflow builds it in: a tag build reports
+the tag (`1.0.0`), and a `main` build reports the last tag plus the commit
+(`1.0.0+gabc1234`; before the first tag, the Cargo version). An image built
+locally without `--build-arg AMATERASU_VERSION=…` reports the Cargo version.
+
 One-time setup:
 
 - Create a **public** GitHub repo and configure a **Push Mirror** on Codeberg

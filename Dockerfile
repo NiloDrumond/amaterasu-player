@@ -35,6 +35,11 @@ COPY apps/server apps/server
 COPY libs libs
 COPY tools tools
 
+# The version GET /api/server reports (apps/server/src/version.rs). The release
+# workflow passes it; without it the build falls back to the Cargo version.
+# Declared after the dependency layer so a new version doesn't rebuild deps.
+ARG AMATERASU_VERSION=
+
 ENV SQLX_OFFLINE=true
 RUN touch apps/server/src/main.rs libs/macros/src/lib.rs && cargo build --release -p amaterasu-server
 

@@ -23,6 +23,7 @@ mod state;
 mod streaming;
 mod tasks;
 mod transcoding;
+mod version;
 
 use config::Config;
 use state::AppState;
@@ -93,7 +94,11 @@ async fn main() -> anyhow::Result<()> {
     bootstrap_admin(&db_pool, &config).await?;
 
     let server_identity = repositories::ServerIdentityRepository::get(&db_pool).await?;
-    tracing::info!(instance_id = %server_identity.instance_id, "Server identity loaded");
+    tracing::info!(
+        instance_id = %server_identity.instance_id,
+        version = version::SERVER_VERSION,
+        "Server identity loaded"
+    );
 
     let covers_dir = std::path::PathBuf::from(&config.data_dir).join("covers");
     std::fs::create_dir_all(&covers_dir)?;
