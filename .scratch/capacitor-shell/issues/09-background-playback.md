@@ -6,7 +6,7 @@ Wire `@capgo/capacitor-media-session` behind the existing media-session module, 
 
 **Blocked by:** 06
 
-**Status:** ready-for-agent
+**Status:** ready-for-human (only the phone walk in `docs/capacitor-shell-checklist.md` is left)
 
 - [x] The media-session module uses the plugin in the app and `navigator.mediaSession` in the browser, with no plugin code in the browser bundle
 - [x] Notification permission is requested on first playback in the app

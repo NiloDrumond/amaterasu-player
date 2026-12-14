@@ -4,7 +4,7 @@
 
 **Blocked by:** 06, 07, 08, 09
 
-**Status:** ready-for-agent (writing the checklist); the walk is ready-for-human
+**Status:** ready-for-human (only the phone walk in `docs/capacitor-shell-checklist.md` is left)
 
 - [x] The checklist exists and covers every listed item (`docs/capacitor-shell-checklist.md`)
 - [ ] Walked on a phone, results recorded (human)

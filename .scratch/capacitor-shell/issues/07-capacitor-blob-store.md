@@ -8,7 +8,7 @@ No unit tests, like `OpfsBlobStore`. Keep the plugin out of the browser bundle.
 
 **Blocked by:** 02, 03, 06
 
-**Status:** ready-for-agent
+**Status:** ready-for-human (only the phone walk in `docs/capacitor-shell-checklist.md` is left)
 
 - [x] `CapacitorBlobStore` implements the full `BlobStore` interface, including `fetchInto` and `keys()`
 - [x] The factory selects it only in the app; the browser bundle carries none of it

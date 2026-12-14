@@ -6,7 +6,7 @@ The queue takes a network-kind source as an injected dependency, like `Connectiv
 
 **Blocked by:** 02, 06
 
-**Status:** ready-for-agent
+**Status:** ready-for-human (only the phone walk in `docs/capacitor-shell-checklist.md` is left)
 
 - [x] `downloads.test.ts`: each Wi-Fi only case under "Download queue (web, unit)" in the spec's Testing Decisions
 - [x] The setting shows on the Downloads page in the app only

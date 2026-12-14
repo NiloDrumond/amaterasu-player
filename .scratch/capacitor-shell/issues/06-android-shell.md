@@ -14,7 +14,7 @@ Downloads still use OPFS in the app until ticket 07; Wi-Fi only is ticket 08; lo
 
 **Blocked by:** 01, 04
 
-**Status:** ready-for-agent
+**Status:** ready-for-human (only the phone walk in `docs/capacitor-shell-checklist.md` is left)
 
 - [x] The one-command mise task produces a debug APK
 - [x] The built browser bundle contains no Capacitor plugin code on the browser path
