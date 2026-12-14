@@ -6,5 +6,5 @@
 
 **Status:** ready-for-agent (writing the checklist); the walk is ready-for-human
 
-- [ ] The checklist exists and covers every listed item
+- [x] The checklist exists and covers every listed item (`docs/capacitor-shell-checklist.md`)
 - [ ] Walked on a phone, results recorded (human)
