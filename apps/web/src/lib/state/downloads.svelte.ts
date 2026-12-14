@@ -25,7 +25,10 @@ export type DownloadDeps = {
 	delay: (ms: number) => Promise<void>;
 	/** The device's download profile, read as each track starts. */
 	downloadProfile: () => Promise<TranscodeProfile>;
-	/** The kind of network the device is on; only `cellular` holds downloads back. */
+	/**
+	 * The kind of network the device is on. Under Wi-Fi only, `cellular` holds
+	 * downloads back, and so does not knowing yet.
+	 */
 	network: NetworkKindSource;
 	/** The Wi-Fi only device setting. */
 	wifiOnly: { get(): Promise<boolean>; set(on: boolean): Promise<void> };
@@ -42,17 +45,20 @@ const RETRY_DELAYS_MS = [2000, 4000, 8000];
  */
 export type GroupFetchOutcome = 'resumed' | 'gone' | 'failed';
 
+/**
+ * Why a running job was stopped: `hold` when held back for Wi-Fi, which puts it
+ * back in the queue, and `cancel` when stopped for good.
+ */
+type StopReason = 'hold' | 'cancel';
+
 type Job = {
 	track: TrackResponse;
 	groupId: string | null;
 	cancel: AbortController;
 	/** Its place in the queue: a job put back goes before every later one. */
 	seq: number;
-	/**
-	 * Set when the job is stopped for good. A job aborted without it was held
-	 * back for Wi-Fi, and goes back in the queue.
-	 */
-	cancelled: boolean;
+	/** Null while it runs; a cancel overrides a hold, never the reverse. */
+	stop: StopReason | null;
 };
 
 /**
@@ -76,7 +82,8 @@ export class Downloads {
 	wifiOnly = $state(true);
 
 	#statuses = $state<Record<string, DownloadStatus>>({});
-	#network = $state<NetworkKind>('unknown');
+	/** Null until the device has said which network it is on. */
+	#network = $state<NetworkKind | null>(null);
 	#deps: DownloadDeps;
 	#pending: Job[] = [];
 	#nextSeq = 0;
@@ -147,19 +154,28 @@ export class Downloads {
 		}
 	}
 
-	/** Whether downloads are held back: Wi-Fi only is on and the network is cellular. */
-	get #held(): boolean {
+	/** Wi-Fi only is on and the network is cellular. */
+	get #onCellular(): boolean {
 		return this.wifiOnly && this.#network === 'cellular';
+	}
+
+	/**
+	 * Whether downloads are held back: on cellular under Wi-Fi only, or before
+	 * the device has said which network it is on, so a track cannot start on
+	 * cellular only to be stopped a moment later.
+	 */
+	get #held(): boolean {
+		return this.#onCellular || (this.wifiOnly && this.#network === null);
 	}
 
 	/** A queued track that is held back until Wi-Fi, so its row reads "Waiting for Wi-Fi". */
 	isWaitingForWifi(trackId: string): boolean {
-		return this.#held && this.statusOf(trackId) === 'queued';
+		return this.#onCellular && this.statusOf(trackId) === 'queued';
 	}
 
 	/** Some track is held back until Wi-Fi. */
 	get waitingForWifi(): boolean {
-		return this.#held && Object.values(this.#statuses).includes('queued');
+		return this.#onCellular && Object.values(this.#statuses).includes('queued');
 	}
 
 	/** Turns Wi-Fi only on or off for this device, and applies it at once. */
@@ -176,7 +192,7 @@ export class Downloads {
 	 */
 	#applyHold(): void {
 		if (!this.#held) return this.#pump();
-		for (const { job } of this.#running.values()) job.cancel.abort();
+		for (const { job } of this.#running.values()) stopJob(job, 'hold');
 	}
 
 	statusOf(trackId: string): DownloadStatus | null {
@@ -438,10 +454,7 @@ export class Downloads {
 			delete this.progress[track.id];
 		}
 		const running = [...this.#running.values()].filter(({ job }) => which(job));
-		for (const { job } of running) {
-			job.cancelled = true;
-			job.cancel.abort();
-		}
+		for (const { job } of running) stopJob(job, 'cancel');
 		await Promise.all(running.map(({ ended }) => ended));
 	}
 
@@ -558,7 +571,7 @@ export class Downloads {
 	}
 
 	#job(track: TrackResponse, groupId: string | null, seq: number): Job {
-		return { track, groupId, cancel: new AbortController(), seq, cancelled: false };
+		return { track, groupId, cancel: new AbortController(), seq, stop: null };
 	}
 
 	/**
@@ -667,14 +680,15 @@ export class Downloads {
 			this.changes++;
 			void this.#storeAlbumCover(track);
 		} catch {
-			if (signal.aborted) {
+			if (job.stop) {
 				// Stopped: no record and no bytes. Bytes first, as in `remove()`.
 				await blobs.delete(blobKey).catch(() => {});
 				await store.deleteDownload(id).catch(() => {});
 				delete this.progress[id];
-				// Held back for Wi-Fi: back in the queue, unless cancelled meanwhile.
-				// Cancelled: no status, as if never asked for.
-				if (job.cancelled) delete this.#statuses[id];
+				// Read after the cleanup, so a cancel that came meanwhile wins.
+				// Held back for Wi-Fi: back in the queue. Cancelled: no status, as if
+				// never asked for.
+				if (job.stop === 'cancel') delete this.#statuses[id];
 				else this.#requeue(job);
 				this.changes++;
 				return;
@@ -690,6 +704,12 @@ export class Downloads {
 			this.changes++;
 		}
 	}
+}
+
+/** Stops a running job, recording why; its `#run` cleans up and acts on the reason. */
+function stopJob(job: Job, reason: StopReason): void {
+	if (job.stop !== 'cancel') job.stop = reason;
+	job.cancel.abort(reason);
 }
 
 /**

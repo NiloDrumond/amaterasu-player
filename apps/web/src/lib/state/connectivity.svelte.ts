@@ -1,4 +1,5 @@
-import { capacitorPlugin } from '$lib/platform';
+import { addPluginListener, capacitorPlugin } from '$lib/platform';
+import type { CapacitorNetworkPlugin } from './network-kind';
 
 /** Where connectivity comes from: the browser, or the native shell's own view. */
 export interface ConnectivitySource {
@@ -25,25 +26,6 @@ export class Connectivity {
 	start(): () => void {
 		return this.#source.subscribe((online) => (this.online = online));
 	}
-}
-
-/**
- * The subset of the Capacitor Network plugin we use. Read off the injected
- * global rather than importing the package, so the web build carries no native
- * dependency and the browser path stays untouched.
- */
-interface CapacitorNetworkPlugin {
-	getStatus(): Promise<{ connected: boolean }>;
-	addListener(
-		event: 'networkStatusChange',
-		handler: (status: { connected: boolean }) => void,
-		// The shell's injected proxy returns the handle itself; the npm package
-		// wraps it in a promise. Either is accepted.
-	): ListenerHandle | Promise<ListenerHandle>;
-}
-
-interface ListenerHandle {
-	remove(): Promise<void> | void;
 }
 
 function browserSource(): ConnectivitySource {
@@ -83,22 +65,18 @@ function capacitorSource(): ConnectivitySource | null {
 		isOnline: () => known ?? browserSource().isOnline(),
 		subscribe(onChange) {
 			let stopped = false;
-			const handle = Promise.resolve(
-				plugin.addListener('networkStatusChange', (status) => {
-					known = status.connected;
-					onChange(status.connected);
-				}),
-			);
+			const stopListening = addPluginListener(plugin, 'networkStatusChange', (status) => {
+				known = status.connected;
+				onChange(status.connected);
+			});
 			// The store has already read isOnline() by now, so a native status that
 			// differs from the WebView's flag has to be pushed once it arrives.
 			void initial.then((connected) => {
 				if (!stopped && connected !== null) onChange(connected);
 			});
-			// The handle arrives asynchronously, so the teardown has to wait for it.
-			// If registering or removing failed there is no listener left to undo.
 			return () => {
 				stopped = true;
-				void handle.then((h) => h.remove()).catch(() => {});
+				stopListening();
 			};
 		},
 	};

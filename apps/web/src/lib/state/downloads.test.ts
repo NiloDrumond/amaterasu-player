@@ -70,7 +70,7 @@ function flush(): Promise<void> {
 }
 
 /** A network-kind source the test switches by hand. */
-function fakeNetwork(initial: NetworkKind = 'wifi') {
+function fakeNetwork(initial: NetworkKind | null = 'wifi') {
 	let kind = initial;
 	const listeners = new Set<(kind: NetworkKind) => void>();
 	return {
@@ -900,6 +900,25 @@ describe('Downloads', () => {
 			expect(fetchMock).toHaveBeenCalledTimes(5);
 			expect(vi.mocked(deps.delay).mock.calls).toEqual([[2000], [2000], [4000], [8000]]);
 			expect(await deps.store.getDownload('a')).toBeNull();
+		});
+
+		it('holds downloads until the device first says which network it is on', async () => {
+			const network = fakeNetwork(null);
+			const { deps, downloads } = setup({ network });
+
+			downloads.enqueueTrack(track('a'));
+			await flush();
+			await flush();
+			expect(deps.fetch).not.toHaveBeenCalled();
+			expect(downloads.statusOf('a')).toBe('queued');
+
+			network.set('cellular');
+			await flush();
+			expect(deps.fetch).not.toHaveBeenCalled();
+			expect(downloads.isWaitingForWifi('a')).toBe(true);
+
+			network.set('wifi');
+			await vi.waitFor(() => expect(downloads.statusOf('a')).toBe('done'));
 		});
 
 		it('does not hold downloads back on an unknown network', async () => {

@@ -1,4 +1,4 @@
-import { capacitorPlugin } from '$lib/platform';
+import { addPluginListener, capacitorPlugin, type PluginListenerHandle } from '$lib/platform';
 
 /**
  * What kind of network the device is on, as `@capacitor/network` names it.
@@ -7,25 +7,32 @@ import { capacitorPlugin } from '$lib/platform';
  */
 export type NetworkKind = 'wifi' | 'cellular' | 'unknown' | 'none';
 
-/** Where the network kind comes from: the native shell, or nothing in the browser. */
+/**
+ * Where the network kind comes from: the native shell, or nothing in the
+ * browser. `current()` is null until the source knows, which in the app is
+ * until the plugin first answers; the queue holds Wi-Fi only downloads until then.
+ */
 export interface NetworkKindSource {
-	current(): NetworkKind;
+	current(): NetworkKind | null;
 	subscribe(onChange: (kind: NetworkKind) => void): () => void;
 }
 
-/** The subset of the Capacitor Network plugin this uses, read off the injected global. */
-interface CapacitorNetworkPlugin {
-	getStatus(): Promise<{ connectionType: NetworkKind }>;
-	addListener(
-		event: 'networkStatusChange',
-		handler: (status: { connectionType: NetworkKind }) => void,
-		// The shell's injected proxy returns the handle itself; the npm package
-		// wraps it in a promise. Either is accepted.
-	): ListenerHandle | Promise<ListenerHandle>;
+/** The status `@capacitor/network` reports, in the fields this app reads. */
+export interface NetworkStatus {
+	connected: boolean;
+	connectionType: NetworkKind;
 }
 
-interface ListenerHandle {
-	remove(): Promise<void> | void;
+/**
+ * The subset of the Capacitor Network plugin used for connectivity and the
+ * network kind, read off the injected global.
+ */
+export interface CapacitorNetworkPlugin {
+	getStatus(): Promise<NetworkStatus>;
+	addListener(
+		event: 'networkStatusChange',
+		listener: (status: NetworkStatus) => void,
+	): PluginListenerHandle | Promise<PluginListenerHandle>;
 }
 
 /** The browser cannot tell, so it always allows: Wi-Fi only is app-only. */
@@ -39,29 +46,29 @@ function capacitorSource(): NetworkKindSource | null {
 	if (!plugin) return null;
 
 	// The first read is synchronous and getStatus() is not, so until it answers
-	// the kind is `unknown`, which allows. A change event that lands first wins.
+	// the kind is not known. A plugin that cannot answer counts as `unknown`,
+	// which allows. A change event that lands first wins.
 	let known: NetworkKind | null = null;
-	const initial: Promise<NetworkKind | null> = plugin
+	const initial: Promise<NetworkKind> = plugin
 		.getStatus()
-		.then((status) => (known ??= status.connectionType))
-		.catch(() => null);
+		.then((status) => status.connectionType)
+		.catch((): NetworkKind => 'unknown')
+		.then((kind) => (known ??= kind));
 
 	return {
-		current: () => known ?? 'unknown',
+		current: () => known,
 		subscribe(onChange) {
 			let stopped = false;
-			const handle = Promise.resolve(
-				plugin.addListener('networkStatusChange', (status) => {
-					known = status.connectionType;
-					onChange(status.connectionType);
-				}),
-			);
+			const stopListening = addPluginListener(plugin, 'networkStatusChange', (status) => {
+				known = status.connectionType;
+				onChange(status.connectionType);
+			});
 			void initial.then((kind) => {
-				if (!stopped && kind !== null) onChange(kind);
+				if (!stopped) onChange(kind);
 			});
 			return () => {
 				stopped = true;
-				void handle.then((h) => h.remove()).catch(() => {});
+				stopListening();
 			};
 		},
 	};
