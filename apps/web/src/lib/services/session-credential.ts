@@ -11,7 +11,8 @@ export interface CredentialStore {
 	clear(): Promise<void>;
 }
 
-const STORAGE_KEY = 'amaterasu.session-credential';
+/** The session credential's storage key, in every store. */
+export const SESSION_CREDENTIAL_KEY = 'amaterasu.session-credential';
 
 /**
  * Backed by `localStorage`, for the browser walkthrough at `https://localhost`.
@@ -21,21 +22,21 @@ const STORAGE_KEY = 'amaterasu.session-credential';
 export const localStorageCredentialStore: CredentialStore = {
 	async load() {
 		try {
-			return localStorage.getItem(STORAGE_KEY);
+			return localStorage.getItem(SESSION_CREDENTIAL_KEY);
 		} catch {
 			return null;
 		}
 	},
 	async save(sessionId) {
 		try {
-			localStorage.setItem(STORAGE_KEY, sessionId);
+			localStorage.setItem(SESSION_CREDENTIAL_KEY, sessionId);
 		} catch {
 			// Best effort, see above.
 		}
 	},
 	async clear() {
 		try {
-			localStorage.removeItem(STORAGE_KEY);
+			localStorage.removeItem(SESSION_CREDENTIAL_KEY);
 		} catch {
 			// Best effort, see above.
 		}

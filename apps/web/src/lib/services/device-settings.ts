@@ -13,7 +13,8 @@ export interface DeviceSettingsStore {
 	remove(key: string): Promise<void>;
 }
 
-const KEY_PREFIX = 'amaterasu.device-settings.';
+/** What every device setting's storage key starts with, in every store. */
+export const DEVICE_SETTINGS_KEY_PREFIX = 'amaterasu.device-settings.';
 
 /**
  * Backed by `localStorage`, for the browser. Every access is guarded because
@@ -23,21 +24,21 @@ const KEY_PREFIX = 'amaterasu.device-settings.';
 export const localStorageDeviceSettingsStore: DeviceSettingsStore = {
 	async get(key) {
 		try {
-			return localStorage.getItem(KEY_PREFIX + key);
+			return localStorage.getItem(DEVICE_SETTINGS_KEY_PREFIX + key);
 		} catch {
 			return null;
 		}
 	},
 	async set(key, value) {
 		try {
-			localStorage.setItem(KEY_PREFIX + key, value);
+			localStorage.setItem(DEVICE_SETTINGS_KEY_PREFIX + key, value);
 		} catch {
 			// Best effort, see above.
 		}
 	},
 	async remove(key) {
 		try {
-			localStorage.removeItem(KEY_PREFIX + key);
+			localStorage.removeItem(DEVICE_SETTINGS_KEY_PREFIX + key);
 		} catch {
 			// Best effort, see above.
 		}
@@ -63,9 +64,10 @@ function read(key: string): Promise<string | null> {
 	return value;
 }
 
+/** Kept in memory only once stored, so a rejected write leaves both as they were. */
 async function write(key: string, value: string): Promise<void> {
-	held.set(key, Promise.resolve(value));
 	await store.set(key, value);
+	held.set(key, Promise.resolve(value));
 }
 
 const DOWNLOAD_PROFILE = 'download-profile';

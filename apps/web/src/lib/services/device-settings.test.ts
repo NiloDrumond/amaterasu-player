@@ -4,8 +4,10 @@ import { signOut } from './auth-service';
 import {
 	downloadProfile,
 	localStorageDeviceSettingsStore,
+	serverAddress,
 	setDeviceSettingsStore,
 	setDownloadProfile,
+	setServerAddress,
 	setWifiOnly,
 	wifiOnly,
 } from './device-settings';
@@ -79,5 +81,29 @@ describe('Wi-Fi only', () => {
 		await signOut(async () => new Response(null, { status: 204 }));
 		setDeviceSettingsStore(localStorageDeviceSettingsStore);
 		expect(await wifiOnly()).toBe(false);
+	});
+});
+
+describe('a write the store rejects', () => {
+	it('rejects, and leaves the setting as the store still holds it', async () => {
+		const held = new Map<string, string>();
+		let failing = false;
+		setDeviceSettingsStore({
+			get: async (key) => held.get(key) ?? null,
+			set: async (key, value) => {
+				if (failing) throw new Error('disk full');
+				held.set(key, value);
+			},
+			remove: async (key) => void held.delete(key),
+		});
+		const before = { address: 'https://home.example', instanceId: 'one' };
+		await setServerAddress(before);
+
+		failing = true;
+		await expect(
+			setServerAddress({ address: 'https://other.example', instanceId: 'two' }),
+		).rejects.toThrow('disk full');
+
+		expect(await serverAddress()).toEqual(before);
 	});
 });

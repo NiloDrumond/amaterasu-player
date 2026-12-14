@@ -7,8 +7,11 @@
  * No unit tests, like the other native-backed stores: checked on a phone.
  */
 import { capacitorPlugin } from '$lib/platform';
-import type { DeviceSettingsStore } from '$lib/services/device-settings';
-import type { CredentialStore } from '$lib/services/session-credential';
+import {
+	DEVICE_SETTINGS_KEY_PREFIX,
+	type DeviceSettingsStore,
+} from '$lib/services/device-settings';
+import { SESSION_CREDENTIAL_KEY, type CredentialStore } from '$lib/services/session-credential';
 
 /** The subset of `@capacitor/preferences` used here, read off the injected global. */
 interface PreferencesPlugin {
@@ -22,10 +25,6 @@ function preferences(): PreferencesPlugin {
 	if (!plugin) throw new Error('The Preferences plugin is not in this build');
 	return plugin;
 }
-
-// The same keys as the local storage stores, for one vocabulary across both.
-const DEVICE_SETTINGS_PREFIX = 'amaterasu.device-settings.';
-const CREDENTIAL_KEY = 'amaterasu.session-credential';
 
 /**
  * A read that fails is answered as "nothing stored", as a fresh install would
@@ -43,17 +42,17 @@ async function read(plugin: PreferencesPlugin, key: string): Promise<string | nu
 export function preferencesDeviceSettingsStore(): DeviceSettingsStore {
 	const plugin = preferences();
 	return {
-		get: (key) => read(plugin, DEVICE_SETTINGS_PREFIX + key),
-		set: (key, value) => plugin.set({ key: DEVICE_SETTINGS_PREFIX + key, value }),
-		remove: (key) => plugin.remove({ key: DEVICE_SETTINGS_PREFIX + key }),
+		get: (key) => read(plugin, DEVICE_SETTINGS_KEY_PREFIX + key),
+		set: (key, value) => plugin.set({ key: DEVICE_SETTINGS_KEY_PREFIX + key, value }),
+		remove: (key) => plugin.remove({ key: DEVICE_SETTINGS_KEY_PREFIX + key }),
 	};
 }
 
 export function preferencesCredentialStore(): CredentialStore {
 	const plugin = preferences();
 	return {
-		load: () => read(plugin, CREDENTIAL_KEY),
-		save: (sessionId) => plugin.set({ key: CREDENTIAL_KEY, value: sessionId }),
-		clear: () => plugin.remove({ key: CREDENTIAL_KEY }),
+		load: () => read(plugin, SESSION_CREDENTIAL_KEY),
+		save: (sessionId) => plugin.set({ key: SESSION_CREDENTIAL_KEY, value: sessionId }),
+		clear: () => plugin.remove({ key: SESSION_CREDENTIAL_KEY }),
 	};
 }
