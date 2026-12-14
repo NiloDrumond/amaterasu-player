@@ -1,79 +1,15 @@
-import { mediaUrl } from '$lib/config';
+import { appNotificationPrompt } from '$lib/native/notification-permission';
 import { useCoverUrl } from '$lib/offline/cover-url.svelte';
-import { albumCover } from '$lib/offline/resolve-cover-url';
+import { getOfflineStorage } from '$lib/offline/offline-storage';
+import { resolveArtworkUrl } from '$lib/offline/resolve-artwork-url';
+import { albumCover, albumCoverKey } from '$lib/offline/resolve-cover-url';
+import { capacitorPlugin } from '$lib/platform';
+import {
+	browserMediaSessionTarget,
+	nativeMediaSessionTarget,
+	type MediaSessionPlugin,
+} from './media-session-target';
 import type { PlayerState } from './player.svelte';
-
-/**
- * A subset of the Media Session API, satisfied either by the browser's own
- * `navigator.mediaSession` or by a Capacitor plugin that bridges to Android's
- * native MediaSession.
- *
- * Both are needed because Android System WebView, unlike Chrome, does NOT
- * surface `navigator.mediaSession` to the OS — a packaged app gets no
- * lockscreen or notification controls from the web API alone.
- */
-interface MediaSessionTarget {
-	setMetadata(metadata: {
-		title: string;
-		artist: string;
-		album: string;
-		artwork: Array<{ src: string; sizes?: string }>;
-	}): void;
-	setPlaybackState(state: 'none' | 'paused' | 'playing'): void;
-	setPositionState(state: { duration: number; position: number; playbackRate: number }): void;
-	setActionHandler(action: MediaSessionAction, handler: MediaSessionActionHandler | null): void;
-}
-
-/**
- * The Capacitor plugin, if we're running inside the native shell. Read off the
- * injected global rather than importing the package, so the web build carries
- * no native dependency and the browser path stays untouched.
- */
-interface CapacitorMediaSessionPlugin {
-	setMetadata(options: unknown): void;
-	setPlaybackState(options: { playbackState: 'none' | 'paused' | 'playing' }): void;
-	setPositionState(options: unknown): void;
-	// Two arguments, not one: a function cannot cross the Capacitor bridge as a
-	// serialized option, so the handler has to be passed separately as a
-	// callback. Folding it into the options object silently drops it, and the
-	// notification then renders metadata with no transport buttons.
-	setActionHandler(
-		options: { action: MediaSessionAction },
-		handler: ((details: { action: string; seekTime?: number | null }) => void) | null,
-	): void;
-}
-
-function capacitorTarget(): MediaSessionTarget | null {
-	const plugin = (
-		globalThis as unknown as {
-			Capacitor?: { Plugins?: { MediaSession?: CapacitorMediaSessionPlugin } };
-		}
-	).Capacitor?.Plugins?.MediaSession;
-	if (!plugin) return null;
-
-	return {
-		setMetadata: (metadata) => plugin.setMetadata(metadata),
-		setPlaybackState: (playbackState) => plugin.setPlaybackState({ playbackState }),
-		setPositionState: (state) => plugin.setPositionState(state),
-		setActionHandler: (action, handler) =>
-			plugin.setActionHandler(
-				{ action },
-				handler as ((details: { action: string; seekTime?: number | null }) => void) | null,
-			),
-	};
-}
-
-function browserTarget(): MediaSessionTarget | null {
-	if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return null;
-	const session = navigator.mediaSession;
-
-	return {
-		setMetadata: (metadata) => (session.metadata = new MediaMetadata(metadata)),
-		setPlaybackState: (state) => (session.playbackState = state),
-		setPositionState: (state) => session.setPositionState(state),
-		setActionHandler: (action, handler) => session.setActionHandler(action, handler),
-	};
-}
 
 /**
  * Publishes playback to the OS: lockscreen and notification metadata, transport
@@ -83,36 +19,49 @@ function browserTarget(): MediaSessionTarget | null {
  * `navigator.mediaSession` does not exist and this is a no-op.
  */
 export function setupMediaSession(player: PlayerState, getAudio: () => HTMLAudioElement | null) {
-	const native = capacitorTarget();
-	const target = native ?? browserTarget();
+	// The plugin is read off the global the shell injects, never imported, so
+	// the browser bundle carries none of it.
+	const plugin = capacitorPlugin<MediaSessionPlugin>('MediaSession');
+	const target = plugin ? nativeMediaSessionTarget(plugin) : browserMediaSessionTarget();
 	if (!target) return;
 
-	// A stored cover is a `blob:` URL, which only the WebView can read: the native
-	// plugin fetches artwork itself, so it keeps the server's URL.
-	const cover = useCoverUrl(() => (native ? null : albumCover(player.currentTrack?.album)));
+	const artwork = plugin ? useNativeArtwork(player) : useBrowserArtwork(player);
 
 	$effect(() => {
 		const track = player.currentTrack;
-		if (!track) {
-			target.setPlaybackState('none');
-			return;
-		}
-
-		const src = native ? mediaUrl(track.album?.coverUrl) : cover.url;
+		if (!track) return;
+		const src = artwork.forAlbum(track.album?.id ?? null);
+		// Not resolved for this album yet: wait rather than show the old cover
+		// under the new title.
+		if (src === undefined) return;
 		// Chrome picks artwork by size, so a single unsized entry is often ignored.
-		const artwork = src ? ['96x96', '256x256', '512x512'].map((sizes) => ({ src, sizes })) : [];
+		// The plugin takes the first entry only, and one copy of a `data:` URL is
+		// enough to send over the bridge.
+		const sizes = plugin ? [undefined] : ['96x96', '256x256', '512x512'];
+		const images = src ? sizes.map((size) => (size ? { src, sizes: size } : { src })) : [];
 
 		target.setMetadata({
 			title: track.title,
 			artist: track.artist?.name ?? '',
 			album: track.album?.title ?? '',
-			artwork,
+			artwork: images,
 		});
 	});
 
+	// `none` with nothing loaded: in the app, `playing` or `paused` starts the
+	// plugin's foreground service and its notification.
 	$effect(() => {
-		target.setPlaybackState(player.isPlaying ? 'playing' : 'paused');
+		target.setPlaybackState(
+			!player.currentTrack ? 'none' : player.isPlaying ? 'playing' : 'paused',
+		);
 	});
+
+	if (plugin) {
+		const onPlaybackStarted = appNotificationPrompt();
+		$effect(() => {
+			if (player.isPlaying) onPlaybackStarted();
+		});
+	}
 
 	$effect(() => {
 		const duration = player.duration;
@@ -172,4 +121,51 @@ export function setupMediaSession(player: PlayerState, getAudio: () => HTMLAudio
 			}
 		};
 	});
+}
+
+/**
+ * The artwork for an album, as `forAlbum(albumId)`: a URL, `null` for none, or
+ * `undefined` while it is still being resolved for that album.
+ */
+interface Artwork {
+	forAlbum(albumId: string | null): string | null | undefined;
+}
+
+/**
+ * In the app the plugin loads artwork natively and cannot read a `blob:` URL,
+ * so a stored cover goes as a `data:` URL; any other cover as the server's URL,
+ * carrying the media token.
+ */
+function useNativeArtwork(player: PlayerState): Artwork {
+	const { store } = getOfflineStorage();
+	let resolved = $state<{ albumId: string; url: string | null } | null>(null);
+
+	// Primitives, so a new track object on the same album does not resolve again.
+	const albumId = $derived(player.currentTrack?.album?.id ?? null);
+	const remoteUrl = $derived(player.currentTrack?.album?.coverUrl ?? null);
+
+	$effect(() => {
+		const id = albumId;
+		if (id === null) return;
+		let stale = false;
+		void resolveArtworkUrl({ key: albumCoverKey(id), remoteUrl }, store).then((url) => {
+			if (!stale) resolved = { albumId: id, url };
+		});
+		return () => {
+			stale = true;
+		};
+	});
+
+	return {
+		forAlbum: (id) => {
+			if (id === null) return null;
+			return resolved?.albumId === id ? resolved.url : undefined;
+		},
+	};
+}
+
+/** In a browser the stored cover's object URL works as it does on the page. */
+function useBrowserArtwork(player: PlayerState): Artwork {
+	const cover = useCoverUrl(() => albumCover(player.currentTrack?.album));
+	return { forAlbum: () => cover.url };
 }
