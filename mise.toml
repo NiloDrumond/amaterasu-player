@@ -116,3 +116,49 @@ depends = ["db:drop", "search:clean"]
 run = """
 cd apps/server && cargo clean
 """
+
+# --- Android app (apps/mobile, Capacitor) ---------------------------------
+# AMATERASU_MOBILE_MODE picks the build: `development` (the default here, for
+# debug APKs: accepts a LAN http:// Server, sets server.cleartext) or
+# `production` (https only). The web bundle is built with the same `--mode`,
+# so the bundle's scheme rule and the shell's network rules always agree.
+
+[tasks."mobile:build"]
+description = "Build the web bundle for the Android app (AMATERASU_MOBILE_MODE, default development)"
+dir = "apps/web"
+run = 'bun run build --mode "${AMATERASU_MOBILE_MODE:-development}"'
+
+[tasks."mobile:sync"]
+description = "Build the web bundle and sync it and the plugins into the Android project"
+depends = ["mobile:build"]
+dir = "apps/mobile"
+run = '''
+export AMATERASU_MOBILE_MODE="${AMATERASU_MOBILE_MODE:-development}"
+bunx cap sync android
+'''
+
+# The SDK is found without touching the user's environment: AMATERASU_ANDROID_SDK
+# if set, else the first of $ANDROID_HOME, $ANDROID_SDK_ROOT and ~/Android/Sdk
+# that has platforms
+# (an ANDROID_HOME holding only cmdline-tools cannot build). Exported for
+# Gradle only; no local.properties is written.
+[tasks."mobile:apk"]
+description = "Build the bundle, sync, and assemble the debug APK (apps/mobile/android/app/build/outputs/apk/debug)"
+depends = ["mobile:sync"]
+dir = "apps/mobile/android"
+run = '''
+sdk="${AMATERASU_ANDROID_SDK:-}"
+if [ -z "$sdk" ]; then
+  for candidate in "${ANDROID_HOME:-}" "${ANDROID_SDK_ROOT:-}" "$HOME/Android/Sdk"; do
+    if [ -n "$candidate" ] && [ -d "$candidate/platforms" ]; then sdk="$candidate"; break; fi
+  done
+fi
+if [ -z "$sdk" ]; then
+  echo "No Android SDK with platforms found; set AMATERASU_ANDROID_SDK" >&2
+  exit 1
+fi
+export ANDROID_HOME="$sdk"
+unset ANDROID_SDK_ROOT # deprecated, and Gradle refuses two different SDK paths
+./gradlew assembleDebug
+ls -l app/build/outputs/apk/debug/*.apk
+'''
