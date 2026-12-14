@@ -5,6 +5,7 @@ import { FetchIntoError, MemoryBlobStore } from '$lib/offline/blob-store';
 import { MemoryOfflineStore } from '$lib/offline/memory-offline-store';
 import { readGroup, readLibrary } from '$lib/offline/offline-library';
 import { Downloads, type DownloadDeps } from './downloads.svelte';
+import type { NetworkKind } from './network-kind';
 
 function track(id: string): TrackResponse {
 	return {
@@ -68,6 +69,29 @@ function flush(): Promise<void> {
 	return new Promise((resolve) => setTimeout(resolve));
 }
 
+/** A network-kind source the test switches by hand. */
+function fakeNetwork(initial: NetworkKind = 'wifi') {
+	let kind = initial;
+	const listeners = new Set<(kind: NetworkKind) => void>();
+	return {
+		current: () => kind,
+		subscribe(onChange: (kind: NetworkKind) => void) {
+			listeners.add(onChange);
+			return () => listeners.delete(onChange);
+		},
+		set(next: NetworkKind) {
+			kind = next;
+			for (const listener of listeners) listener(next);
+		},
+	};
+}
+
+/** The Wi-Fi only device setting, in memory. */
+function wifiOnlySetting(initial: boolean) {
+	let on = initial;
+	return { get: vi.fn(async () => on), set: vi.fn(async (next: boolean) => void (on = next)) };
+}
+
 /**
  * A queue over in-memory stores. The blob store downloads with the same `fetch`
  * the queue is given, so one mock serves tracks and covers alike.
@@ -81,6 +105,8 @@ function setup(overrides: Partial<DownloadDeps> = {}) {
 		requestPersistence: vi.fn(async () => true),
 		delay: vi.fn(async (_ms: number) => {}),
 		downloadProfile: vi.fn(async (): Promise<TranscodeProfile> => 'mp3-320'),
+		network: fakeNetwork('wifi'),
+		wifiOnly: wifiOnlySetting(true),
 		...overrides,
 	};
 	return { deps, downloads: new Downloads(deps) };
@@ -724,6 +750,188 @@ describe('Downloads', () => {
 			grant(true);
 			await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledWith(COVER));
 			expect(requestPersistence).toHaveBeenCalledTimes(1);
+		});
+	});
+
+	describe('Wi-Fi only', () => {
+		it('fetches nothing on a cellular network, and shows the tracks waiting', async () => {
+			const network = fakeNetwork('cellular');
+			const { deps, downloads } = setup({ network });
+
+			downloads.enqueueTrack(track('a'));
+			downloads.enqueueTrack(track('b'));
+			await flush();
+			await flush();
+
+			expect(deps.fetch).not.toHaveBeenCalled();
+			expect(downloads.statusOf('a')).toBe('queued');
+			expect(downloads.isWaitingForWifi('a')).toBe(true);
+			expect(downloads.isWaitingForWifi('b')).toBe(true);
+			expect(downloads.waitingForWifi).toBe(true);
+		});
+
+		it('does not show a track waiting on Wi-Fi', () => {
+			const { downloads } = setup({ network: fakeNetwork('wifi') });
+
+			downloads.enqueueTrack(track('a'));
+
+			expect(downloads.isWaitingForWifi('a')).toBe(false);
+			expect(downloads.waitingForWifi).toBe(false);
+		});
+
+		it('starts the waiting tracks in queue order on joining Wi-Fi', async () => {
+			const network = fakeNetwork('cellular');
+			const { deps, downloads } = setup({ network });
+			downloads.enqueueTrack(track('a'));
+			downloads.enqueueTrack(track('b'));
+			downloads.enqueueTrack(track('c'));
+			await flush();
+
+			network.set('wifi');
+
+			await vi.waitFor(() => expect(downloads.statusOfAll(['a', 'b', 'c'])).toBe('done'));
+			expect(vi.mocked(deps.fetch).mock.calls.map(([url]) => trackIdOf(url))).toEqual([
+				'a',
+				'b',
+				'c',
+			]);
+			expect(downloads.waitingForWifi).toBe(false);
+		});
+
+		it('starts the waiting tracks in queue order when the setting is turned off, and keeps it', async () => {
+			const wifiOnly = wifiOnlySetting(true);
+			const { deps, downloads } = setup({ network: fakeNetwork('cellular'), wifiOnly });
+			downloads.enqueueTrack(track('a'));
+			downloads.enqueueTrack(track('b'));
+			downloads.enqueueTrack(track('c'));
+			await flush();
+			expect(downloads.wifiOnly).toBe(true);
+
+			await downloads.setWifiOnly(false);
+
+			await vi.waitFor(() => expect(downloads.statusOfAll(['a', 'b', 'c'])).toBe('done'));
+			expect(vi.mocked(deps.fetch).mock.calls.map(([url]) => trackIdOf(url))).toEqual([
+				'a',
+				'b',
+				'c',
+			]);
+			expect(downloads.wifiOnly).toBe(false);
+			expect(wifiOnly.set).toHaveBeenCalledWith(false);
+		});
+
+		it('aborts a track on losing Wi-Fi and requeues it, with nothing stored and no retry used', async () => {
+			const network = fakeNetwork('wifi');
+			const held = heldAudio(30);
+			const fetchMock = vi
+				.fn<typeof fetch>()
+				.mockImplementationOnce(async () => held.response)
+				.mockImplementation(async () => audio());
+			const { deps, downloads } = setup({ network, fetch: fetchMock });
+			downloads.enqueueTrack(track('a'));
+			await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+			held.write(10);
+			await vi.waitFor(() => expect(downloads.progress['a']).toBeGreaterThan(0));
+
+			network.set('cellular');
+
+			await vi.waitFor(() => expect(downloads.statusOf('a')).toBe('queued'));
+			expect(downloads.isWaitingForWifi('a')).toBe(true);
+			await flush();
+			expect(await deps.store.getDownload('a')).toBeNull();
+			expect(await deps.blobs.usage()).toBe(0);
+			expect(fetchMock).toHaveBeenCalledTimes(1);
+
+			network.set('wifi');
+
+			await vi.waitFor(() => expect(downloads.statusOf('a')).toBe('done'));
+			expect(fetchMock).toHaveBeenCalledTimes(2);
+			expect(deps.delay).not.toHaveBeenCalled();
+			expect((await deps.store.getDownload('a'))?.bytes).toBe(30);
+		});
+
+		it('puts aborted tracks back at the front of the queue, in their order', async () => {
+			const network = fakeNetwork('wifi');
+			const held = { a: heldAudio(10), b: heldAudio(10) };
+			const fetchMock = vi
+				.fn<typeof fetch>()
+				.mockImplementationOnce(async () => held.a.response)
+				.mockImplementationOnce(async () => held.b.response)
+				.mockImplementation(async () => audio());
+			const { downloads } = setup({ network, fetch: fetchMock });
+			downloads.enqueueTrack(track('a'));
+			downloads.enqueueTrack(track('b'));
+			downloads.enqueueTrack(track('c'));
+			await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+
+			network.set('cellular');
+			await vi.waitFor(() => expect(downloads.statusOfAll(['a', 'b'])).toBe('downloading'));
+			await vi.waitFor(() => expect(downloads.statusOf('a')).toBe('queued'));
+			await vi.waitFor(() => expect(downloads.statusOf('b')).toBe('queued'));
+			network.set('wifi');
+
+			await vi.waitFor(() => expect(downloads.statusOfAll(['a', 'b', 'c'])).toBe('done'));
+			expect(fetchMock.mock.calls.map(([url]) => trackIdOf(url))).toEqual([
+				'a',
+				'b',
+				'a',
+				'b',
+				'c',
+			]);
+		});
+
+		it('requeues a track waiting to retry, which then has every retry again', async () => {
+			const network = fakeNetwork('wifi');
+			const waits: (() => void)[] = [];
+			// The first wait hangs until the network changes; later ones pass at once.
+			const delay = vi
+				.fn((_ms: number) => Promise.resolve())
+				.mockImplementationOnce(() => new Promise<void>((resolve) => waits.push(resolve)));
+			const fetchMock = vi.fn<typeof fetch>(async () => new Response('', { status: 503 }));
+			const { deps, downloads } = setup({ network, fetch: fetchMock, delay });
+			downloads.enqueueTrack(track('a'));
+			await vi.waitFor(() => expect(waits).toHaveLength(1));
+
+			network.set('cellular');
+			await vi.waitFor(() => expect(downloads.statusOf('a')).toBe('queued'));
+			network.set('wifi');
+
+			await vi.waitFor(() => expect(downloads.statusOf('a')).toBe('error'));
+			// One try before the network changed, then a fresh start: a try and three retries.
+			expect(fetchMock).toHaveBeenCalledTimes(5);
+			expect(vi.mocked(deps.delay).mock.calls).toEqual([[2000], [2000], [4000], [8000]]);
+			expect(await deps.store.getDownload('a')).toBeNull();
+		});
+
+		it('does not hold downloads back on an unknown network', async () => {
+			const { downloads } = setup({ network: fakeNetwork('unknown') });
+
+			downloads.enqueueTrack(track('a'));
+
+			await vi.waitFor(() => expect(downloads.statusOf('a')).toBe('done'));
+			expect(downloads.isWaitingForWifi('a')).toBe(false);
+		});
+
+		it('downloads on cellular with the setting off', async () => {
+			const { downloads } = setup({
+				network: fakeNetwork('cellular'),
+				wifiOnly: wifiOnlySetting(false),
+			});
+
+			downloads.enqueueTrack(track('a'));
+
+			await vi.waitFor(() => expect(downloads.statusOf('a')).toBe('done'));
+			expect(downloads.waitingForWifi).toBe(false);
+		});
+
+		it('still cancels a track for good when its group is removed while it waits', async () => {
+			const { deps, downloads } = setup({ network: fakeNetwork('cellular') });
+			downloads.enqueueAlbum('1', 'Blue', [track('a')], null);
+			await vi.waitFor(async () => expect(await deps.store.getGroup('album:1')).not.toBeNull());
+
+			await downloads.removeGroup('album:1');
+
+			expect(downloads.statusOf('a')).toBeNull();
+			expect(downloads.waitingForWifi).toBe(false);
 		});
 	});
 

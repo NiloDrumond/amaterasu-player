@@ -6,6 +6,8 @@ import {
 	localStorageDeviceSettingsStore,
 	setDeviceSettingsStore,
 	setDownloadProfile,
+	setWifiOnly,
+	wifiOnly,
 } from './device-settings';
 
 beforeEach(() => {
@@ -54,5 +56,28 @@ describe('download profile', () => {
 		expect(await downloadProfile()).toBe('mp3-320');
 		await expect(setDownloadProfile('original')).resolves.toBeUndefined();
 		expect(await downloadProfile()).toBe('original');
+	});
+});
+
+describe('Wi-Fi only', () => {
+	it('is on until turned off', async () => {
+		expect(await wifiOnly()).toBe(true);
+	});
+
+	it('stays off across a reload once turned off, and on once turned back on', async () => {
+		await setWifiOnly(false);
+		setDeviceSettingsStore(localStorageDeviceSettingsStore);
+		expect(await wifiOnly()).toBe(false);
+
+		await setWifiOnly(true);
+		setDeviceSettingsStore(localStorageDeviceSettingsStore);
+		expect(await wifiOnly()).toBe(true);
+	});
+
+	it('survives signing out', async () => {
+		await setWifiOnly(false);
+		await signOut(async () => new Response(null, { status: 204 }));
+		setDeviceSettingsStore(localStorageDeviceSettingsStore);
+		expect(await wifiOnly()).toBe(false);
 	});
 });

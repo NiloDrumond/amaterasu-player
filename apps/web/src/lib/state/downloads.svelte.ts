@@ -10,9 +10,10 @@ import type { OfflineStore } from '$lib/offline/offline-store';
 import type { DownloadGroupRecord, DownloadStatus } from '$lib/offline/records';
 import { getAlbumTracks } from '$lib/services/album-service';
 import type { Result } from '$lib/services/api';
-import { downloadProfile } from '$lib/services/device-settings';
+import { downloadProfile, setWifiOnly, wifiOnly } from '$lib/services/device-settings';
 import { getPlaylistTracks } from '$lib/services/playlist-service';
 import { asTrackResponse } from '$lib/utils/playlist-track';
+import { createNetworkKindSource, type NetworkKind, type NetworkKindSource } from './network-kind';
 import { requestPersistentStorage } from './storage-persistence';
 
 export type DownloadDeps = {
@@ -24,6 +25,10 @@ export type DownloadDeps = {
 	delay: (ms: number) => Promise<void>;
 	/** The device's download profile, read as each track starts. */
 	downloadProfile: () => Promise<TranscodeProfile>;
+	/** The kind of network the device is on; only `cellular` holds downloads back. */
+	network: NetworkKindSource;
+	/** The Wi-Fi only device setting. */
+	wifiOnly: { get(): Promise<boolean>; set(on: boolean): Promise<void> };
 };
 
 const MAX_CONCURRENT = 2;
@@ -37,7 +42,18 @@ const RETRY_DELAYS_MS = [2000, 4000, 8000];
  */
 export type GroupFetchOutcome = 'resumed' | 'gone' | 'failed';
 
-type Job = { track: TrackResponse; groupId: string | null; cancel: AbortController };
+type Job = {
+	track: TrackResponse;
+	groupId: string | null;
+	cancel: AbortController;
+	/** Its place in the queue: a job put back goes before every later one. */
+	seq: number;
+	/**
+	 * Set when the job is stopped for good. A job aborted without it was held
+	 * back for Wi-Fi, and goes back in the queue.
+	 */
+	cancelled: boolean;
+};
 
 /**
  * The download queue: fetches tracks to the device, at most two at a time, and
@@ -56,9 +72,14 @@ export class Downloads {
 	 */
 	changes = $state(0);
 
+	/** The Wi-Fi only setting; on until the stored value has been read. */
+	wifiOnly = $state(true);
+
 	#statuses = $state<Record<string, DownloadStatus>>({});
+	#network = $state<NetworkKind>('unknown');
 	#deps: DownloadDeps;
 	#pending: Job[] = [];
+	#nextSeq = 0;
 	#active = 0;
 	/** False until the launch has reconciled the stores; no job starts before. */
 	#launched = false;
@@ -80,6 +101,11 @@ export class Downloads {
 
 	constructor(deps: DownloadDeps) {
 		this.#deps = deps;
+		this.#network = deps.network.current();
+		deps.network.subscribe((kind) => {
+			this.#network = kind;
+			this.#applyHold();
+		});
 		void this.#launch();
 		void this.#hydrate();
 	}
@@ -92,6 +118,11 @@ export class Downloads {
 	 * files of downloads killed in an earlier session.
 	 */
 	async #launch(): Promise<void> {
+		try {
+			this.wifiOnly = await this.#deps.wifiOnly.get();
+		} catch {
+			// Unreadable: it stays on, its default.
+		}
 		try {
 			await reconcileOrphans(this.#deps.store, this.#deps.blobs);
 		} catch {
@@ -114,6 +145,38 @@ export class Downloads {
 			// A status set since construction is newer than what the store held.
 			this.#statuses[record.trackId] ??= record.status;
 		}
+	}
+
+	/** Whether downloads are held back: Wi-Fi only is on and the network is cellular. */
+	get #held(): boolean {
+		return this.wifiOnly && this.#network === 'cellular';
+	}
+
+	/** A queued track that is held back until Wi-Fi, so its row reads "Waiting for Wi-Fi". */
+	isWaitingForWifi(trackId: string): boolean {
+		return this.#held && this.statusOf(trackId) === 'queued';
+	}
+
+	/** Some track is held back until Wi-Fi. */
+	get waitingForWifi(): boolean {
+		return this.#held && Object.values(this.#statuses).includes('queued');
+	}
+
+	/** Turns Wi-Fi only on or off for this device, and applies it at once. */
+	async setWifiOnly(on: boolean): Promise<void> {
+		this.wifiOnly = on;
+		this.#applyHold();
+		await this.#deps.wifiOnly.set(on);
+	}
+
+	/**
+	 * Starts queued tracks once nothing holds them back, or stops the running
+	 * ones when something does. A stopped track goes back to the front of the
+	 * queue in `#run`, once its partial bytes are gone.
+	 */
+	#applyHold(): void {
+		if (!this.#held) return this.#pump();
+		for (const { job } of this.#running.values()) job.cancel.abort();
 	}
 
 	statusOf(trackId: string): DownloadStatus | null {
@@ -166,7 +229,7 @@ export class Downloads {
 	enqueueTrack(track: TrackResponse, groupId?: string): void {
 		if (!this.canDownload(track.id)) return;
 		this.#statuses[track.id] = 'queued';
-		this.#pending.push({ track, groupId: groupId ?? null, cancel: new AbortController() });
+		this.#pending.push(this.#job(track, groupId ?? null, this.#nextSeq++));
 		this.#pump();
 	}
 
@@ -375,7 +438,10 @@ export class Downloads {
 			delete this.progress[track.id];
 		}
 		const running = [...this.#running.values()].filter(({ job }) => which(job));
-		for (const { job } of running) job.cancel.abort();
+		for (const { job } of running) {
+			job.cancelled = true;
+			job.cancel.abort();
+		}
 		await Promise.all(running.map(({ ended }) => ended));
 	}
 
@@ -491,14 +557,33 @@ export class Downloads {
 		return (this.#persistence ??= this.#deps.requestPersistence());
 	}
 
+	#job(track: TrackResponse, groupId: string | null, seq: number): Job {
+		return { track, groupId, cancel: new AbortController(), seq, cancelled: false };
+	}
+
+	/**
+	 * Puts a job held back for Wi-Fi back in the queue, ahead of every job queued
+	 * after it, so held tracks restart in their order. It starts afresh, with
+	 * every retry.
+	 */
+	#requeue({ track, groupId, seq }: Job): void {
+		const at = this.#pending.findIndex((job) => job.seq > seq);
+		const job = this.#job(track, groupId, seq);
+		if (at === -1) this.#pending.push(job);
+		else this.#pending.splice(at, 0, job);
+		this.#statuses[track.id] = 'queued';
+	}
+
 	#pump(): void {
-		if (!this.#launched) return;
+		if (!this.#launched || this.#held) return;
 		while (this.#active < MAX_CONCURRENT) {
 			const job = this.#pending.shift();
 			if (!job) return;
 			this.#active++;
 			const ended = this.#run(job).finally(() => {
-				this.#running.delete(job.track.id);
+				// A job held back for Wi-Fi is requeued before this runs, and its
+				// fresh run may already have taken the entry.
+				if (this.#running.get(job.track.id)?.job === job) this.#running.delete(job.track.id);
 				this.#active--;
 				this.#pump();
 			});
@@ -536,7 +621,8 @@ export class Downloads {
 		}
 	}
 
-	async #run({ track, groupId, cancel }: Job): Promise<void> {
+	async #run(job: Job): Promise<void> {
+		const { track, groupId, cancel } = job;
 		const { store, blobs } = this.#deps;
 		const id = track.id;
 		const signal = cancel.signal;
@@ -582,12 +668,14 @@ export class Downloads {
 			void this.#storeAlbumCover(track);
 		} catch {
 			if (signal.aborted) {
-				// Cancelled: no record, no bytes, and no status, as if never asked for.
-				// Bytes first, as in `remove()`.
+				// Stopped: no record and no bytes. Bytes first, as in `remove()`.
 				await blobs.delete(blobKey).catch(() => {});
 				await store.deleteDownload(id).catch(() => {});
 				delete this.progress[id];
-				delete this.#statuses[id];
+				// Held back for Wi-Fi: back in the queue, unless cancelled meanwhile.
+				// Cancelled: no status, as if never asked for.
+				if (job.cancelled) delete this.#statuses[id];
+				else this.#requeue(job);
 				this.changes++;
 				return;
 			}
@@ -656,6 +744,8 @@ export function getDownloads(): Downloads {
 			requestPersistence: requestPersistentStorage,
 			delay: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 			downloadProfile,
+			network: createNetworkKindSource(),
+			wifiOnly: { get: wifiOnly, set: setWifiOnly },
 		});
 	}
 	return instance;

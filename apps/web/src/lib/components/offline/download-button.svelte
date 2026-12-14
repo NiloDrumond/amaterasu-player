@@ -18,7 +18,7 @@
 	const label = $derived.by(() => {
 		switch (status) {
 			case 'queued':
-				return 'Waiting to download';
+				return downloads.isWaitingForWifi(track.id) ? 'Waiting for Wi-Fi' : 'Waiting to download';
 			case 'downloading':
 				return `Downloading, ${Math.round(progress * 100)}%`;
 			case 'done':

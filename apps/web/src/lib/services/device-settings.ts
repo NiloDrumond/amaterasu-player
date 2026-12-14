@@ -118,3 +118,17 @@ export async function serverAddress(): Promise<StoredServerAddress | null> {
 export async function setServerAddress(value: StoredServerAddress): Promise<void> {
 	await write(SERVER_ADDRESS, JSON.stringify(value));
 }
+
+const WIFI_ONLY = 'wifi-only';
+
+/**
+ * Whether downloads wait for Wi-Fi: on unless turned off. Only the app shows
+ * and enforces it; the browser's network-kind source never holds anything back.
+ */
+export async function wifiOnly(): Promise<boolean> {
+	return (await read(WIFI_ONLY)) !== 'off';
+}
+
+export async function setWifiOnly(on: boolean): Promise<void> {
+	await write(WIFI_ONLY, on ? 'on' : 'off');
+}

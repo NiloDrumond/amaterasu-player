@@ -15,6 +15,7 @@
 		downloadProfile,
 		setDownloadProfile,
 	} from '$lib/services/device-settings';
+	import { isNativeApp } from '$lib/platform';
 	import { getDownloads } from '$lib/state/downloads.svelte';
 	import { rereadOnChange } from '$lib/state/reread-on-change.svelte';
 	import { formatBytes } from '$lib/utils/bytes';
@@ -46,6 +47,16 @@
 		if (!chosen) return;
 		profile = chosen.value;
 		void setDownloadProfile(chosen.value);
+	}
+
+	// App-only: the browser cannot tell Wi-Fi from mobile data, so never holds back.
+	const native = isNativeApp();
+
+	/** A row's detail, with "Waiting for Wi-Fi" while any of its tracks is held back. */
+	function withWaiting(detail: string, trackIds: string[]): string {
+		return trackIds.some((id) => downloads.isWaitingForWifi(id))
+			? `${detail} · Waiting for Wi-Fi`
+			: detail;
 	}
 
 	const singleIds = $derived(
@@ -90,6 +101,20 @@
 				{/each}
 			</select>
 		</label>
+		{#if native}
+			<label class="flex items-center gap-2 text-sm text-muted-foreground">
+				<input
+					type="checkbox"
+					checked={downloads.wifiOnly}
+					onchange={(event) => void downloads.setWifiOnly(event.currentTarget.checked)}
+					class="size-4 accent-primary"
+				/>
+				Wi-Fi only
+			</label>
+		{/if}
+		{#if downloads.waitingForWifi}
+			<span class="text-sm text-muted-foreground">Waiting for Wi-Fi</span>
+		{/if}
 		{#if library && library.total > 0}
 			<span class="ml-auto text-sm text-muted-foreground">{formatBytes(library.total)} used</span>
 			<Button variant="ghost" onclick={() => (confirming = true)}>Clear all</Button>
@@ -106,7 +131,10 @@
 					<DownloadRow
 						name={group.name}
 						href="/downloads/{group.id}"
-						detail="{group.onDevice} of {group.total} · {formatBytes(group.bytes)}"
+						detail={withWaiting(
+							`${group.onDevice} of ${group.total} · ${formatBytes(group.bytes)}`,
+							group.trackIds,
+						)}
 						progress={downloads.progressOfAll(group.trackIds)}
 						cover={group.cover}
 					/>
@@ -115,7 +143,10 @@
 					<DownloadRow
 						name="Singles"
 						href="/downloads/{SINGLES_ID}"
-						detail="{singlesLabel} · {formatBytes(library.singles.bytes)}"
+						detail={withWaiting(
+							`${singlesLabel} · ${formatBytes(library.singles.bytes)}`,
+							singleIds,
+						)}
 						progress={downloads.progressOfAll(singleIds)}
 						cover={null}
 					/>
