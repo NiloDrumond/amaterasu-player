@@ -1,6 +1,7 @@
 interface CapacitorGlobal {
 	isNativePlatform?: () => boolean;
 	Plugins?: Record<string, unknown>;
+	convertFileSrc?: (filePath: string) => string;
 }
 
 function capacitor(): CapacitorGlobal | undefined {
@@ -31,4 +32,14 @@ export function isNativeApp(): boolean {
  */
 export function capacitorPlugin<T>(name: string): T | null {
 	return (capacitor()?.Plugins?.[name] as T | undefined) ?? null;
+}
+
+/**
+ * A URL the WebView can load for a file on the device (`file://` or an
+ * absolute path), served by the shell's local server with Range support, so
+ * `<audio>` can seek in it. Only meaningful in the app; outside it the path is
+ * returned unchanged.
+ */
+export function convertFileSrc(filePath: string): string {
+	return capacitor()?.convertFileSrc?.(filePath) ?? filePath;
 }

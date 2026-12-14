@@ -12,7 +12,7 @@ export function remoteStreamUrl(trackId: string): string {
 /**
  * The URL to play `track` from: the downloaded bytes when they are on the
  * device, the server's stream otherwise. A local URL is an object URL the
- * caller owns and must revoke.
+ * caller owns and must revoke (in the app, a file URL, where revoking is a no-op).
  *
  * Never rejects. A store that cannot be read (node, a broken IndexedDB) and a
  * record that outlived its bytes (evicted storage, a half-run delete) both

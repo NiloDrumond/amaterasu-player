@@ -1,7 +1,7 @@
 /**
  * Where downloaded audio bytes live. The browser gets `OpfsBlobStore`; the
- * packaged app will get a Capacitor filesystem store behind this same
- * interface, which is what keeps the PWA and the APK one codebase.
+ * packaged app gets `CapacitorBlobStore` behind this same interface, which is
+ * what keeps the PWA and the APK one codebase.
  *
  * The store does the fetch itself, so a native store can download straight
  * to disk without the bytes crossing the WebView bridge.
@@ -24,7 +24,11 @@ export interface BlobStore {
 		signal: AbortSignal,
 		onProgress: (bytes: number, total: number | null) => void,
 	): Promise<number>;
-	/** An object URL for the stored bytes. The caller owns revoking it. */
+	/**
+	 * A URL `<audio>` can play the stored bytes from. In the browser an object
+	 * URL the caller owns revoking; in the app a file URL, for which revoking
+	 * is a no-op.
+	 */
 	getUrl(key: string): Promise<string>;
 	delete(key: string): Promise<void>;
 	has(key: string): Promise<boolean>;

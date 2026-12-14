@@ -87,7 +87,9 @@ export class Downloads {
 	/**
 	 * Deletes bytes no record names, then lets queued jobs start. Done before the
 	 * first job, since a blob store may list an in-flight download among its keys.
-	 * This is where launch-time storage cleanup belongs.
+	 * This is where launch-time storage cleanup belongs: reconciliation is the
+	 * store's first use, which is when `CapacitorBlobStore` drops the temporary
+	 * files of downloads killed in an earlier session.
 	 */
 	async #launch(): Promise<void> {
 		try {
