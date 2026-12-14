@@ -43,3 +43,34 @@ export function capacitorPlugin<T>(name: string): T | null {
 export function convertFileSrc(filePath: string): string {
 	return capacitor()?.convertFileSrc?.(filePath) ?? filePath;
 }
+
+/** What a native plugin's `addListener` gives back, to stop listening with. */
+export interface PluginListenerHandle {
+	remove(): Promise<void> | void;
+}
+
+/**
+ * Listens to a native plugin's event, and returns the teardown. The shell's
+ * injected proxy returns the handle itself, the npm packages a promise of it;
+ * either is accepted. A listener that failed to register, or to be removed,
+ * leaves nothing to undo, so neither failure surfaces.
+ */
+export function addPluginListener<E extends string, T>(
+	plugin: {
+		addListener(
+			event: E,
+			listener: (data: T) => void,
+		): PluginListenerHandle | Promise<PluginListenerHandle>;
+	},
+	event: E,
+	listener: (data: T) => void,
+): () => void {
+	let handle: Promise<PluginListenerHandle>;
+	try {
+		handle = Promise.resolve(plugin.addListener(event, listener));
+	} catch (error) {
+		handle = Promise.reject(error);
+	}
+	handle.catch(() => {});
+	return () => void handle.then((h) => h.remove()).catch(() => {});
+}

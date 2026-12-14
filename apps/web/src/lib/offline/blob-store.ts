@@ -69,6 +69,11 @@ export class FetchIntoError extends Error {
 	}
 }
 
+/** The rejection of a `fetchInto` whose signal fired, carrying the abort reason. */
+export function abortedFetchInto(signal: AbortSignal): FetchIntoError {
+	return new FetchIntoError({ kind: 'abort' }, { cause: signal.reason });
+}
+
 /**
  * The fetch-and-stream a web `BlobStore` shares: fetches `url` and hands each
  * chunk of the body to `write`, classifying any failure as `fetchInto` must.
@@ -82,14 +87,15 @@ export async function streamFetch(
 	write: (chunk: Uint8Array) => Promise<void> | void,
 	onProgress: (bytes: number, total: number | null) => void,
 ): Promise<number> {
-	const aborted = () => new FetchIntoError({ kind: 'abort' }, { cause: signal.reason });
-	if (signal.aborted) throw aborted();
+	if (signal.aborted) throw abortedFetchInto(signal);
 
 	let response: Response;
 	try {
 		response = await untilAborted(fetch(url, { signal }), signal);
 	} catch (error) {
-		throw signal.aborted ? aborted() : new FetchIntoError({ kind: 'network' }, { cause: error });
+		throw signal.aborted
+			? abortedFetchInto(signal)
+			: new FetchIntoError({ kind: 'network' }, { cause: error });
 	}
 	if (!response.ok || !response.body) {
 		// Released, so a retry does not leave the failed answer's connection open.
@@ -107,7 +113,7 @@ export async function streamFetch(
 				chunk = await untilAborted(reader.read(), signal);
 			} catch (error) {
 				throw signal.aborted
-					? aborted()
+					? abortedFetchInto(signal)
 					: new FetchIntoError({ kind: 'network' }, { cause: error });
 			}
 			if (chunk.done) break;
@@ -115,12 +121,12 @@ export async function streamFetch(
 				await write(chunk.value);
 			} catch (error) {
 				throw signal.aborted
-					? aborted()
+					? abortedFetchInto(signal)
 					: new FetchIntoError({ kind: 'storage' }, { cause: error });
 			}
 			written += chunk.value.byteLength;
 			onProgress(written, total);
-			if (signal.aborted) throw aborted();
+			if (signal.aborted) throw abortedFetchInto(signal);
 		}
 	} catch (error) {
 		// Stop pulling a body that will never be stored.

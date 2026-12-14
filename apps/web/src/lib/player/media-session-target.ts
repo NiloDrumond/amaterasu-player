@@ -41,17 +41,18 @@ export interface MediaSessionPlugin {
 }
 
 /** Nothing waits on the plugin: a failed call is retried by the next update. */
-function settle(result: unknown): void {
+function ignoreRejection(result: unknown): void {
 	if (result instanceof Promise) result.catch(() => {});
 }
 
 export function nativeMediaSessionTarget(plugin: MediaSessionPlugin): MediaSessionTarget {
 	return {
-		setMetadata: (metadata) => settle(plugin.setMetadata(metadata)),
-		setPlaybackState: (playbackState) => settle(plugin.setPlaybackState({ playbackState })),
-		setPositionState: (state) => settle(plugin.setPositionState(state)),
+		setMetadata: (metadata) => ignoreRejection(plugin.setMetadata(metadata)),
+		setPlaybackState: (playbackState) =>
+			ignoreRejection(plugin.setPlaybackState({ playbackState })),
+		setPositionState: (state) => ignoreRejection(plugin.setPositionState(state)),
 		setActionHandler: (action, handler) =>
-			settle(plugin.setActionHandler({ action }, handler as NativeActionHandler | null)),
+			ignoreRejection(plugin.setActionHandler({ action }, handler as NativeActionHandler | null)),
 	};
 }
 

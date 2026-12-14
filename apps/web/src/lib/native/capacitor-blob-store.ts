@@ -15,12 +15,18 @@
  * `OpfsBlobStore`: checked on a phone in the capacitor-shell checklist.
  */
 import {
+	abortedFetchInto,
 	FetchIntoError,
 	untilAborted,
 	type BlobStore,
 	type FetchIntoFailure,
 } from '$lib/offline/blob-store';
-import { capacitorPlugin, convertFileSrc } from '$lib/platform';
+import {
+	addPluginListener,
+	capacitorPlugin,
+	convertFileSrc,
+	type PluginListenerHandle,
+} from '$lib/platform';
 
 /** `Directory.Data`: the app's private files, removed with the app. */
 const DATA = 'DATA';
@@ -49,14 +55,11 @@ interface FileInfo {
 /** The subset of `@capacitor/file-transfer` used here. */
 interface FileTransferPlugin {
 	downloadFile(options: { url: string; path: string; progress?: boolean }): Promise<unknown>;
-	/**
-	 * Plugin-wide: one event stream for every transfer, told apart by `url`. The
-	 * injected proxy returns the handle itself, the npm wrapper a promise of it.
-	 */
+	/** Plugin-wide: one event stream for every transfer, told apart by `url`. */
 	addListener(
 		event: 'progress',
 		listener: (status: ProgressStatus) => void,
-	): ListenerHandle | Promise<ListenerHandle>;
+	): PluginListenerHandle | Promise<PluginListenerHandle>;
 }
 
 interface ProgressStatus {
@@ -65,10 +68,6 @@ interface ProgressStatus {
 	bytes: number;
 	contentLength: number;
 	lengthComputable: boolean;
-}
-
-interface ListenerHandle {
-	remove(): Promise<void> | void;
 }
 
 /** `OS-PLUG-FILE-0008`: the file or directory does not exist. */
@@ -146,8 +145,7 @@ export class CapacitorBlobStore implements BlobStore {
 		signal: AbortSignal,
 		onProgress: (bytes: number, total: number | null) => void,
 	): Promise<number> {
-		const aborted = () => new FetchIntoError({ kind: 'abort' }, { cause: signal.reason });
-		if (signal.aborted) throw aborted();
+		if (signal.aborted) throw abortedFetchInto(signal);
 
 		const temp = pathOf(`${fileName(key)}.${crypto.randomUUID()}${TEMP_SUFFIX}`);
 		const final = pathOf(fileName(key));
@@ -161,15 +159,12 @@ export class CapacitorBlobStore implements BlobStore {
 		} catch (error) {
 			throw new FetchIntoError({ kind: 'storage' }, { cause: error });
 		}
-		if (signal.aborted) throw aborted();
+		if (signal.aborted) throw abortedFetchInto(signal);
 
-		const listening = Promise.resolve(
-			transfer.addListener('progress', (status) => {
-				if (status.type !== 'download' || status.url !== url) return;
-				onProgress(status.bytes, status.lengthComputable ? status.contentLength : null);
-			}),
-		);
-		const stopListening = () => listening.then((handle) => handle.remove()).catch(() => {});
+		const stopListening = addPluginListener(transfer, 'progress', (status) => {
+			if (status.type !== 'download' || status.url !== url) return;
+			onProgress(status.bytes, status.lengthComputable ? status.contentLength : null);
+		});
 
 		const download = transfer.downloadFile({ url, path: target, progress: true });
 		try {
@@ -179,15 +174,15 @@ export class CapacitorBlobStore implements BlobStore {
 				// The plugin cannot cancel a transfer: it runs on, so its temporary
 				// file is deleted once it ends, however it ends. Its progress is no
 				// longer this call's to report.
-				void stopListening();
+				stopListening();
 				void download.catch(() => {}).finally(() => discard(fs, temp));
-				throw aborted();
+				throw abortedFetchInto(signal);
 			}
-			await stopListening();
+			stopListening();
 			await discard(fs, temp);
 			throw new FetchIntoError(classifyTransferError(error), { cause: error });
 		}
-		await stopListening();
+		stopListening();
 
 		let size: number;
 		try {
@@ -201,7 +196,7 @@ export class CapacitorBlobStore implements BlobStore {
 		}
 		if (signal.aborted) {
 			await discard(fs, final);
-			throw aborted();
+			throw abortedFetchInto(signal);
 		}
 		onProgress(size, size);
 		return size;

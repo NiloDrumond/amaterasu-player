@@ -1,4 +1,4 @@
-import { capacitorPlugin } from '$lib/platform';
+import { addPluginListener, capacitorPlugin, type PluginListenerHandle } from '$lib/platform';
 
 /** What the back button can do: go back a page, or leave the app. */
 export interface BackButtonDevice {
@@ -14,7 +14,10 @@ export function handleBackButton(event: { canGoBack: boolean }, device: BackButt
 
 /** The subset of `@capacitor/app` used here, read off the injected global. */
 interface CapacitorAppPlugin {
-	addListener(event: 'backButton', handler: (event: { canGoBack: boolean }) => void): unknown;
+	addListener(
+		event: 'backButton',
+		listener: (event: { canGoBack: boolean }) => void,
+	): PluginListenerHandle | Promise<PluginListenerHandle>;
 	exitApp(): Promise<void>;
 }
 
@@ -27,9 +30,6 @@ export function installBackButton(): void {
 	const app = capacitorPlugin<CapacitorAppPlugin>('App');
 	if (!app) return;
 	const device: BackButtonDevice = { back: () => history.back(), exitApp: () => app.exitApp() };
-	// The handle is never needed: the listener lives as long as the app. The
-	// shell's proxy returns it directly, the npm package as a promise.
-	void Promise.resolve(
-		app.addListener('backButton', (event) => handleBackButton(event, device)),
-	).catch(() => {});
+	// Never removed: the listener lives as long as the app.
+	addPluginListener(app, 'backButton', (event) => handleBackButton(event, device));
 }
