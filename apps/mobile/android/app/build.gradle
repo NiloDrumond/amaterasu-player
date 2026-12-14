@@ -24,6 +24,25 @@ android {
     }
 }
 
+// Release guard. `cap sync` writes the config of the mode it ran in, and the
+// mise tasks default to development, whose config lets the WebView reach a LAN
+// `http://` Server and whose web bundle accepts one. A release build of such a
+// sync would ship both, so it fails here; sync with
+// AMATERASU_MOBILE_MODE=production first. Debug builds are not checked.
+def checkReleaseSync = tasks.register('checkReleaseSync') {
+    def configFile = file('src/main/assets/capacitor.config.json')
+    doLast {
+        if (!configFile.exists()) {
+            throw new GradleException("No synced Capacitor config at ${configFile}: run `cap sync android` with AMATERASU_MOBILE_MODE=production first.")
+        }
+        def config = new groovy.json.JsonSlurper().parse(configFile)
+        if (config.server?.cleartext || config.android?.allowMixedContent) {
+            throw new GradleException('This project was synced in development mode (server.cleartext or android.allowMixedContent is set), which a release build must not ship. Re-sync with AMATERASU_MOBILE_MODE=production, then build the release again.')
+        }
+    }
+}
+tasks.matching { it.name == 'preReleaseBuild' }.configureEach { dependsOn checkReleaseSync }
+
 repositories {
     flatDir{
         dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'

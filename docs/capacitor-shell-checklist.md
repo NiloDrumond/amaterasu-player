@@ -50,6 +50,12 @@ adb install -r apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
 - For the release-build row, build once with
   `AMATERASU_MOBILE_MODE=production mise run mobile:apk`, install it the same
   way, and rebuild the development APK afterwards.
+- A Gradle release build (`./gradlew assembleRelease`, any `*Release` task)
+  checks the synced `capacitor.config.json` first and fails if the project was
+  last synced in development mode (`server.cleartext` or `allowMixedContent`
+  set), so a dev sync cannot ship as a release. Re-sync with
+  `AMATERASU_MOBILE_MODE=production` before a release build. Signing and CI
+  are P6c.
 - `-r` keeps the app's data (address, session, Downloads). For a fresh start,
   `adb uninstall dev.amaterasu.player` first.
 - The debug APK's WebView can be inspected from the desktop at
