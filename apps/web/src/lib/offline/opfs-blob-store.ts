@@ -1,10 +1,10 @@
-import type { BlobStore } from './blob-store';
+import { FetchIntoError, streamFetch, type BlobStore } from './blob-store';
 
 const DIRECTORY = 'downloads';
 
 /**
- * `BlobStore` over the Origin Private File System: one file per key, written
- * as a stream so a whole album never sits in memory.
+ * `BlobStore` over the Origin Private File System: one file per key, fetched
+ * and written as a stream so a whole album never sits in memory.
  *
  * Browser-only and without a unit test, like `IdbOfflineStore`; the offline
  * checklist covers it.
@@ -23,34 +23,42 @@ export class OpfsBlobStore implements BlobStore {
 		return this.#dir;
 	}
 
-	async put(
+	async fetchInto(
 		key: string,
-		body: ReadableStream<Uint8Array>,
-		onProgress: (bytes: number) => void,
-	): Promise<void> {
-		const dir = await this.#directory();
+		url: string,
+		signal: AbortSignal,
+		onProgress: (bytes: number, total: number | null) => void,
+	): Promise<number> {
 		const name = fileName(key);
-		const reader = body.getReader();
-		let writable: FileSystemWritableFileStream | null = null;
-		let written = 0;
+		let dir: FileSystemDirectoryHandle;
+		let writable: FileSystemWritableFileStream;
 		try {
+			dir = await this.#directory();
 			const handle = await dir.getFileHandle(name, { create: true });
 			writable = await handle.createWritable();
-			for (;;) {
-				const { done, value } = await reader.read();
-				if (done) break;
-				await writable.write(value as BufferSource);
-				written += value.byteLength;
-				onProgress(written);
+		} catch (error) {
+			throw new FetchIntoError({ kind: 'storage' }, { cause: error });
+		}
+		try {
+			const written = await streamFetch(
+				// Bound: an unbound `fetch` called as a method throws "Illegal invocation".
+				(...args) => fetch(...args),
+				url,
+				signal,
+				(chunk) => writable.write(chunk as BufferSource),
+				onProgress,
+			);
+			try {
+				await writable.close();
+			} catch (error) {
+				throw new FetchIntoError({ kind: 'storage' }, { cause: error });
 			}
-			await writable.close();
+			return written;
 		} catch (error) {
 			// `getFileHandle({ create: true })` already left an empty file. Remove it
-			// so a failed write leaves nothing under the key, as the contract says.
-			await writable?.abort().catch(() => {});
+			// so a failed call leaves nothing under the key, as the contract says.
+			await writable.abort().catch(() => {});
 			await dir.removeEntry(name).catch(() => {});
-			// Stop pulling the network body we will never store.
-			await reader.cancel(error).catch(() => {});
 			throw error;
 		}
 	}

@@ -3,17 +3,27 @@
  * packaged app will get a Capacitor filesystem store behind this same
  * interface, which is what keeps the PWA and the APK one codebase.
  *
- * The contract every implementation keeps: a `put` that fails or is aborted
- * part-way leaves nothing under its key. The download queue relies on that to
- * keep an interrupted track re-downloadable rather than half-present.
+ * The store does the fetch itself, so a native store can download straight
+ * to disk without the bytes crossing the WebView bridge.
+ *
+ * The contract every implementation keeps: a `fetchInto` that fails or is
+ * aborted part-way leaves nothing under its key, and rejects with a
+ * `FetchIntoError` saying why. The download queue relies on the first to keep
+ * an interrupted track re-downloadable rather than half-present, and on the
+ * second to decide whether to retry.
  */
 export interface BlobStore {
-	/** Streams `body` under `key`. `onProgress` receives cumulative bytes written. */
-	put(
+	/**
+	 * Fetches `url` and stores its body under `key`, resolving the number of
+	 * bytes stored. `onProgress` receives cumulative bytes written and the
+	 * expected total, `null` when the response did not say.
+	 */
+	fetchInto(
 		key: string,
-		body: ReadableStream<Uint8Array>,
-		onProgress: (bytes: number) => void,
-	): Promise<void>;
+		url: string,
+		signal: AbortSignal,
+		onProgress: (bytes: number, total: number | null) => void,
+	): Promise<number>;
 	/** An object URL for the stored bytes. The caller owns revoking it. */
 	getUrl(key: string): Promise<string>;
 	delete(key: string): Promise<void>;
@@ -24,28 +34,132 @@ export interface BlobStore {
 	clear(): Promise<void>;
 }
 
+/**
+ * Why a `fetchInto` failed:
+ * - `http`: the server answered with a status that is not a success
+ * - `network`: no response, or the connection dropped part-way through the body
+ * - `storage`: the bytes could not be written
+ * - `abort`: the signal fired
+ */
+export type FetchIntoFailure =
+	| { kind: 'http'; status: number }
+	| { kind: 'network' }
+	| { kind: 'storage' }
+	| { kind: 'abort' };
+
+/** The rejection of every failed `fetchInto`, carrying its classification. */
+export class FetchIntoError extends Error {
+	readonly failure: FetchIntoFailure;
+
+	constructor(failure: FetchIntoFailure, options?: { cause?: unknown }) {
+		const detail = failure.kind === 'http' ? `HTTP ${failure.status}` : failure.kind;
+		super(`Download failed: ${detail}`, options);
+		this.name = 'FetchIntoError';
+		this.failure = failure;
+	}
+}
+
+/**
+ * The fetch-and-stream a web `BlobStore` shares: fetches `url` and hands each
+ * chunk of the body to `write`, classifying any failure as `fetchInto` must.
+ * Resolves the bytes written. Removing what `write` left after a rejection is
+ * the caller's part of the contract.
+ */
+export async function streamFetch(
+	fetch: typeof globalThis.fetch,
+	url: string,
+	signal: AbortSignal,
+	write: (chunk: Uint8Array) => Promise<void> | void,
+	onProgress: (bytes: number, total: number | null) => void,
+): Promise<number> {
+	const aborted = () => new FetchIntoError({ kind: 'abort' }, { cause: signal.reason });
+	if (signal.aborted) throw aborted();
+
+	let response: Response;
+	try {
+		response = await untilAborted(fetch(url, { signal }), signal);
+	} catch (error) {
+		throw signal.aborted ? aborted() : new FetchIntoError({ kind: 'network' }, { cause: error });
+	}
+	if (!response.ok || !response.body) {
+		// Released, so a retry does not leave the failed answer's connection open.
+		await response.body?.cancel().catch(() => {});
+		throw new FetchIntoError({ kind: 'http', status: response.status });
+	}
+
+	const total = Number(response.headers.get('Content-Length')) || null;
+	const reader = response.body.getReader();
+	let written = 0;
+	try {
+		for (;;) {
+			let chunk: ReadableStreamReadResult<Uint8Array>;
+			try {
+				chunk = await untilAborted(reader.read(), signal);
+			} catch (error) {
+				throw signal.aborted
+					? aborted()
+					: new FetchIntoError({ kind: 'network' }, { cause: error });
+			}
+			if (chunk.done) break;
+			try {
+				await write(chunk.value);
+			} catch (error) {
+				throw signal.aborted
+					? aborted()
+					: new FetchIntoError({ kind: 'storage' }, { cause: error });
+			}
+			written += chunk.value.byteLength;
+			onProgress(written, total);
+			if (signal.aborted) throw aborted();
+		}
+	} catch (error) {
+		// Stop pulling a body that will never be stored.
+		await reader.cancel(error).catch(() => {});
+		throw error;
+	}
+	return written;
+}
+
+/** `promise`, or a rejection as soon as `signal` aborts, whichever comes first. */
+export function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+	if (signal.aborted) return Promise.reject(signal.reason);
+	return new Promise<T>((resolve, reject) => {
+		const onAbort = () => reject(signal.reason);
+		signal.addEventListener('abort', onAbort, { once: true });
+		promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
+	});
+}
+
 /** An in-memory `BlobStore`. A test double; the app never selects it. */
 export class MemoryBlobStore implements BlobStore {
 	#entries = new Map<string, Uint8Array[]>();
+	#fetch: typeof globalThis.fetch;
 
-	async put(
+	/** `fetch` is what `fetchInto` downloads with; without one, every fetch fails. */
+	constructor(fetch?: typeof globalThis.fetch) {
+		this.#fetch = fetch ?? (() => Promise.reject(new TypeError('No fetch given')));
+	}
+
+	async fetchInto(
 		key: string,
-		body: ReadableStream<Uint8Array>,
-		onProgress: (bytes: number) => void,
-	): Promise<void> {
-		// Chunks collect locally and only land in the map once the stream ends,
-		// so a stream that errors part-way stores nothing.
+		url: string,
+		signal: AbortSignal,
+		onProgress: (bytes: number, total: number | null) => void,
+	): Promise<number> {
+		// Chunks collect locally and only land in the map once the body ends,
+		// so a call that fails part-way stores nothing.
 		const chunks: Uint8Array[] = [];
-		let written = 0;
-		const reader = body.getReader();
-		for (;;) {
-			const { done, value } = await reader.read();
-			if (done) break;
-			chunks.push(value);
-			written += value.byteLength;
-			onProgress(written);
-		}
+		const written = await streamFetch(
+			this.#fetch,
+			url,
+			signal,
+			(chunk) => {
+				chunks.push(chunk);
+			},
+			onProgress,
+		);
 		this.#entries.set(key, chunks);
+		return written;
 	}
 
 	async getUrl(key: string): Promise<string> {

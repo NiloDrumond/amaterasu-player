@@ -8,7 +8,7 @@ It resolves with the bytes stored and keeps the P5 contract that a failed or abo
 
 **Status:** ready-for-agent
 
-- [ ] `blob-store.test.ts`: `fetchInto` stores the body and reports progress; an HTTP error, a body dropped part-way and an abort each leave nothing under the key
-- [ ] `downloads.test.ts`: existing retry tests carry over with classified rejections as input; a storage failure fails at once
+- [x] `blob-store.test.ts`: `fetchInto` stores the body and reports progress; an HTTP error, a body dropped part-way and an abort each leave nothing under the key
+- [x] `downloads.test.ts`: existing retry tests carry over with classified rejections as input; a storage failure fails at once
 - [ ] Downloads still work in the browser (OPFS) end to end
-- [ ] `mise run check` is at 0 errors and 0 warnings, and the web tests pass
+- [x] `mise run check` is at 0 errors and 0 warnings, and the web tests pass

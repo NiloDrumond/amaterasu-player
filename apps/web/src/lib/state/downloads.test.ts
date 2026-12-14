@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { TrackResponse } from '$lib/bindings/response/track/track-response';
 import type { TranscodeProfile } from '$lib/bindings/response/transcode/transcode-profile';
-import { MemoryBlobStore } from '$lib/offline/blob-store';
+import { FetchIntoError, MemoryBlobStore } from '$lib/offline/blob-store';
 import { MemoryOfflineStore } from '$lib/offline/memory-offline-store';
 import { readGroup, readLibrary } from '$lib/offline/offline-library';
 import { Downloads, type DownloadDeps } from './downloads.svelte';
@@ -68,11 +68,16 @@ function flush(): Promise<void> {
 	return new Promise((resolve) => setTimeout(resolve));
 }
 
+/**
+ * A queue over in-memory stores. The blob store downloads with the same `fetch`
+ * the queue is given, so one mock serves tracks and covers alike.
+ */
 function setup(overrides: Partial<DownloadDeps> = {}) {
+	const fetch = overrides.fetch ?? vi.fn<typeof globalThis.fetch>(async () => audio());
 	const deps = {
 		store: new MemoryOfflineStore(),
-		blobs: new MemoryBlobStore(),
-		fetch: vi.fn<typeof fetch>(async () => audio()),
+		blobs: new MemoryBlobStore(fetch),
+		fetch,
 		requestPersistence: vi.fn(async () => true),
 		delay: vi.fn(async (_ms: number) => {}),
 		downloadProfile: vi.fn(async (): Promise<TranscodeProfile> => 'mp3-320'),
@@ -186,12 +191,13 @@ describe('Downloads', () => {
 	});
 
 	it('leaves a track re-downloadable when its blob write fails', async () => {
-		const blobs = new MemoryBlobStore();
-		const put = vi
-			.spyOn(blobs, 'put')
-			.mockRejectedValueOnce(new Error('quota exceeded'))
-			.mockImplementation(MemoryBlobStore.prototype.put);
-		const { deps, downloads } = setup({ blobs });
+		const fetch = vi.fn<typeof globalThis.fetch>(async () => audio());
+		const blobs = new MemoryBlobStore(fetch);
+		const fetchInto = vi
+			.spyOn(blobs, 'fetchInto')
+			.mockRejectedValueOnce(new FetchIntoError({ kind: 'storage' }))
+			.mockImplementation(MemoryBlobStore.prototype.fetchInto);
+		const { deps, downloads } = setup({ blobs, fetch });
 
 		downloads.enqueueTrack(track('a'));
 		await vi.waitFor(() => expect(downloads.statusOf('a')).toBe('error'));
@@ -202,7 +208,7 @@ describe('Downloads', () => {
 
 		downloads.enqueueTrack(track('a'));
 		await vi.waitFor(() => expect(downloads.statusOf('a')).toBe('done'));
-		expect(put).toHaveBeenCalledTimes(2);
+		expect(fetchInto).toHaveBeenCalledTimes(2);
 		expect((await deps.store.getDownload('a'))?.status).toBe('done');
 	});
 
@@ -241,6 +247,8 @@ describe('Downloads', () => {
 
 		await vi.waitFor(() => expect(later.statusOf('a')).toBe('done'));
 		expect(fetchAgain).not.toHaveBeenCalled();
+		// The blob store downloads with the first queue's fetch: it fetched only once.
+		expect(first.deps.fetch).toHaveBeenCalledTimes(1);
 	});
 
 	it('removes both the record and the blob', async () => {
@@ -346,17 +354,47 @@ describe('Downloads', () => {
 			expect(await deps.blobs.usage()).toBe(30);
 		});
 
-		it('does not retry a failed write to storage', async () => {
+		it('fails a storage failure at once, without a retry', async () => {
 			const blobs = new MemoryBlobStore();
-			vi.spyOn(blobs, 'put').mockRejectedValue(new Error('quota exceeded'));
+			const fetchInto = vi
+				.spyOn(blobs, 'fetchInto')
+				.mockRejectedValue(new FetchIntoError({ kind: 'storage' }));
 			const { deps, downloads } = setup({ blobs });
 
 			downloads.enqueueTrack(track('a'));
 
 			await vi.waitFor(() => expect(downloads.statusOf('a')).toBe('error'));
-			expect(deps.fetch).toHaveBeenCalledTimes(1);
+			expect(fetchInto).toHaveBeenCalledTimes(1);
 			expect(deps.delay).not.toHaveBeenCalled();
+			expect(await deps.store.getDownload('a')).toBeNull();
 		});
+
+		const classified: [string, FetchIntoError, boolean][] = [
+			['a network failure', new FetchIntoError({ kind: 'network' }), true],
+			['a 429', new FetchIntoError({ kind: 'http', status: 429 }), true],
+			['a 503', new FetchIntoError({ kind: 'http', status: 503 }), true],
+			['a 404', new FetchIntoError({ kind: 'http', status: 404 }), false],
+			['a 403', new FetchIntoError({ kind: 'http', status: 403 }), false],
+			['a storage failure', new FetchIntoError({ kind: 'storage' }), false],
+		];
+
+		for (const [name, rejection, retried] of classified) {
+			it(`${retried ? 'retries' : 'does not retry'} a store rejecting with ${name}`, async () => {
+				const fetch = vi.fn<typeof globalThis.fetch>(async () => audio());
+				const blobs = new MemoryBlobStore(fetch);
+				const fetchInto = vi
+					.spyOn(blobs, 'fetchInto')
+					.mockRejectedValueOnce(rejection)
+					.mockImplementation(MemoryBlobStore.prototype.fetchInto);
+				const { deps, downloads } = setup({ blobs, fetch });
+
+				downloads.enqueueTrack(track('a'));
+
+				await vi.waitFor(() => expect(downloads.statusOf('a')).toBe(retried ? 'done' : 'error'));
+				expect(fetchInto).toHaveBeenCalledTimes(retried ? 2 : 1);
+				expect(vi.mocked(deps.delay).mock.calls).toEqual(retried ? [[2000]] : []);
+			});
+		}
 
 		it('does not retry a 404', async () => {
 			const fetchMock = vi.fn<typeof fetch>(async () => new Response('', { status: 404 }));
@@ -1007,8 +1045,8 @@ describe('removeGroup', () => {
 	});
 
 	it('can be run again after a delete fails, leaving no bytes without a record', async () => {
-		const blobs = new MemoryBlobStore();
-		const { deps, downloads } = setup({ blobs });
+		const { deps, downloads } = setup();
+		const { blobs } = deps;
 		downloads.enqueueAlbum('1', 'Blue', [track('a'), track('b')], null);
 		await vi.waitFor(() => expect(downloads.statusOfAll(['a', 'b'])).toBe('done'));
 		vi.spyOn(blobs, 'delete').mockRejectedValueOnce(new Error('locked'));
@@ -1044,14 +1082,10 @@ describe('clearAll', () => {
 			expect(await deps.store.getCover('album:1')).not.toBeNull();
 		});
 		// A stub a killed download left behind: bytes, and no record to find them by.
-		await deps.blobs.put(
+		await deps.blobs.fetchInto(
 			'track:killed',
-			new ReadableStream({
-				start(controller) {
-					controller.enqueue(new Uint8Array(10));
-					controller.close();
-				},
-			}),
+			'/api/tracks/killed/download',
+			new AbortController().signal,
 			() => {},
 		);
 

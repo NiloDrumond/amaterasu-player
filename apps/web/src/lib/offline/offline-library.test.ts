@@ -139,23 +139,24 @@ describe('summarizeLibrary', () => {
 });
 
 /** A stream of `size` zero bytes, for storing straight into a blob store. */
-function bytes(size: number): ReadableStream<Uint8Array> {
-	return new ReadableStream({
-		start(controller) {
-			controller.enqueue(new Uint8Array(size));
-			controller.close();
-		},
-	});
+/** Stores `size` bytes under `key`, fetched from a URL that names the size. */
+function storeBytes(blobs: MemoryBlobStore, key: string, size: number): Promise<number> {
+	return blobs.fetchInto(key, String(size), new AbortController().signal, () => {});
+}
+
+/** A blob store whose fetch answers a URL with that many bytes. */
+function sizedBlobs(): MemoryBlobStore {
+	return new MemoryBlobStore(async (url) => new Response(new Uint8Array(Number(url))));
 }
 
 describe('readLibrary', () => {
 	it('totals what the blob store holds, counting bytes that have no record', async () => {
 		const store = new MemoryOfflineStore();
-		const blobs = new MemoryBlobStore();
+		const blobs = sizedBlobs();
 		await store.putDownload(record('a', { bytes: 30 }));
-		await blobs.put('track:a', bytes(30), () => {});
+		await storeBytes(blobs, 'track:a', 30);
 		// Left by a download killed before its record was written.
-		await blobs.put('track:orphan', bytes(70), () => {});
+		await storeBytes(blobs, 'track:orphan', 70);
 
 		const { total } = await readLibrary(store, blobs);
 

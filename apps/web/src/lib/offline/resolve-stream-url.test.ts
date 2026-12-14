@@ -42,13 +42,9 @@ function record(t: TrackResponse, overrides: Partial<DownloadRecord> = {}): Down
 	};
 }
 
-function bytes(): ReadableStream<Uint8Array> {
-	return new ReadableStream({
-		start(controller) {
-			controller.enqueue(new Uint8Array(10));
-			controller.close();
-		},
-	});
+/** A blob store whose fetch answers every URL with 10 bytes. */
+function storing(): MemoryBlobStore {
+	return new MemoryBlobStore(async () => new Response(new Uint8Array(10)));
 }
 
 const remote = (id: string) => mediaUrl(`/api/tracks/${id}/stream`);
@@ -56,9 +52,9 @@ const remote = (id: string) => mediaUrl(`/api/tracks/${id}/stream`);
 describe('resolveStreamUrl', () => {
 	it('resolves a downloaded track to its local object URL', async () => {
 		const store = new MemoryOfflineStore();
-		const blobs = new MemoryBlobStore();
+		const blobs = storing();
 		const t = track('a');
-		await blobs.put('a', bytes(), () => {});
+		await blobs.fetchInto('a', '/a', new AbortController().signal, () => {});
 		await store.putDownload(record(t));
 
 		const resolved = await resolveStreamUrl(t, store, blobs);
