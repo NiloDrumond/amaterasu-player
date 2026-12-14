@@ -3,6 +3,7 @@ import type { TranscodeProfile } from '$lib/bindings/response/transcode/transcod
 import { mediaUrl } from '$lib/config';
 import { FetchIntoError, untilAborted, type BlobStore } from '$lib/offline/blob-store';
 import { getOfflineStorage } from '$lib/offline/offline-storage';
+import { reconcileOrphans } from '$lib/offline/reconcile-orphans';
 import { albumGroupId, parseGroupId, playlistGroupId } from '$lib/offline/group-id';
 import { albumCover, albumCoverKey, type CoverSource } from '$lib/offline/resolve-cover-url';
 import type { OfflineStore } from '$lib/offline/offline-store';
@@ -59,6 +60,8 @@ export class Downloads {
 	#deps: DownloadDeps;
 	#pending: Job[] = [];
 	#active = 0;
+	/** False until the launch has reconciled the stores; no job starts before. */
+	#launched = false;
 	#persistence: Promise<boolean> | null = null;
 	/** Cover stores in flight, by key. Bookkeeping, never rendered. */
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity
@@ -77,7 +80,23 @@ export class Downloads {
 
 	constructor(deps: DownloadDeps) {
 		this.#deps = deps;
+		void this.#launch();
 		void this.#hydrate();
+	}
+
+	/**
+	 * Deletes bytes no record names, then lets queued jobs start. Done before the
+	 * first job, since a blob store may list an in-flight download among its keys.
+	 * This is where launch-time storage cleanup belongs.
+	 */
+	async #launch(): Promise<void> {
+		try {
+			await reconcileOrphans(this.#deps.store, this.#deps.blobs);
+		} catch {
+			// Orphans left for the next launch cost space, not correctness.
+		}
+		this.#launched = true;
+		this.#pump();
 	}
 
 	/** Learns what earlier sessions downloaded, so their buttons read `done`. */
@@ -471,6 +490,7 @@ export class Downloads {
 	}
 
 	#pump(): void {
+		if (!this.#launched) return;
 		while (this.#active < MAX_CONCURRENT) {
 			const job = this.#pending.shift();
 			if (!job) return;

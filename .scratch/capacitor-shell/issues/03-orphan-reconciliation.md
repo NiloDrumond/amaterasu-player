@@ -6,9 +6,9 @@ Records whose bytes are missing are left alone. `CapacitorBlobStore`'s own temp-
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] `blob-store.test.ts`: `keys()` lists only completed keys
-- [ ] Reconciliation tests against `MemoryBlobStore` and the memory offline store: blobs with no `done` record go, blobs with one stay, an empty store is a no-op (prior art: `offline-library.test.ts`)
-- [ ] It runs at launch before the queue starts
-- [ ] `mise run check` is at 0 errors and 0 warnings, and the web tests pass
+- [x] `blob-store.test.ts`: `keys()` lists only completed keys
+- [x] Reconciliation tests against `MemoryBlobStore` and the memory offline store: blobs with no `done` record go, blobs with one stay, an empty store is a no-op (prior art: `offline-library.test.ts`)
+- [x] It runs at launch before the queue starts
+- [x] `mise run check` is at 0 errors and 0 warnings, and the web tests pass

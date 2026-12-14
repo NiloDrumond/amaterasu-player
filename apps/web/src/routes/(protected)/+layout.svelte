@@ -17,6 +17,7 @@
 	import { scrobbleTrack, setTrackFavorite } from '$lib/services/track-service';
 	import { usePlayerShortcuts } from '$lib/shortcuts/player-shortcuts.svelte';
 	import { createConnectivitySource } from '$lib/state/connectivity.svelte';
+	import { getDownloads } from '$lib/state/downloads.svelte';
 	import {
 		clearAllFavoriteOverrides,
 		clearFavoriteOverride,
@@ -55,6 +56,9 @@
 	});
 	setOutbox(outbox);
 	onDestroy(outbox.start());
+	// Built at launch rather than by the first download button, so orphaned bytes
+	// are reconciled away even in a session that downloads nothing.
+	getDownloads();
 	// The cached profile's id during a stale session, so plays made offline are
 	// stamped with the account that made them.
 	$effect(() => outbox.setAccount(data.user.id));

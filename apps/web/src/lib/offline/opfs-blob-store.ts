@@ -89,6 +89,20 @@ export class OpfsBlobStore implements BlobStore {
 		}
 	}
 
+	/**
+	 * Every file in the directory. A file is created under its key's name before
+	 * its bytes arrive, so this includes in-flight downloads and the stubs of
+	 * killed ones; read it before the queue starts.
+	 */
+	async keys(): Promise<string[]> {
+		const dir = await this.#directory();
+		const keys: string[] = [];
+		for await (const handle of (dir as IterableDirectory).values()) {
+			if (handle.kind === 'file') keys.push(keyOf(handle.name));
+		}
+		return keys;
+	}
+
 	async usage(): Promise<number> {
 		const dir = await this.#directory();
 		let total = 0;
@@ -119,4 +133,9 @@ type IterableDirectory = FileSystemDirectoryHandle & {
 /** Keys carry a `:` (`track:{uuid}`); encoding keeps any key a valid file name. */
 function fileName(key: string): string {
 	return encodeURIComponent(key);
+}
+
+/** The key a file name was made from by `fileName()`. */
+function keyOf(name: string): string {
+	return decodeURIComponent(name);
 }

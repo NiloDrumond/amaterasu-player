@@ -251,6 +251,45 @@ describe('Downloads', () => {
 		expect(first.deps.fetch).toHaveBeenCalledTimes(1);
 	});
 
+	it('deletes bytes no record names at launch, before the first download starts', async () => {
+		const log: string[] = [];
+		class LoggedBlobStore extends MemoryBlobStore {
+			override fetchInto(...args: Parameters<MemoryBlobStore['fetchInto']>) {
+				log.push(`fetch ${args[0]}`);
+				return super.fetchInto(...args);
+			}
+			override delete(key: string) {
+				log.push(`delete ${key}`);
+				return super.delete(key);
+			}
+		}
+		const fetch = vi.fn<typeof globalThis.fetch>(async () => audio());
+		const blobs = new LoggedBlobStore(fetch);
+		const store = new MemoryOfflineStore();
+		// Left by an earlier session: one download with its record, and bytes without one.
+		const never = new AbortController().signal;
+		await blobs.fetchInto('track:a', '/a', never, () => {});
+		await store.putDownload({
+			trackId: 'a',
+			status: 'done',
+			profile: 'mp3-320',
+			bytes: 30,
+			blobKey: 'track:a',
+			groupId: null,
+			track: track('a'),
+		});
+		await blobs.fetchInto('track:orphan', '/orphan', never, () => {});
+		log.length = 0;
+
+		const { downloads } = setup({ fetch, blobs, store });
+		// Enqueued straight away, before the launch has reconciled.
+		downloads.enqueueTrack(track('b'));
+
+		await vi.waitFor(() => expect(downloads.statusOf('b')).toBe('done'));
+		expect(log).toEqual(['delete track:orphan', 'fetch track:b']);
+		expect((await blobs.keys()).sort()).toEqual(['track:a', 'track:b']);
+	});
+
 	it('removes both the record and the blob', async () => {
 		const { deps, downloads } = setup();
 		downloads.enqueueTrack(track('a'));

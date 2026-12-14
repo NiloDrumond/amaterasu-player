@@ -28,6 +28,12 @@ export interface BlobStore {
 	getUrl(key: string): Promise<string>;
 	delete(key: string): Promise<void>;
 	has(key: string): Promise<boolean>;
+	/**
+	 * The keys of completed blobs. A store that writes under the key as bytes
+	 * arrive also lists in-flight downloads and the leftovers of a killed one,
+	 * so this is read before the queue starts, when nothing is in flight.
+	 */
+	keys(): Promise<string[]>;
 	/** Total bytes stored across every key. */
 	usage(): Promise<number>;
 	/** Deletes everything stored, whatever its key, including what no record knows. */
@@ -174,6 +180,10 @@ export class MemoryBlobStore implements BlobStore {
 
 	async has(key: string): Promise<boolean> {
 		return this.#entries.has(key);
+	}
+
+	async keys(): Promise<string[]> {
+		return [...this.#entries.keys()];
 	}
 
 	async usage(): Promise<number> {

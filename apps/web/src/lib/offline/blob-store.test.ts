@@ -83,6 +83,30 @@ describe('MemoryBlobStore', () => {
 		expect(await blobs.usage()).toBe(7);
 	});
 
+	it('lists only the keys whose bytes all landed', async () => {
+		let body!: ReadableStreamDefaultController<Uint8Array>;
+		const held = new Response(
+			new ReadableStream<Uint8Array>({
+				start(controller) {
+					body = controller;
+				},
+			}),
+		);
+		const responses = [audio(5), held, audio(5)];
+		const blobs = new MemoryBlobStore(async () => responses.shift() ?? audio());
+		await blobs.fetchInto('done', '/done', never, () => {});
+		const inFlight = blobs.fetchInto('in-flight', '/in-flight', never, () => {});
+		body.enqueue(new Uint8Array(3));
+		await blobs.fetchInto('deleted', '/deleted', never, () => {});
+		await blobs.delete('deleted');
+
+		expect(await blobs.keys()).toEqual(['done']);
+
+		body.close();
+		await inFlight;
+		expect((await blobs.keys()).sort()).toEqual(['done', 'in-flight']);
+	});
+
 	describe('a failed call stores nothing, and says why', () => {
 		it('an HTTP error, with its status', async () => {
 			const blobs = serving(() => new Response('not found', { status: 404 }));
