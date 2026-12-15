@@ -36,8 +36,8 @@ def checkReleaseSync = tasks.register('checkReleaseSync') {
             throw new GradleException("No synced Capacitor config at ${configFile}: run `cap sync android` with AMATERASU_MOBILE_MODE=production first.")
         }
         def config = new groovy.json.JsonSlurper().parse(configFile)
-        if (config.server?.cleartext || config.android?.allowMixedContent) {
-            throw new GradleException('This project was synced in development mode (server.cleartext or android.allowMixedContent is set), which a release build must not ship. Re-sync with AMATERASU_MOBILE_MODE=production, then build the release again.')
+        if (config.server?.cleartext || config.server?.androidScheme != 'https') {
+            throw new GradleException('This project was synced in development mode (server.cleartext is set, or the scheme is not https), which a release build must not ship. Re-sync with AMATERASU_MOBILE_MODE=production, then build the release again.')
         }
     }
 }

@@ -44,16 +44,21 @@ adb install -r apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
 
 - `mise run mobile:apk` defaults to `AMATERASU_MOBILE_MODE=development`. Only a
   development bundle accepts a LAN `http://` Server address: the scheme rule
-  (`buildRules.allowHttp`) and the shell's `server.cleartext` and
-  `allowMixedContent` both follow the mode. A bundle built for production
-  refuses `http://`, which is the release-build row below.
+  (`buildRules.allowHttp`) and the shell's `server.cleartext` and scheme both
+  follow the mode. A development build serves the app from `http://localhost`
+  (a release build from `https://localhost`), because the WebView blocks
+  `http://` covers and audio on an `https` page even with
+  `allowMixedContent`. Start the LAN Server with
+  `SERVER_HOST=0.0.0.0 CORS_ALLOWED_ORIGINS=http://localhost` so it is
+  reachable and allows the dev origin. A bundle built for production refuses
+  `http://`, which is the release-build row below.
 - For the release-build row, build once with
   `AMATERASU_MOBILE_MODE=production mise run mobile:apk`, install it the same
   way, and rebuild the development APK afterwards.
 - A Gradle release build (`./gradlew assembleRelease`, any `*Release` task)
   checks the synced `capacitor.config.json` first and fails if the project was
-  last synced in development mode (`server.cleartext` or `allowMixedContent`
-  set), so a dev sync cannot ship as a release. Re-sync with
+  last synced in development mode (`server.cleartext` set, or a scheme other
+  than `https`), so a dev sync cannot ship as a release. Re-sync with
   `AMATERASU_MOBILE_MODE=production` before a release build. Signing and CI
   are P6c.
 - `-r` keeps the app's data (address, session, Downloads). For a fresh start,
