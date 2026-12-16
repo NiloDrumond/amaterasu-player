@@ -1,4 +1,7 @@
+import { error } from '@sveltejs/kit';
 import type { PageLoad } from './$types';
+import { classifyPageFailure } from '$lib/services/auth-guard';
+import { isServerUnreachable } from '$lib/utils/gateway-failure';
 import {
 	getForgottenFavorites,
 	getListenAgain,
@@ -23,6 +26,14 @@ export const load: PageLoad = async ({ fetch }): Promise<LoadData> => {
 		getForgottenFavorites(fetch, 20),
 		getRecentlyAddedAlbums(fetch, 20),
 	]);
+	// A section the Server fails to answer stays empty, but an unreachable
+	// Server gets the offline page every other route shows, with its way to
+	// the Downloads, rather than a page of empty sections.
+	const offline = [pinned, listenAgain, forgotten, recentlyAdded].find((r) =>
+		isServerUnreachable(r.status),
+	);
+	if (offline) error(...classifyPageFailure(offline.status, offline.error));
+
 	return {
 		pinnedPlaylists: pinned.data ?? [],
 		listenAgain: listenAgain.data ?? [],
