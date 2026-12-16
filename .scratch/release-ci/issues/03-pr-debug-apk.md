@@ -4,11 +4,13 @@
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] The workflow triggers on pull requests and `workflow_dispatch`, and references no secrets
-- [ ] It uses the production bundle and sync, and a debug assemble with the pull-request identity (release id and name, nightly-style version name, run number as code)
-- [ ] The debug APK is uploaded as a workflow artifact
-- [ ] Gradle and Bun caches are configured
-- [ ] The workflow file passes `actionlint` (or an equivalent check); the build steps are run locally where possible
-- [ ] `mise run check` is at 0 errors and 0 warnings
+- [x] The workflow triggers on pull requests and `workflow_dispatch`, and references no secrets
+- [x] It uses the production bundle and sync, and a debug assemble with the pull-request identity (release id and name, nightly-style version name, run number as code)
+- [x] The debug APK is uploaded as a workflow artifact
+- [x] Gradle and Bun caches are configured
+- [x] The workflow file passes `actionlint` (or an equivalent check); the build steps are run locally where possible
+- [x] `mise run check` is at 0 errors and 0 warnings
+
+**Notes:** `.github/workflows/android-apk.yml`. actionlint 1.7.12 passes (without shellcheck). The identity step was run locally with a pull-request ref, and the production web bundle built; `cap sync` and the Gradle assemble were not run locally (the Gradle project was busy with ticket 04), so their first run is in CI. A "Pick Gradle variant" step maps the build kind to a Gradle task: pull requests build debug, and any other kind fails until tickets 05 and 06 add signed release builds.

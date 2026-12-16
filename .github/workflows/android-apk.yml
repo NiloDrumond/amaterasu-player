@@ -1,0 +1,105 @@
+name: Android APK
+
+# Pull requests (and manual runs off `main`) build a debug APK and upload it
+# as a workflow artifact. They read no secrets. The build kind comes from the
+# release identity (apps/mobile/scripts/release-identity.ts), so nightlies on
+# `main` and `v*.*.*` release tags slot in as new kinds of the same job.
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    name: Build APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          # Tags are needed to find the last release on branch builds.
+          fetch-depth: 0
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Cache Bun downloads
+        uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/web/bun.lock', 'apps/mobile/bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      # compileSdk/targetSdk 36 (apps/mobile/android/variables.gradle); the
+      # build tools are AGP 8.13's default.
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools platforms;android-36 build-tools;35.0.0
+
+      # Basic caching: the open-source provider, keyed on the Gradle files'
+      # hashes. Pull requests only read the cache; `main` writes it.
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
+
+      - name: Install dependencies
+        run: |
+          (cd apps/web && bun install --frozen-lockfile)
+          (cd apps/mobile && bun install --frozen-lockfile)
+
+      # Writes the ORG_GRADLE_PROJECT_amaterasu* properties every later Gradle
+      # run reads: the application id, app name, version name and code.
+      - name: Resolve release identity
+        run: |
+          bun apps/mobile/scripts/release-identity-cli.ts | tee -a "$GITHUB_ENV"
+
+      # Every CI build ships the production bundle and sync, pull requests
+      # included: CI never talks to a LAN Server, and this checks the bundle
+      # that ships. A failing bundle fails the job here.
+      - name: Build web bundle and sync
+        env:
+          AMATERASU_MOBILE_MODE: production
+        run: |
+          (cd apps/web && bun run build --mode production)
+          (cd apps/mobile && bunx cap sync android)
+
+      - name: Pick Gradle variant
+        id: variant
+        run: |
+          case "$ORG_GRADLE_PROJECT_amaterasuBuildKind" in
+            pull-request) variant=debug ;;
+            *)
+              echo "::error::No APK build for kind '$ORG_GRADLE_PROJECT_amaterasuBuildKind' yet: nightly and release builds need signing."
+              exit 1
+              ;;
+          esac
+          echo "variant=$variant" >> "$GITHUB_OUTPUT"
+          echo "task=assemble${variant^}" >> "$GITHUB_OUTPUT"
+
+      - name: Assemble APK
+        working-directory: apps/mobile/android
+        run: ./gradlew --no-daemon "${{ steps.variant.outputs.task }}"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: amaterasu-${{ env.ORG_GRADLE_PROJECT_amaterasuVersionName }}-${{ steps.variant.outputs.variant }}
+          path: apps/mobile/android/app/build/outputs/apk/${{ steps.variant.outputs.variant }}/*.apk
+          if-no-files-found: error
