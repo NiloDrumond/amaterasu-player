@@ -1,0 +1,7 @@
+# Only the TypeScript is ours to format: the Android project is Gradle's and
+# Capacitor's, and the lockfile is Bun's.
+*
+!*/
+!**/*.ts
+android/
+node_modules/

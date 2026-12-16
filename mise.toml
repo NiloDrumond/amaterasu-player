@@ -24,13 +24,17 @@ cd apps/server && SKIP_INITIAL_SCAN=false cargo run
 # The format after the test is to format the ts-rs generated bindings
 [tasks."test"]
 description = "Run backend tests and generate type bindings"
-depends = ["lint"]
+depends = ["lint", "test:mobile"]
 run = '''
 cargo test -- --show-output
-(cd apps/mobile && bun test)
 cd apps/web && bun format
 bun run test
 '''
+
+[tasks."test:mobile"]
+description = "Run the Android app's release identity tests"
+dir = "apps/mobile"
+run = "bun test"
 
 [tasks."format:rust"]
 run = "cargo fmt"
@@ -39,20 +43,25 @@ run = "cargo fmt"
 dir = "apps/web"
 run = "bun run format"
 
+[tasks."format:mobile"]
+dir = "apps/mobile"
+run = "bun run format"
+
 [tasks."format:sql"]
 dir = "apps/server"
 run = "sqruff fix"
 
 [tasks.format]
 description = "Format code"
-depends = ["format:rust", "format:web", "format:sql"]
+depends = ["format:rust", "format:web", "format:mobile", "format:sql"]
 
 [tasks.check]
-description = "Run cargo check, clippy, the release identity tests, and frontend type/lint checks"
+description = "Run cargo check, clippy, the release identity tests, frontend type/lint checks, and the mobile lint"
+depends = ["test:mobile"]
 run = """
 cargo check
 cargo clippy
-(cd apps/mobile && bun test)
+(cd apps/mobile && bun run lint)
 cd apps/web && bun run check && bun run lint
 """
 
