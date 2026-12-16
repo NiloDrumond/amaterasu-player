@@ -4,8 +4,8 @@
 
 **Blocked by:** 01, 05, 06
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
-- [ ] The checklist exists and covers every listed item, with the prerequisites first
+- [x] The checklist exists and covers every listed item, with the prerequisites first
 - [ ] Walked by a human, results recorded (human)
 - [ ] P6b's ticket 08 and its app-update row are updated once walked (human)
