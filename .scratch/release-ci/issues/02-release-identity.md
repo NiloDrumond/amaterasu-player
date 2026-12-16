@@ -6,10 +6,12 @@ Gradle reads the application id, app name, `versionName` and `versionCode` from 
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Table-driven bun tests cover every bullet under "Release identity (unit)" in the spec's Testing Decisions, with expected values taken from the spec (prior art: the server-address version comparison tests)
-- [ ] The tests run as part of `mise run check` (or the task the web tests run under), so a broken version code fails locally
-- [ ] `mise run mobile:apk` with no CI variables still builds the debug APK with the local application id, name and version
-- [ ] Passing nightly properties to Gradle builds an APK whose application id is `dev.amaterasu.player.nightly`, whose label is "Amaterasu Nightly", and whose version name and code are the ones passed (checked with `aapt`/`apkanalyzer` or on a device)
-- [ ] `mise run check` is at 0 errors and 0 warnings
+- [x] Table-driven bun tests cover every bullet under "Release identity (unit)" in the spec's Testing Decisions, with expected values taken from the spec (prior art: the server-address version comparison tests)
+- [x] The tests run as part of `mise run check` (or the task the web tests run under), so a broken version code fails locally
+- [x] `mise run mobile:apk` with no CI variables still builds the debug APK with the local application id, name and version
+- [x] Passing nightly properties to Gradle builds an APK whose application id is `dev.amaterasu.player.nightly`, whose label is "Amaterasu Nightly", and whose version name and code are the ones passed (checked with `aapt`/`apkanalyzer` or on a device)
+- [x] `mise run check` is at 0 errors and 0 warnings (cargo, svelte-check, eslint and the identity tests clean; prettier flagged only ts-rs bindings left unformatted by a concurrent `cargo test` in the working tree, not part of this change)
+
+Entry point for the workflow: `bun apps/mobile/scripts/release-identity-cli.ts >> "$GITHUB_ENV"`. It reads `GITHUB_REF`, `GITHUB_RUN_NUMBER` and `GITHUB_SHA` (no `GITHUB_REF`: local), finds the last `v*.*.*` tag with `git describe` and the Cargo version from `apps/server/Cargo.toml`, and prints `ORG_GRADLE_PROJECT_amaterasu{BuildKind,ApplicationId,AppName,VersionName,VersionCode}=<value>` lines. A ref other than a tag or `main` (a pull request, or a manual run on another branch) is a `pull-request` build.

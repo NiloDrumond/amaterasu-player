@@ -27,6 +27,7 @@ description = "Run backend tests and generate type bindings"
 depends = ["lint"]
 run = '''
 cargo test -- --show-output
+(cd apps/mobile && bun test)
 cd apps/web && bun format
 bun run test
 '''
@@ -47,10 +48,11 @@ description = "Format code"
 depends = ["format:rust", "format:web", "format:sql"]
 
 [tasks.check]
-description = "Run cargo check, clippy, and frontend type/lint checks"
+description = "Run cargo check, clippy, the release identity tests, and frontend type/lint checks"
 run = """
 cargo check
 cargo clippy
+(cd apps/mobile && bun test)
 cd apps/web && bun run check && bun run lint
 """
 
