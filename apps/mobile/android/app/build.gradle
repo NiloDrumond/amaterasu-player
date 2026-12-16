@@ -26,6 +26,10 @@ android {
     // Release signing. CI decodes the keystore into $RUNNER_TEMP and passes
     // these as ORG_GRADLE_PROJECT_<name>; checkReleaseSigning below fails a
     // release build missing any of them. Debug builds sign with the debug key.
+    // The signing names live in three places that must agree: these
+    // properties, the env of "Assemble signed release APK" in
+    // .github/workflows/android-apk.yml (which maps the repository secrets
+    // onto them), and SECRET_NAMES in apps/mobile/scripts/release-key-wizard.sh.
     signingConfigs {
         release {
             def keystorePath = findProperty('amaterasuKeystorePath')

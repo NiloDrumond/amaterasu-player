@@ -21,8 +21,11 @@ on:
 permissions:
   contents: read
 
-# Pull requests cancel superseded runs; `main` runs queue instead, so a
-# publish is never cut off halfway and nightlies land in push order.
+# Pull requests cancel superseded runs; `main` runs are never cancelled once
+# started, so a publish is never cut off halfway. GitHub keeps only one pending
+# run per group, though: a third quick push to `main` replaces the queued
+# second one, so that commit gets no nightly. Accepted: the next nightly
+# carries it, and nightlies still land in push order.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -32,9 +35,9 @@ jobs:
     name: Build APK
     runs-on: ubuntu-latest
     outputs:
-      kind: ${{ steps.variant.outputs.kind }}
-      artifact: ${{ steps.variant.outputs.artifact }}
-      version-name: ${{ steps.variant.outputs.version-name }}
+      kind: ${{ steps.identity.outputs.kind }}
+      artifact: ${{ steps.identity.outputs.artifact }}
+      version-name: ${{ steps.identity.outputs.version-name }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -81,13 +84,24 @@ jobs:
           (cd apps/mobile && bun install --frozen-lockfile)
 
       # Writes the ORG_GRADLE_PROJECT_amaterasu* properties every later Gradle
-      # run reads: the application id, app name, version name and code. A bad
-      # release tag fails here with the identity's message (pipefail, so `tee`
-      # can't hide the exit code).
+      # run reads (the application id, app name, version name and code) and
+      # AMATERASU_GRADLE_VARIANT, the variant to assemble. A bad release tag
+      # fails here with the identity's message (pipefail, so `tee` can't hide
+      # the exit code).
       - name: Resolve release identity
         run: |
           set -o pipefail
           bun apps/mobile/scripts/release-identity-cli.ts | tee -a "$GITHUB_ENV"
+
+      # The identity's values the publish jobs need, as job outputs.
+      - name: Record build outputs
+        id: identity
+        run: |
+          {
+            echo "kind=$ORG_GRADLE_PROJECT_amaterasuBuildKind"
+            echo "version-name=$ORG_GRADLE_PROJECT_amaterasuVersionName"
+            echo "artifact=amaterasu-${ORG_GRADLE_PROJECT_amaterasuVersionName}-${AMATERASU_GRADLE_VARIANT}"
+          } >> "$GITHUB_OUTPUT"
 
       # Every CI build ships the production bundle and sync, pull requests
       # included: CI never talks to a LAN Server, and this checks the bundle
@@ -99,27 +113,8 @@ jobs:
           (cd apps/web && bun run build --mode production)
           (cd apps/mobile && bunx cap sync android)
 
-      - name: Pick Gradle variant
-        id: variant
-        run: |
-          kind="$ORG_GRADLE_PROJECT_amaterasuBuildKind"
-          case "$kind" in
-            pull-request) variant=debug ;;
-            nightly | release) variant=release ;;
-            *)
-              echo "::error::No APK build for kind '$kind'."
-              exit 1
-              ;;
-          esac
-          {
-            echo "kind=$kind"
-            echo "variant=$variant"
-            echo "version-name=$ORG_GRADLE_PROJECT_amaterasuVersionName"
-            echo "artifact=amaterasu-${ORG_GRADLE_PROJECT_amaterasuVersionName}-${variant}"
-          } >> "$GITHUB_OUTPUT"
-
       - name: Assemble debug APK
-        if: steps.variant.outputs.variant == 'debug'
+        if: env.AMATERASU_GRADLE_VARIANT == 'debug'
         working-directory: apps/mobile/android
         run: ./gradlew --no-daemon assembleDebug
 
@@ -127,8 +122,11 @@ jobs:
       # keystore is decoded under $RUNNER_TEMP, never the workspace. A missing
       # secret fails here, and Gradle's signing guard (after P6b's release
       # guard) backs that up, so nothing unsigned reaches the publish job.
+      # The signing names live in three places that must agree: these secret
+      # and property names, signingConfigs in apps/mobile/android/app/build.gradle,
+      # and SECRET_NAMES in apps/mobile/scripts/release-key-wizard.sh.
       - name: Assemble signed release APK
-        if: steps.variant.outputs.variant == 'release'
+        if: env.AMATERASU_GRADLE_VARIANT == 'release'
         working-directory: apps/mobile/android
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -153,8 +151,8 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ steps.variant.outputs.artifact }}
-          path: apps/mobile/android/app/build/outputs/apk/${{ steps.variant.outputs.variant }}/*.apk
+          name: ${{ steps.identity.outputs.artifact }}
+          path: apps/mobile/android/app/build/outputs/apk/${{ env.AMATERASU_GRADLE_VARIANT }}/*.apk
           if-no-files-found: error
 
   # Moves the rolling `nightly` pre-release to the built commit and replaces
@@ -175,6 +173,14 @@ jobs:
       ASSET: amaterasu-nightly.apk
       VERSION_NAME: ${{ needs.apk.outputs.version-name }}
     steps:
+      # Only for apps/mobile/scripts/take-one-apk.sh, the check both publish
+      # jobs share.
+      - name: Checkout scripts
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: apps/mobile/scripts
+          persist-credentials: false
+
       - name: Download APK
         uses: actions/download-artifact@v8
         with:
@@ -183,19 +189,24 @@ jobs:
 
       - name: Publish to the nightly pre-release
         run: |
-          shopt -s nullglob
-          apks=(apk/*.apk)
-          if [ "${#apks[@]}" -ne 1 ]; then
-            echo "::error::Expected one APK, found ${#apks[@]}."
-            exit 1
-          fi
-          mv "${apks[0]}" "$ASSET"
+          # A failing `gh release view` in the asset loop's pipe fails the job.
+          set -o pipefail
+          apps/mobile/scripts/take-one-apk.sh apk "$ASSET"
 
           notes="Built from $GITHUB_SHA by run $GITHUB_RUN_NUMBER. Installs next to the release app as \"Amaterasu Nightly\"."
           if gh release view "$TAG" > /dev/null 2>&1; then
-            # Force-move the existing tag to this commit.
-            gh api --method PATCH "repos/$GH_REPO/git/refs/tags/$TAG" \
-              -f sha="$GITHUB_SHA" -F force=true > /dev/null
+            # Force-move the existing tag to this commit. A 422 means the tag
+            # is gone (the release outlived it), so create it instead.
+            if ! err=$(gh api --method PATCH "repos/$GH_REPO/git/refs/tags/$TAG" \
+              -f sha="$GITHUB_SHA" -F force=true 2>&1 > /dev/null); then
+              if [[ "$err" != *"HTTP 422"* ]]; then
+                echo "$err" >&2
+                exit 1
+              fi
+              echo "No $TAG tag to move ($err); creating it."
+              gh api --method POST "repos/$GH_REPO/git/refs" \
+                -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" > /dev/null
+            fi
             gh release edit "$TAG" --prerelease --latest=false \
               --title "Nightly $VERSION_NAME" --notes "$notes"
           else
@@ -233,6 +244,14 @@ jobs:
       TAG: ${{ github.ref_name }}
       VERSION_NAME: ${{ needs.apk.outputs.version-name }}
     steps:
+      # Only for apps/mobile/scripts/take-one-apk.sh, the check both publish
+      # jobs share.
+      - name: Checkout scripts
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: apps/mobile/scripts
+          persist-credentials: false
+
       - name: Download APK
         uses: actions/download-artifact@v8
         with:
@@ -245,14 +264,8 @@ jobs:
             echo "::error::Tag $TAG doesn't match the release version $VERSION_NAME."
             exit 1
           fi
-          shopt -s nullglob
-          apks=(apk/*.apk)
-          if [ "${#apks[@]}" -ne 1 ]; then
-            echo "::error::Expected one APK, found ${#apks[@]}."
-            exit 1
-          fi
           asset="amaterasu-$VERSION_NAME.apk"
-          mv "${apks[0]}" "$asset"
+          apps/mobile/scripts/take-one-apk.sh apk "$asset"
 
           if ! gh release view "$TAG" > /dev/null 2>&1; then
             # --verify-tag: never let `create` make a tag off the default branch.
