@@ -12,6 +12,12 @@ Gradle reads the application id, app name, `versionName` and `versionCode` from 
 - [x] The tests run as part of `mise run check` (or the task the web tests run under), so a broken version code fails locally
 - [x] `mise run mobile:apk` with no CI variables still builds the debug APK with the local application id, name and version
 - [x] Passing nightly properties to Gradle builds an APK whose application id is `dev.amaterasu.player.nightly`, whose label is "Amaterasu Nightly", and whose version name and code are the ones passed (checked with `aapt`/`apkanalyzer` or on a device)
-- [x] `mise run check` is at 0 errors and 0 warnings (cargo, svelte-check, eslint and the identity tests clean; prettier flagged only ts-rs bindings left unformatted by a concurrent `cargo test` in the working tree, not part of this change)
+- [x] `mise run check` is at 0 errors and 0 warnings
 
-Entry point for the workflow: `bun apps/mobile/scripts/release-identity-cli.ts >> "$GITHUB_ENV"`. It reads `GITHUB_REF`, `GITHUB_RUN_NUMBER` and `GITHUB_SHA` (no `GITHUB_REF`: local), finds the last `v*.*.*` tag with `git describe` and the Cargo version from `apps/server/Cargo.toml`, and prints `ORG_GRADLE_PROJECT_amaterasu{BuildKind,ApplicationId,AppName,VersionName,VersionCode}=<value>` lines. A ref other than a tag or `main` (a pull request, or a manual run on another branch) is a `pull-request` build.
+## Comments
+
+- `mise run check`: prettier once flagged the ts-rs bindings, which a concurrent `cargo test` had regenerated unformatted in the working tree. That was a format-only change to regenerated files, not part of this ticket; the bindings were restored and the check is clean (cargo, svelte-check, eslint, prettier and the identity tests).
+- Entry point for the workflow: `bun apps/mobile/scripts/release-identity-cli.ts >> "$GITHUB_ENV"`. It reads `GITHUB_REF`, `GITHUB_RUN_NUMBER` and `GITHUB_SHA` (no `GITHUB_REF`: local), finds the last `v*.*.*` tag with `git describe` and the Cargo version from `apps/server/Cargo.toml`, and prints `ORG_GRADLE_PROJECT_amaterasu{BuildKind,ApplicationId,AppName,VersionName,VersionCode}=<value>` lines. A ref other than a tag or `main` (a pull request, or a manual run on another branch) is a `pull-request` build.
+- 2026-12-16, review: the identity also names the Gradle variant (`debug` for pull requests and local builds, `release` for nightlies and releases), and the CLI prints it as `AMATERASU_GRADLE_VARIANT`, so the workflow no longer maps kinds to variants itself.
+- 2026-12-16, review, accepted: a manual run (`workflow_dispatch`) on `main` has `GITHUB_REF=refs/heads/main`, so it is a nightly and publishes like a push. That is intended: it is how the checklist starts a nightly by hand.
+- 2026-12-16, review, accepted: leading zeros (`v01.2.3`, `v1.02.3`) are refused rather than normalised, so a tag and the `versionName` it yields always read the same.

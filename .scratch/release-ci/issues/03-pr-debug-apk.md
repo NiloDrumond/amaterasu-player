@@ -13,4 +13,8 @@
 - [x] The workflow file passes `actionlint` (or an equivalent check); the build steps are run locally where possible
 - [x] `mise run check` is at 0 errors and 0 warnings
 
-**Notes:** `.github/workflows/android-apk.yml`. actionlint 1.7.12 passes (without shellcheck). The identity step was run locally with a pull-request ref, and the production web bundle built; `cap sync` and the Gradle assemble were not run locally (the Gradle project was busy with ticket 04), so their first run is in CI. A "Pick Gradle variant" step maps the build kind to a Gradle task: pull requests build debug, and any other kind fails until tickets 05 and 06 add signed release builds.
+## Comments
+
+- `.github/workflows/android-apk.yml`. actionlint 1.7.12 passes (without shellcheck). The identity step was run locally with a pull-request ref, and the production web bundle built; `cap sync` and the Gradle assemble were not run locally (the Gradle project was busy with ticket 04), so their first run is in CI. A "Pick Gradle variant" step maps the build kind to a Gradle task: pull requests build debug, and any other kind fails until tickets 05 and 06 add signed release builds.
+- 2026-12-16, review: the "Pick Gradle variant" step is gone; the release identity prints the variant (`AMATERASU_GRADLE_VARIANT`) and the assemble steps read it.
+- 2026-12-16, review, accepted: the Bun cache keys on `hashFiles` of the lockfiles and Gradle uses setup-gradle's basic provider (keyed on the Gradle files' hashes), rather than mirroring the Docker workflow. Its buildx `type=gha` cache stores Docker layers and doesn't apply to Gradle or Bun downloads, so "keyed the way the Docker workflow keys its caches" is met in spirit: content-hashed keys on the GitHub Actions cache.
