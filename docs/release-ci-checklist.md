@@ -186,6 +186,13 @@ After prerequisite 2, with the re-run (or a new push to `main`) green.
       `apksigner` shows the wizard's SHA-256 fingerprint.
 - [ ] No `Publish Docker image` run and no `Android APK` release build was
       started by the `nightly` tag (`gh run list` shows none for it).
+- [ ] **Workflow-touching commits:** this is the first nightly built from a
+      commit that changes `.github/workflows/` (the merge brings in
+      `android-apk.yml`). GitHub may refuse to move or create the `nightly`
+      tag with `GITHUB_TOKEN` there, because the token lacks the `workflows`
+      permission: `Publish nightly` then fails on the tag step (`PATCH` or
+      `POST git/refs`), with a message about workflow permissions. Watch for
+      it and record the outcome below, with the error text if it failed.
 
 ## The `v0.2.0` release
 
@@ -294,6 +301,8 @@ Once walked:
 Record here:
 
 - Did the first push to `main` fail on the missing secrets as expected? **…**
+- Did GitHub refuse to move the `nightly` tag to the workflow-touching
+  commit (missing `workflows` permission)? **…**
 - Key fingerprint matches across nightly and release APKs? **…**
 - Ticket 08 closed? **…**
 - P6b's app-update row closed? **…**
