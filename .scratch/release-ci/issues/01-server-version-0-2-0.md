@@ -4,9 +4,9 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] The Server's Cargo version is `0.2.0`, and the lockfile agrees
-- [ ] A local Server reports `0.2.0` from `GET /api/server`
-- [ ] The app's minimum Server version is unchanged at `0.2.0`
-- [ ] `mise run check` is at 0 errors and 0 warnings, and the server and web tests pass
+- [x] The Server's Cargo version is `0.2.0`, and the lockfile agrees
+- [x] A local Server reports `0.2.0` from `GET /api/server`
+- [x] The app's minimum Server version is unchanged at `0.2.0`
+- [x] `mise run check` is at 0 errors and 0 warnings, and the server and web tests pass
