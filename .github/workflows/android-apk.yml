@@ -6,11 +6,15 @@ name: Android APK
 #   as a workflow artifact. They read no secrets.
 # - pushes to `main` build a signed release APK with the nightly identity and
 #   publish it to the rolling `nightly` pre-release.
-# `v*.*.*` release tags slot in as one more kind with its own publish job.
+# - `v*.*.*` tags build a signed release APK and attach it to that tag's
+#   GitHub Release, next to the Docker image the same tag publishes.
+# The triggers match .github/workflows/docker-publish.yml, plus pull requests.
 on:
   push:
     branches:
       - main
+    tags:
+      - "v*.*.*"
   pull_request:
   workflow_dispatch:
 
@@ -77,9 +81,12 @@ jobs:
           (cd apps/mobile && bun install --frozen-lockfile)
 
       # Writes the ORG_GRADLE_PROJECT_amaterasu* properties every later Gradle
-      # run reads: the application id, app name, version name and code.
+      # run reads: the application id, app name, version name and code. A bad
+      # release tag fails here with the identity's message (pipefail, so `tee`
+      # can't hide the exit code).
       - name: Resolve release identity
         run: |
+          set -o pipefail
           bun apps/mobile/scripts/release-identity-cli.ts | tee -a "$GITHUB_ENV"
 
       # Every CI build ships the production bundle and sync, pull requests
@@ -207,3 +214,58 @@ jobs:
                 gh release delete-asset "$TAG" "$name" --yes
               fi
             done
+
+  # Attaches `amaterasu-<version>.apk` to the GitHub Release for the tag,
+  # creating the release if nothing else has yet. The Docker workflow creates
+  # no release, but the maintainer may make one by hand, before or during this
+  # run: an existing release keeps its title and notes, and losing the race to
+  # create it is fine. Re-running replaces the asset rather than adding one.
+  publish-release:
+    name: Publish release
+    needs: apk
+    if: needs.apk.outputs.kind == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+      VERSION_NAME: ${{ needs.apk.outputs.version-name }}
+    steps:
+      - name: Download APK
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.apk.outputs.artifact }}
+          path: apk
+
+      - name: Attach to the tag's release
+        run: |
+          if [ "$TAG" != "v$VERSION_NAME" ]; then
+            echo "::error::Tag $TAG doesn't match the release version $VERSION_NAME."
+            exit 1
+          fi
+          shopt -s nullglob
+          apks=(apk/*.apk)
+          if [ "${#apks[@]}" -ne 1 ]; then
+            echo "::error::Expected one APK, found ${#apks[@]}."
+            exit 1
+          fi
+          asset="amaterasu-$VERSION_NAME.apk"
+          mv "${apks[0]}" "$asset"
+
+          if ! gh release view "$TAG" > /dev/null 2>&1; then
+            # --verify-tag: never let `create` make a tag off the default branch.
+            if ! gh release create "$TAG" --verify-tag \
+              --title "Amaterasu $VERSION_NAME" --notes "Amaterasu $VERSION_NAME."; then
+              # Someone else created it since `view`; use theirs.
+              if ! gh release view "$TAG" > /dev/null 2>&1; then
+                echo "::error::Could not create the release for $TAG."
+                exit 1
+              fi
+            fi
+          fi
+
+          # --clobber replaces an asset of the same name, so a re-run doesn't
+          # add a second copy.
+          gh release upload "$TAG" "$asset" --clobber
