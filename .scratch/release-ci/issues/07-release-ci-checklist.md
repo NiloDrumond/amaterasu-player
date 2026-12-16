@@ -1,0 +1,11 @@
+# 07: Release CI checklist
+
+**What to build:** `docs/release-ci-checklist.md`, in the style of the earlier checklists in `docs/`, covering every by-hand item under the spec's Testing Decisions. It starts with the prerequisites: merge `mobile` into `main`, run the key wizard for real, then tag `v0.2.0`. Then a human walks it and records the results. Walking it also closes P6b's ticket 08 (Wi-Fi only) and the "new screens straight away" app-update row of `docs/capacitor-shell-checklist.md`. Source: `../spec.md`, "Testing Decisions", "Prerequisite", user stories 35–36.
+
+**Blocked by:** 01, 05, 06
+
+**Status:** ready-for-agent
+
+- [ ] The checklist exists and covers every listed item, with the prerequisites first
+- [ ] Walked by a human, results recorded (human)
+- [ ] P6b's ticket 08 and its app-update row are updated once walked (human)
