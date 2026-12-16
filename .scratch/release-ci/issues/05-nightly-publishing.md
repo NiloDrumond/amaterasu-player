@@ -4,10 +4,18 @@
 
 **Blocked by:** 03, 04
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Pushes to `main` run a signed release assemble with the nightly identity; pull requests are unchanged and still read no secrets
-- [ ] The keystore is decoded under the runner's temp directory
-- [ ] The `nightly` pre-release is created if missing, its tag moved to the built commit, and its APK replaced, leaving exactly one asset
-- [ ] A missing secret fails the job before anything is published
-- [ ] The workflow file passes `actionlint` (or an equivalent check)
+- [x] Pushes to `main` run a signed release assemble with the nightly identity; pull requests are unchanged and still read no secrets
+- [x] The keystore is decoded under the runner's temp directory
+- [x] The `nightly` pre-release is created if missing, its tag moved to the built commit, and its APK replaced, leaving exactly one asset
+- [x] A missing secret fails the job before anything is published
+- [x] The workflow file passes `actionlint` (or an equivalent check)
+
+## Notes
+
+- `.github/workflows/android-apk.yml` now also runs on pushes to `main`. Signing reads secrets in one step, `Assemble signed release APK`, and only for signed kinds (`nightly`, and later `release`). Pull requests take the debug step and never reach it.
+- Publishing is a separate `publish-nightly` job, the only one with `contents: write`. It downloads the build job's artifact. Ticket 06 can add a `publish-release` job next to it, keyed on `needs.apk.outputs.kind == 'release'`.
+- The asset has a fixed name, `amaterasu-nightly.apk`, so `releases/download/nightly/amaterasu-nightly.apk` is a stable download link.
+- `main` runs queue instead of cancelling each other, so a publish never stops halfway.
+- Verified locally: actionlint, the identity and variant steps for `main` and pull request refs, the missing-secret check and keystore decode/cleanup, and the publish script against a stub `gh` (release missing and release present). Not verified: a real run on GitHub (needs `mobile` merged to `main` and the secrets set).
