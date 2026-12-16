@@ -8,13 +8,13 @@ No unit tests, like `OpfsBlobStore`. Keep the plugin out of the browser bundle.
 
 **Blocked by:** 02, 03, 06
 
-**Status:** ready-for-human (only the phone walk in `docs/capacitor-shell-checklist.md` is left)
+**Status:** resolved
 
 - [x] `CapacitorBlobStore` implements the full `BlobStore` interface, including `fetchInto` and `keys()`
 - [x] The factory selects it only in the app; the browser bundle carries none of it
 - [x] Temp-file cleanup at launch
 - [x] `mise run check` is at 0 errors and 0 warnings, the web tests pass, and the debug APK still builds
-- [ ] On a phone (human, ticket 10's checklist): album download, cancel, full storage, usage and clear-all, offline playback with seeking
+- [x] On a phone (human, ticket 10's checklist): album download, cancel, full storage, usage and clear-all, offline playback with seeking
 
 **Note:** every box but the phone one is done; that one goes to ticket 10's checklist, so Status stays `ready-for-agent` until it is walked.
 
@@ -28,3 +28,7 @@ No unit tests, like `OpfsBlobStore`. Keep the plugin out of the browser bundle.
 - Launch cleanup: the store's first use (reconciliation in `Downloads.#launch()`) creates the directory and deletes every `.part` file; nothing is in flight yet. No `BlobStore` interface change.
 - Factory: `createOfflineStorage({ native })` in `offline-storage.ts`, tested; `getOfflineStorage()` passes `isNativeApp()`. Like `$lib/native/preferences.ts`, the wrapper ships in the browser bundle but is never constructed there; a production build has no `@capacitor/`, `registerPlugin`, `WebPlugin` or `CapacitorStorage` in any chunk.
 - Known cosmetic gap: an aborted transfer keeps running natively, so if the same track is re-queued before it ends, both transfers report progress under the same URL and the bar can jump.
+
+## Comments
+
+**2026-12-15, phone walk:** album download, cancel, failures, usage, clear-all and offline playback with seeking all passed.

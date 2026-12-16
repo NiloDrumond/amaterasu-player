@@ -14,7 +14,7 @@ Downloads still use OPFS in the app until ticket 07; Wi-Fi only is ticket 08; lo
 
 **Blocked by:** 01, 04
 
-**Status:** ready-for-human (only the phone walk in `docs/capacitor-shell-checklist.md` is left)
+**Status:** resolved
 
 - [x] The one-command mise task produces a debug APK
 - [x] The built browser bundle contains no Capacitor plugin code on the browser path
@@ -23,7 +23,7 @@ Downloads still use OPFS in the app until ticket 07; Wi-Fi only is ticket 08; lo
 - [x] In the app with no stored address, any route lands on onboarding
 - [x] Generated Android sources and config are committed; build outputs are gitignored
 - [x] `mise run check` is at 0 errors and 0 warnings, and the web tests pass
-- [ ] On a phone (human, recorded in ticket 10's checklist): install, onboarding, sign-in, force-stop, stream
+- [x] On a phone (human, recorded in ticket 10's checklist): install, onboarding, sign-in, force-stop, stream
 
 **Note:** every box but the phone one is done; that one goes to ticket 10's checklist, so Status stays `ready-for-agent` until it is walked.
 
@@ -38,3 +38,6 @@ Downloads still use OPFS in the app until ticket 07; Wi-Fi only is ticket 08; lo
 - Web: plugins are read only from the global the shell injects (`capacitorPlugin(name)` in `$lib/platform.ts`), never imported. A production `bun run build` has no `@capacitor/`, `registerPlugin`, `WebPlugin` or `CapacitorStorage` in any chunk. Preferences-backed stores are in `$lib/native/preferences.ts`, selected in `init` before `bootServerAddress()`. The service worker is registered by hand (`serviceWorker.register: false`, `$lib/service-worker/register.ts`), in the browser only.
 - Fix: the injected plugin proxy's `addListener` returns `{ remove }` synchronously, not a promise, so the Network source's teardown (`handle.then`) would have thrown in the app. It is now wrapped in `Promise.resolve`, with a test.
 
+## Comments
+
+**2026-12-15, phone walk:** install, onboarding, sign-in, force-stop, streaming, safe areas and the back button all passed. The walk found dev builds could not load `http://` covers or audio from a LAN Server: the WebView blocks mixed-content `<img>`/`<audio>` even with `allowMixedContent`. Fixed in 4fcb4b9: dev builds serve from `http://localhost`, and the dev Server needs `CORS_ALLOWED_ORIGINS=http://localhost`. The visualizer wasn't checked, because it is hidden on mobile screens.

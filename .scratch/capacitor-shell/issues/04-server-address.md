@@ -26,3 +26,7 @@ The minimum Server version is the first release that ships P6a. If no tag contai
 - The build rule is `buildRules` in `apps/web/src/lib/services/server-data.ts`: `allowHttp` is `import.meta.env.MODE !== 'production'`. So the dev APK's bundle must be built with `--mode development` and the release APK's with the default production mode.
 - The preferences-backed stores must be selected at the top of `init` in `apps/web/src/hooks.client.ts`, before `bootServerAddress()`: `setDeviceSettingsStore(...)` and `setCredentialStore(...)`, both behind `isNativeApp()`.
 - `MINIMUM_SERVER_VERSION` is `0.2.0`: no release tag exists yet, so it is the next minor after the Cargo fallback `0.1.0`. Revisit when the first tag with P6a is cut.
+
+## Comments
+
+**2026-12-15, phone walk:** at the listener's request, the "can't reach" message no longer adds "A Server too old for this app also looks like this". It showed on every unreachable address and read as a misdiagnosis. The spec's reason (an old Server's CORS failure looks unreachable) stands, but the hint was judged not worth it.

@@ -6,13 +6,13 @@ Wire `@capgo/capacitor-media-session` behind the existing media-session module, 
 
 **Blocked by:** 06
 
-**Status:** ready-for-human (only the phone walk in `docs/capacitor-shell-checklist.md` is left)
+**Status:** resolved
 
 - [x] The media-session module uses the plugin in the app and `navigator.mediaSession` in the browser, with no plugin code in the browser bundle
 - [x] Notification permission is requested on first playback in the app
 - [x] Offline covers are passed as `data:` URLs
 - [x] `mise run check` is at 0 errors and 0 warnings, the web tests pass, and the debug APK still builds
-- [ ] On a phone (human, ticket 10's checklist): 15+ min screen-off with auto-advance, lockscreen online and offline, call, unplug, another media app, permission granted and refused
+- [x] On a phone (human, ticket 10's checklist): 15+ min screen-off with auto-advance, lockscreen online and offline, call, unplug, another media app, permission granted and refused
 
 **Note:** every box but the phone one is done; that one goes to ticket 10's checklist, so Status stays `ready-for-agent` until it is walked.
 
@@ -25,3 +25,6 @@ Wire `@capgo/capacitor-media-session` behind the existing media-session module, 
 - No foreground-service plugin: the plugin's own `MediaSessionService` (`mediaPlayback`, started on `playing`/`paused`, stopped on `none`) is tried alone, as the spec says.
 - A production `bun run build` has no `@capacitor/`, `@capgo/`, `registerPlugin` or `WebPlugin` in any chunk; only the plugin names appear, as strings. `mise run check` is clean, the web tests pass (552), and `mise run mobile:apk` builds with the new class compiled.
 
+## Comments
+
+**2026-12-15, phone walk:** screen-off playback with auto-advance held, so **the media-session plugin alone is enough** and no foreground-service plugin is needed. Lockscreen and notification metadata, artwork and controls, and interruptions (a call, unplugging, another media app) all passed. The notification-permission rows were not checked; the listener judged them low priority for a small audience.

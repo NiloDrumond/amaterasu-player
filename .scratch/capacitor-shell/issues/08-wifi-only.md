@@ -6,7 +6,7 @@ The queue takes a network-kind source as an injected dependency, like `Connectiv
 
 **Blocked by:** 02, 06
 
-**Status:** ready-for-human (only the phone walk in `docs/capacitor-shell-checklist.md` is left)
+**Status:** ready-for-human (only the phone walk is left: it needs a Server reachable off the LAN)
 
 - [x] `downloads.test.ts`: each Wi-Fi only case under "Download queue (web, unit)" in the spec's Testing Decisions
 - [x] The setting shows on the Downloads page in the app only
@@ -21,3 +21,7 @@ The queue takes a network-kind source as an injected dependency, like `Connectiv
 - `Downloads` takes `network` and `wifiOnly: { get, set }` deps, reads the setting before the first job, and exposes `wifiOnly`, `setWifiOnly()`, `isWaitingForWifi(id)` and `waitingForWifi`. Held means Wi-Fi only on and `cellular`; the pump starts nothing while held.
 - Becoming held aborts running jobs without the `cancelled` flag that `#cancel` sets. `#run`'s catch deletes bytes and record either way, then a held job is requeued with a fresh controller, before every job queued after it (each job has a queue sequence number), so retries start over. A cancel arriving during that cleanup still wins.
 - UI: the per-track download button reads "Waiting for Wi-Fi"; Downloads page rows add "· Waiting for Wi-Fi" to their detail and the header shows it too; the "Wi-Fi only" checkbox shows only when `isNativeApp()`.
+
+## Comments
+
+**2026-12-15, phone walk:** not testable yet, because the only reachable Server is on local Wi-Fi. Check it against the production Server once it runs P6b. The listener considers it low priority.
