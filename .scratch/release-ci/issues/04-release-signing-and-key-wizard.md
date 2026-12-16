@@ -6,11 +6,17 @@ An interactive wizard script that walks the maintainer through the one-way steps
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] With a throwaway test keystore passed in, a production-synced release assemble produces a signed APK (verified with `apksigner verify`)
-- [ ] A release assemble with any signing value missing fails, naming what is missing
-- [ ] A release assemble of a development sync still fails at P6b's guard
-- [ ] The wizard creates a keystore, blocks on the backup confirmation, and sets the four secrets; it refuses an existing keystore or existing secrets without confirmation (walked with a throwaway path and `gh` stubbed or dry-run; the real run is the human's, in ticket 07)
-- [ ] Keystore files (`*.jks`, `*.keystore`) are git-ignored
-- [ ] `mise run check` is at 0 errors and 0 warnings
+- [x] With a throwaway test keystore passed in, a production-synced release assemble produces a signed APK (verified with `apksigner verify`)
+- [x] A release assemble with any signing value missing fails, naming what is missing
+- [x] A release assemble of a development sync still fails at P6b's guard
+- [x] The wizard creates a keystore, blocks on the backup confirmation, and sets the four secrets; it refuses an existing keystore or existing secrets without confirmation (walked with a throwaway path and `gh` stubbed or dry-run; the real run is the human's, in ticket 07)
+- [x] Keystore files (`*.jks`, `*.keystore`) are git-ignored
+- [x] `mise run check` is at 0 errors and 0 warnings
+
+Gradle properties for the workflow (set as `ORG_GRADLE_PROJECT_<name>`, or `-P<name>=...`): `amaterasuKeystorePath` (the keystore decoded from `ANDROID_KEYSTORE_BASE64` into `$RUNNER_TEMP`), `amaterasuKeystorePassword` (`ANDROID_KEYSTORE_PASSWORD`), `amaterasuKeyAlias` (`ANDROID_KEY_ALIAS`), `amaterasuKeyPassword` (`ANDROID_KEY_PASSWORD`). `checkReleaseSigning` runs on `preReleaseBuild` after P6b's `checkReleaseSync`, and fails naming the missing properties, or a keystore path that isn't a file. Debug builds don't read them.
+
+Wizard: `apps/mobile/scripts/release-key-wizard.sh` (5 stages; run from a terminal, with `gh auth login` done). It makes a PKCS12 keystore, so the key password equals the keystore password and both secrets get the same value. It never overwrites a keystore file: an existing path can only be reused, after confirming and unlocking it. Nothing is written to `.env`.
+
+Verified: a production-synced `assembleRelease` with a throwaway keystore passes `apksigner verify`, and so does one signed from the wizard walk's secrets, decoded the way CI will; leaving out the alias and key password fails naming both; a development sync fails at P6b's guard with signing passed or not; `mise run mobile:apk` still builds the debug APK. Wizard walked with `gh` stubbed: fresh run sets the four secrets (base64 round-trips to the keystore); "n" at the backup gate keeps blocking; declining over existing secrets or an existing keystore stops with nothing set; a wrong password on a reused keystore stops.

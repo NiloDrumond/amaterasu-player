@@ -8,3 +8,7 @@ data/
 docs/superpowers
 
 .superpowers
+
+# Signing keystores: the release key never enters the repository
+*.jks
+*.keystore

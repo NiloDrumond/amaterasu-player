@@ -23,8 +23,21 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    // Release signing. CI decodes the keystore into $RUNNER_TEMP and passes
+    // these as ORG_GRADLE_PROJECT_<name>; checkReleaseSigning below fails a
+    // release build missing any of them. Debug builds sign with the debug key.
+    signingConfigs {
+        release {
+            def keystorePath = findProperty('amaterasuKeystorePath')
+            if (keystorePath) storeFile file(keystorePath)
+            storePassword findProperty('amaterasuKeystorePassword')
+            keyAlias findProperty('amaterasuKeyAlias')
+            keyPassword findProperty('amaterasuKeyPassword')
+        }
+    }
     buildTypes {
         release {
+            signingConfig signingConfigs.release
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
@@ -48,7 +61,24 @@ def checkReleaseSync = tasks.register('checkReleaseSync') {
         }
     }
 }
-tasks.matching { it.name == 'preReleaseBuild' }.configureEach { dependsOn checkReleaseSync }
+// Signing guard, run after the release guard: a release build missing any
+// signing value fails, naming it, so an unsigned APK is never produced.
+def signingProperties = ['amaterasuKeystorePath', 'amaterasuKeystorePassword', 'amaterasuKeyAlias', 'amaterasuKeyPassword']
+def checkReleaseSigning = tasks.register('checkReleaseSigning') {
+    dependsOn checkReleaseSync
+    def values = signingProperties.collectEntries { [(it): findProperty(it)] }
+    doLast {
+        def missing = values.findAll { !it.value }.keySet()
+        if (missing) {
+            throw new GradleException("A release build must be signed, but these signing properties are missing: ${missing.join(', ')}. Pass them as Gradle properties (-P<name>=... or ORG_GRADLE_PROJECT_<name>).")
+        }
+        def keystore = file(values.amaterasuKeystorePath)
+        if (!keystore.isFile()) {
+            throw new GradleException("amaterasuKeystorePath points at ${keystore}, which is not a file.")
+        }
+    }
+}
+tasks.matching { it.name == 'preReleaseBuild' }.configureEach { dependsOn checkReleaseSync, checkReleaseSigning }
 
 repositories {
     flatDir{
