@@ -18,6 +18,7 @@ describe('a release tag', () => {
 			kind: 'release',
 			applicationId: 'dev.amaterasu.player',
 			appName: 'Amaterasu',
+			variant: 'release',
 			versionName: '1.2.3',
 			versionCode: 1002003,
 		});
@@ -63,6 +64,7 @@ describe('a push to main', () => {
 			kind: 'nightly',
 			applicationId: 'dev.amaterasu.player.nightly',
 			appName: 'Amaterasu Nightly',
+			variant: 'release',
 			versionName: '0.3.1-nightly.57+gabc1234',
 			versionCode: 57,
 		});
@@ -84,9 +86,22 @@ describe('a pull request', () => {
 			kind: 'pull-request',
 			applicationId: 'dev.amaterasu.player',
 			appName: 'Amaterasu',
+			variant: 'debug',
 			versionName: '0.2.0-nightly.88+gabc1234',
 			versionCode: 88,
 		});
+	});
+});
+
+describe('the Gradle variant', () => {
+	it.each([
+		['a release tag', 'release', tag('v1.2.3')],
+		['a push to main', 'release', { ...CI, ref: 'refs/heads/main' }],
+		['a pull request', 'debug', { ...CI, ref: 'refs/pull/12/merge' }],
+		['a manual run off main', 'debug', { ...CI, ref: 'refs/heads/feature' }],
+		['a local build', 'debug', {}],
+	] as const)('%s builds %s', (_, variant, inputs: ReleaseInputs) => {
+		expect(releaseIdentity(inputs).variant).toBe(variant);
 	});
 });
 
@@ -96,6 +111,7 @@ describe('a local build', () => {
 			kind: 'local',
 			applicationId: 'dev.amaterasu.player',
 			appName: 'Amaterasu',
+			variant: 'debug',
 			versionName: '1.0',
 			versionCode: 1,
 		});

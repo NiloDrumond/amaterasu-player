@@ -20,15 +20,33 @@ export interface ReleaseInputs {
 	shortHash?: string;
 }
 
+export type GradleVariant = 'debug' | 'release';
+
 export interface ReleaseIdentity {
 	kind: BuildKind;
 	applicationId: string;
 	appName: string;
+	/** The Gradle build type to assemble: signed `release` or `debug`. */
+	variant: GradleVariant;
 	versionName: string;
 	versionCode: number;
 }
 
 const RELEASE_ID = 'dev.amaterasu.player';
+
+/** What each kind installs as, and which Gradle variant builds it. */
+const APPS: Record<BuildKind, Pick<ReleaseIdentity, 'applicationId' | 'appName' | 'variant'>> = {
+	release: { applicationId: RELEASE_ID, appName: 'Amaterasu', variant: 'release' },
+	nightly: {
+		applicationId: `${RELEASE_ID}.nightly`,
+		appName: 'Amaterasu Nightly',
+		variant: 'release',
+	},
+	'pull-request': { applicationId: RELEASE_ID, appName: 'Amaterasu', variant: 'debug' },
+	local: { applicationId: RELEASE_ID, appName: 'Amaterasu', variant: 'debug' },
+};
+
+type Version = Pick<ReleaseIdentity, 'versionName' | 'versionCode'>;
 
 /** Plain `X.Y.Z`: no pre-release or build suffix, no leading zeros. */
 const PLAIN_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
@@ -38,9 +56,9 @@ const PLAIN_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
  * minor or patch of 1000 would collide with the next minor or major, so it is
  * refused, as is anything but a plain `X.Y.Z`.
  */
-function releaseVersion(tag: string): { name: string; code: number } {
-	const name = tag.slice(1);
-	const match = PLAIN_VERSION.exec(name);
+function releaseVersion(tag: string): Version {
+	const versionName = tag.slice(1);
+	const match = PLAIN_VERSION.exec(versionName);
 	if (!tag.startsWith('v') || !match) {
 		throw new Error(
 			`Release tag ${tag} is not a plain vX.Y.Z (no pre-release or build suffix, no leading zeros).`,
@@ -57,11 +75,11 @@ function releaseVersion(tag: string): { name: string; code: number } {
 			);
 		}
 	}
-	return { name, code: major * 1_000_000 + minor * 1_000 + patch };
+	return { versionName, versionCode: major * 1_000_000 + minor * 1_000 + patch };
 }
 
 /** The version a local build keeps: P6b's fixed development version. */
-const LOCAL_VERSION = { versionName: '1.0', versionCode: 1 };
+const LOCAL_VERSION: Version = { versionName: '1.0', versionCode: 1 };
 
 /**
  * Release (`refs/tags/v*`), nightly (`refs/heads/main`), pull request (any
@@ -70,31 +88,12 @@ const LOCAL_VERSION = { versionName: '1.0', versionCode: 1 };
  */
 export function releaseIdentity(inputs: ReleaseInputs): ReleaseIdentity {
 	const { ref } = inputs;
-	if (!ref) {
-		return {
-			kind: 'local',
-			applicationId: RELEASE_ID,
-			appName: 'Amaterasu',
-			...LOCAL_VERSION,
-		};
-	}
-	if (ref.startsWith('refs/tags/')) {
-		const { name, code } = releaseVersion(ref.slice('refs/tags/'.length));
-		return {
-			kind: 'release',
-			applicationId: RELEASE_ID,
-			appName: 'Amaterasu',
-			versionName: name,
-			versionCode: code,
-		};
-	}
-	const nightly = ref === 'refs/heads/main';
-	return {
-		kind: nightly ? 'nightly' : 'pull-request',
-		applicationId: nightly ? `${RELEASE_ID}.nightly` : RELEASE_ID,
-		appName: nightly ? 'Amaterasu Nightly' : 'Amaterasu',
-		...nightlyVersion(inputs),
-	};
+	const [kind, version]: [BuildKind, Version] = !ref
+		? ['local', LOCAL_VERSION]
+		: ref.startsWith('refs/tags/')
+			? ['release', releaseVersion(ref.slice('refs/tags/'.length))]
+			: [ref === 'refs/heads/main' ? 'nightly' : 'pull-request', nightlyVersion(inputs)];
+	return { kind, ...APPS[kind], ...version };
 }
 
 /**
@@ -102,7 +101,7 @@ export function releaseIdentity(inputs: ReleaseInputs): ReleaseIdentity {
  * last release tag, or the Cargo version before the first tag, as the Docker
  * workflow does for the Server.
  */
-function nightlyVersion({ runNumber, lastTag, cargoVersion, shortHash }: ReleaseInputs) {
+function nightlyVersion({ runNumber, lastTag, cargoVersion, shortHash }: ReleaseInputs): Version {
 	if (!runNumber || !Number.isInteger(runNumber) || runNumber < 1) {
 		throw new Error(`A CI build needs a positive workflow run number, got ${runNumber}.`);
 	}

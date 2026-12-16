@@ -1,8 +1,9 @@
 /**
  * Prints this build's release identity as Gradle project properties, in the
- * `ORG_GRADLE_PROJECT_<name>=<value>` form Gradle reads from the environment.
- * Append the output to `$GITHUB_ENV` and every later step's Gradle run picks
- * it up:
+ * `ORG_GRADLE_PROJECT_<name>=<value>` form Gradle reads from the environment,
+ * plus `AMATERASU_GRADLE_VARIANT` (`debug` or `release`), the variant the
+ * workflow assembles. Append the output to `$GITHUB_ENV` and every later
+ * step's Gradle run picks it up:
  *
  *   bun apps/mobile/scripts/release-identity-cli.ts >> "$GITHUB_ENV"
  *
@@ -54,6 +55,7 @@ try {
 	for (const [name, value] of Object.entries(properties)) {
 		console.log(`ORG_GRADLE_PROJECT_${name}=${value}`);
 	}
+	console.log(`AMATERASU_GRADLE_VARIANT=${identity.variant}`);
 } catch (error) {
 	console.error(`Release identity: ${error instanceof Error ? error.message : error}`);
 	process.exit(1);
