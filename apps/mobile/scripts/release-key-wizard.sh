@@ -210,9 +210,27 @@ finish() {
 # file, and it stops before replacing existing secrets unless confirmed.
 # Nothing is written to .env: the backup is the only other copy.
 
+# The signing names live in three places that must agree: these secret names,
+# the env of "Assemble signed release APK" in .github/workflows/android-apk.yml
+# (which maps them onto Gradle properties), and the amaterasuKeystore*/Key*
+# properties in apps/mobile/android/app/build.gradle.
 SECRET_NAMES=(ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD)
 
 die() { warn "$1"; exit 1; }
+
+# set_signing_secret NAME VALUE sets a signing secret, or stops the wizard.
+# Unlike the library's set_secret, a failed `gh secret set` is not a skip:
+# "Setup complete" with a signing secret missing would leave CI unable to
+# sign, so the wizard stops and names what was and wasn't set.
+set_signing_secret() {
+  local name="$1" value="$2" err
+  if ! err=$(printf '%s' "$value" | gh secret set "$name" 2>&1 >/dev/null); then
+    [[ -n "$err" ]] && note "$err"
+    die "gh secret set $name failed on $REPO. Set so far: ${WRITTEN_SECRET[*]:-none}. Fix gh, then re-run the wizard and reuse the keystore at $KEYSTORE_PATH."
+  fi
+  WRITTEN_SECRET+=("$name")
+  printf '  %s✓ set%s GitHub secret %s\n' "$GREEN" "$RESET" "$name"
+}
 
 run_wizard() {
 
@@ -313,10 +331,10 @@ done
 # ── 5 ─────────────────────────────────────────────────────────────────────
 stage "Set the signing secrets on $REPO"
 KEYSTORE_BASE64=$(base64 < "$KEYSTORE_PATH" | tr -d '\n')
-set_secret ANDROID_KEYSTORE_BASE64 "$KEYSTORE_BASE64"
-set_secret ANDROID_KEYSTORE_PASSWORD "$KEYSTORE_PASSWORD"
-set_secret ANDROID_KEY_ALIAS "$KEY_ALIAS"
-set_secret ANDROID_KEY_PASSWORD "$KEYSTORE_PASSWORD"
+set_signing_secret ANDROID_KEYSTORE_BASE64 "$KEYSTORE_BASE64"
+set_signing_secret ANDROID_KEYSTORE_PASSWORD "$KEYSTORE_PASSWORD"
+set_signing_secret ANDROID_KEY_ALIAS "$KEY_ALIAS"
+set_signing_secret ANDROID_KEY_PASSWORD "$KEYSTORE_PASSWORD"
 pause "Press Enter to finish"
 
 finish
