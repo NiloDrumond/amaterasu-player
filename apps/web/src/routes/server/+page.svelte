@@ -34,8 +34,7 @@
 
 	const MESSAGES: Record<Exclude<CheckOutcome['kind'], 'server'>, string> = {
 		'needs-https': 'The app needs an https:// address.',
-		unreachable:
-			"Can't reach that address. Check it and your connection. A Server too old for this app also looks like this.",
+		unreachable: "Can't reach that address. Check it and your connection.",
 		'not-amaterasu': 'That address answered, but it isn’t an Amaterasu Server.',
 	};
 
