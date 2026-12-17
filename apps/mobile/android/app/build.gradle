@@ -1,0 +1,114 @@
+apply plugin: 'com.android.application'
+
+android {
+    namespace = "dev.amaterasu.player"
+    compileSdk = rootProject.ext.compileSdkVersion
+    defaultConfig {
+        // The release identity (apps/mobile/scripts/release-identity.ts) sets
+        // these in CI as Gradle properties; a local build keeps the defaults.
+        applicationId findProperty('amaterasuApplicationId') ?: "dev.amaterasu.player"
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode((findProperty('amaterasuVersionCode') ?: '1') as Integer)
+        versionName findProperty('amaterasuVersionName') ?: "1.0"
+        // The home-screen label comes from the build, so the nightly reads
+        // "Amaterasu Nightly".
+        def appName = findProperty('amaterasuAppName') ?: "Amaterasu"
+        resValue "string", "app_name", appName
+        resValue "string", "title_activity_main", appName
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        aaptOptions {
+             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
+             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
+            ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    // Release signing. CI decodes the keystore into $RUNNER_TEMP and passes
+    // these as ORG_GRADLE_PROJECT_<name>; checkReleaseSigning below fails a
+    // release build missing any of them. Debug builds sign with the debug key.
+    // The signing names live in three places that must agree: these
+    // properties, the env of "Assemble signed release APK" in
+    // .github/workflows/android-apk.yml (which maps the repository secrets
+    // onto them), and SECRET_NAMES in apps/mobile/scripts/release-key-wizard.sh.
+    signingConfigs {
+        release {
+            def keystorePath = findProperty('amaterasuKeystorePath')
+            if (keystorePath) storeFile file(keystorePath)
+            storePassword findProperty('amaterasuKeystorePassword')
+            keyAlias findProperty('amaterasuKeyAlias')
+            keyPassword findProperty('amaterasuKeyPassword')
+        }
+    }
+    buildTypes {
+        release {
+            signingConfig signingConfigs.release
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+        }
+    }
+}
+
+// Release guard. `cap sync` writes the config of the mode it ran in, and the
+// mise tasks default to development, whose config lets the WebView reach a LAN
+// `http://` Server and whose web bundle accepts one. A release build of such a
+// sync would ship both, so it fails here; sync with
+// AMATERASU_MOBILE_MODE=production first. Debug builds are not checked.
+def checkReleaseSync = tasks.register('checkReleaseSync') {
+    def configFile = file('src/main/assets/capacitor.config.json')
+    doLast {
+        if (!configFile.exists()) {
+            throw new GradleException("No synced Capacitor config at ${configFile}: run `cap sync android` with AMATERASU_MOBILE_MODE=production first.")
+        }
+        def config = new groovy.json.JsonSlurper().parse(configFile)
+        if (config.server?.cleartext || config.server?.androidScheme != 'https') {
+            throw new GradleException('This project was synced in development mode (server.cleartext is set, or the scheme is not https), which a release build must not ship. Re-sync with AMATERASU_MOBILE_MODE=production, then build the release again.')
+        }
+    }
+}
+// Signing guard, run after the release guard: a release build missing any
+// signing value fails, naming it, so an unsigned APK is never produced.
+def signingProperties = ['amaterasuKeystorePath', 'amaterasuKeystorePassword', 'amaterasuKeyAlias', 'amaterasuKeyPassword']
+def checkReleaseSigning = tasks.register('checkReleaseSigning') {
+    dependsOn checkReleaseSync
+    def values = signingProperties.collectEntries { [(it): findProperty(it)] }
+    doLast {
+        def missing = values.findAll { !it.value }.keySet()
+        if (missing) {
+            throw new GradleException("A release build must be signed, but these signing properties are missing: ${missing.join(', ')}. Pass them as Gradle properties (-P<name>=... or ORG_GRADLE_PROJECT_<name>).")
+        }
+        def keystore = file(values.amaterasuKeystorePath)
+        if (!keystore.isFile()) {
+            throw new GradleException("amaterasuKeystorePath points at ${keystore}, which is not a file.")
+        }
+    }
+}
+tasks.matching { it.name == 'preReleaseBuild' }.configureEach { dependsOn checkReleaseSync, checkReleaseSigning }
+
+repositories {
+    flatDir{
+        dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
+    }
+}
+
+dependencies {
+    implementation fileTree(include: ['*.jar'], dir: 'libs')
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation project(':capacitor-android')
+    testImplementation "junit:junit:$junitVersion"
+    androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
+    androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+    implementation project(':capacitor-cordova-android-plugins')
+}
+
+apply from: 'capacitor.build.gradle'
+
+try {
+    def servicesJSON = file('google-services.json')
+    if (servicesJSON.text) {
+        apply plugin: 'com.google.gms.google-services'
+    }
+} catch(Exception e) {
+    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+}

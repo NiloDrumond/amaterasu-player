@@ -5,12 +5,12 @@
 
 	let {
 		playlistId,
-		playlistTrackId,
+		trackId,
 		onRemoved,
-	}: { playlistId: string; playlistTrackId: string; onRemoved?: () => void } = $props();
+	}: { playlistId: string; trackId: string; onRemoved?: () => void } = $props();
 
 	async function removeTrack() {
-		const { error } = await removeTrackFromPlaylist(fetch, playlistId, playlistTrackId);
+		const { error } = await removeTrackFromPlaylist(fetch, playlistId, trackId);
 		if (error) {
 			toast.error(error);
 		} else {

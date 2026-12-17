@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT ar.name AS \"artist_name?\", al.title AS \"album_title?\"\n            FROM tracks t\n            LEFT JOIN artists ar ON ar.id = t.artist_id\n            LEFT JOIN albums al ON al.id = t.album_id\n            WHERE t.id = $1\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "artist_name?",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "album_title?",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "828d6ca16f3566e32c7d2e87325e617cd6203ea0efd706b574167558f4661a70"
+}

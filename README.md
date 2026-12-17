@@ -105,12 +105,15 @@ Configuration is done through environment variables on the `amaterasu` service.
 | `MUSICBRAINZ_ENABLED` | Enable MusicBrainz metadata enrichment | `false` |
 | `MUSICBRAINZ_USER_AGENT` | Required by MusicBrainz API policy when enabled | — |
 | `TRUST_PROXY_HEADERS` | Trust `X-Forwarded-*` headers (for reverse proxies) | `true` |
+| `FFMPEG_BINARY` | Path or name of the `ffmpeg` binary used for transcoding, for when it isn't on `PATH` | `ffmpeg` |
+| `TRANSCODE_CONCURRENCY` | Maximum simultaneous ffmpeg transcodes | half the CPU count, floored at `1`; `2` if the CPU count can't be determined |
+| `TRANSCODE_CACHE_MAX_GB` | Size cap for the transcoded-audio cache in `/data`; `0` evicts the cache down to nothing | `10` |
 
 ### Volumes
 
 | Container path | Purpose |
 |----------------|---------|
-| `/data` | Covers, search index, logs — persisted across restarts |
+| `/data` | Covers, search index, logs, transcoded-audio cache — persisted across restarts |
 | `/music` | Your music library — mount it read-only (`:ro`) |
 
 ### Ports
@@ -133,6 +136,8 @@ The user agent string is required by [MusicBrainz API policy](https://musicbrain
 **Running behind an HTTPS reverse proxy (Caddy, Traefik, nginx, …) is the recommended setup.** The app trusts `X-Forwarded-*` headers by default (`TRUST_PROXY_HEADERS=true`), so just forward them; the proxy should set `X-Forwarded-Proto`.
 
 The session cookie's `Secure` flag follows the request scheme automatically: it's set over **HTTPS** (hardened) and omitted over plain **HTTP**, so logging in works on a LAN/localhost over HTTP too. For anything beyond your local network, use HTTPS — a `Secure` cookie over a real domain is what you want.
+
+The installable and offline features (service worker, install prompt) need a secure context: HTTPS or `localhost`. Over plain HTTP on a LAN address the worker never registers, with no error, and the app simply keeps working as a normal web app.
 
 ## Monitoring (optional)
 
@@ -158,11 +163,12 @@ MP3, FLAC, WAV, OGG, OGA, Opus, M4A, M4B, AAC, WMA, AIFF, AIF, ALAC
 
 ## Architecture
 
-The container runs three processes behind an internal nginx reverse proxy:
+The container runs two processes:
 
-- **nginx** (port 3000, exposed as 4534) — routes `/api/*` and `/health` to the Rust server, everything else to SvelteKit
+- **nginx** (port 3000, exposed as 4534) — serves the static SPA bundle from disk (unmatched paths fall back to `index.html` for client-side routing) and proxies `/api/*`, `/health` and `/admin/logs` to the Rust server
 - **Rust server** (internal port 8080) — API, audio streaming, library scanning, Grafana proxy
-- **SvelteKit + Bun** (internal port 3001) — server-side rendered frontend
+
+The frontend is a SvelteKit app built to static files; Bun is only a build-stage tool and is not present at runtime.
 
 ## Database
 

@@ -13,7 +13,7 @@
 <DropdownMenu.Root>
 	<DropdownMenu.Trigger>
 		{#snippet child({ props })}
-			<Button {...props} variant="ghost" size="icon" class="relative size-8 p-0">
+			<Button {...props} variant="ghost" size="icon" class="relative size-10 p-0 md:size-8">
 				<span class="sr-only">Open menu</span>
 				<Icons.More />
 			</Button>

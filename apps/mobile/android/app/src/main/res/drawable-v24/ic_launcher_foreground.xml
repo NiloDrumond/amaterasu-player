@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    The Amaterasu mark (apps/web/src/lib/assets/favicon.svg, 24x24) drawn into
+    the 108dp adaptive-icon canvas, scaled to fit the 66dp safe zone.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="2.25"
+        android:scaleY="2.25"
+        android:translateX="27"
+        android:translateY="27">
+        <path
+            android:pathData="M21.5,16 L18,18 L14.5,16 L14.5,12 L18,10 L21.5,12 Z"
+            android:strokeColor="#E01B24"
+            android:strokeWidth="1"
+            android:strokeLineJoin="round" />
+        <path
+            android:pathData="M9.5,21.5 L6,23.5 L2.5,21.5 L2.5,17.5 L6,15.5 L9.5,17.5 Z"
+            android:strokeColor="#E01B24"
+            android:strokeWidth="1"
+            android:strokeLineJoin="round" />
+        <path
+            android:pathData="M21.5,12 L21.5,0.5 L9.5,6 L9.5,17.5"
+            android:strokeColor="#E01B24"
+            android:strokeWidth="1"
+            android:strokeLineJoin="round" />
+    </group>
+</vector>

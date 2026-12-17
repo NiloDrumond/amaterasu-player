@@ -1,0 +1,284 @@
+name: Android APK
+
+# The build kind comes from the release identity
+# (apps/mobile/scripts/release-identity.ts):
+# - pull requests (and manual runs off `main`) build a debug APK and upload it
+#   as a workflow artifact. They read no secrets.
+# - pushes to `main` build a signed release APK with the nightly identity and
+#   publish it to the rolling `nightly` pre-release.
+# - `v*.*.*` tags build a signed release APK and attach it to that tag's
+#   GitHub Release, next to the Docker image the same tag publishes.
+# The triggers match .github/workflows/docker-publish.yml, plus pull requests.
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*.*.*"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Pull requests cancel superseded runs; `main` runs are never cancelled once
+# started, so a publish is never cut off halfway. GitHub keeps only one pending
+# run per group, though: a third quick push to `main` replaces the queued
+# second one, so that commit gets no nightly. Accepted: the next nightly
+# carries it, and nightlies still land in push order.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  apk:
+    name: Build APK
+    runs-on: ubuntu-latest
+    outputs:
+      kind: ${{ steps.identity.outputs.kind }}
+      artifact: ${{ steps.identity.outputs.artifact }}
+      version-name: ${{ steps.identity.outputs.version-name }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          # Tags are needed to find the last release on branch builds.
+          fetch-depth: 0
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Cache Bun downloads
+        uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/web/bun.lock', 'apps/mobile/bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      # compileSdk/targetSdk 36 (apps/mobile/android/variables.gradle); the
+      # build tools are AGP 8.13's default.
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools platforms;android-36 build-tools;35.0.0
+
+      # Basic caching: the open-source provider, keyed on the Gradle files'
+      # hashes. Pull requests only read the cache; `main` writes it.
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
+
+      - name: Install dependencies
+        run: |
+          (cd apps/web && bun install --frozen-lockfile)
+          (cd apps/mobile && bun install --frozen-lockfile)
+
+      # Writes the ORG_GRADLE_PROJECT_amaterasu* properties every later Gradle
+      # run reads (the application id, app name, version name and code) and
+      # AMATERASU_GRADLE_VARIANT, the variant to assemble. A bad release tag
+      # fails here with the identity's message (pipefail, so `tee` can't hide
+      # the exit code).
+      - name: Resolve release identity
+        run: |
+          set -o pipefail
+          bun apps/mobile/scripts/release-identity-cli.ts | tee -a "$GITHUB_ENV"
+
+      # The identity's values the publish jobs need, as job outputs.
+      - name: Record build outputs
+        id: identity
+        run: |
+          {
+            echo "kind=$ORG_GRADLE_PROJECT_amaterasuBuildKind"
+            echo "version-name=$ORG_GRADLE_PROJECT_amaterasuVersionName"
+            echo "artifact=amaterasu-${ORG_GRADLE_PROJECT_amaterasuVersionName}-${AMATERASU_GRADLE_VARIANT}"
+          } >> "$GITHUB_OUTPUT"
+
+      # Every CI build ships the production bundle and sync, pull requests
+      # included: CI never talks to a LAN Server, and this checks the bundle
+      # that ships. A failing bundle fails the job here.
+      - name: Build web bundle and sync
+        env:
+          AMATERASU_MOBILE_MODE: production
+        run: |
+          (cd apps/web && bun run build --mode production)
+          (cd apps/mobile && bunx cap sync android)
+
+      - name: Assemble debug APK
+        if: env.AMATERASU_GRADLE_VARIANT == 'debug'
+        working-directory: apps/mobile/android
+        run: ./gradlew --no-daemon assembleDebug
+
+      # The only step that reads secrets, and only for signed kinds. The
+      # keystore is decoded under $RUNNER_TEMP, never the workspace. A missing
+      # secret fails here, and Gradle's signing guard (after P6b's release
+      # guard) backs that up, so nothing unsigned reaches the publish job.
+      # The signing names live in three places that must agree: these secret
+      # and property names, signingConfigs in apps/mobile/android/app/build.gradle,
+      # and SECRET_NAMES in apps/mobile/scripts/release-key-wizard.sh.
+      - name: Assemble signed release APK
+        if: env.AMATERASU_GRADLE_VARIANT == 'release'
+        working-directory: apps/mobile/android
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ORG_GRADLE_PROJECT_amaterasuKeystorePassword: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ORG_GRADLE_PROJECT_amaterasuKeyAlias: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ORG_GRADLE_PROJECT_amaterasuKeyPassword: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          missing=()
+          [ -n "$ANDROID_KEYSTORE_BASE64" ] || missing+=(ANDROID_KEYSTORE_BASE64)
+          [ -n "$ORG_GRADLE_PROJECT_amaterasuKeystorePassword" ] || missing+=(ANDROID_KEYSTORE_PASSWORD)
+          [ -n "$ORG_GRADLE_PROJECT_amaterasuKeyAlias" ] || missing+=(ANDROID_KEY_ALIAS)
+          [ -n "$ORG_GRADLE_PROJECT_amaterasuKeyPassword" ] || missing+=(ANDROID_KEY_PASSWORD)
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::A signed build needs these repository secrets, which are missing: ${missing[*]}. Run apps/mobile/scripts/release-key-wizard.sh."
+            exit 1
+          fi
+          keystore="$RUNNER_TEMP/amaterasu-release.jks"
+          trap 'rm -f "$keystore"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          ORG_GRADLE_PROJECT_amaterasuKeystorePath="$keystore" ./gradlew --no-daemon assembleRelease
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.identity.outputs.artifact }}
+          path: apps/mobile/android/app/build/outputs/apk/${{ env.AMATERASU_GRADLE_VARIANT }}/*.apk
+          if-no-files-found: error
+
+  # Moves the rolling `nightly` pre-release to the built commit and replaces
+  # its single APK. The only job that can write to the repository. `nightly`
+  # never matches `v*.*.*`, so the tag triggers neither the Docker workflow
+  # nor a release build (and tags pushed with GITHUB_TOKEN trigger nothing).
+  publish-nightly:
+    name: Publish nightly
+    needs: apk
+    if: needs.apk.outputs.kind == 'nightly'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: nightly
+      ASSET: amaterasu-nightly.apk
+      VERSION_NAME: ${{ needs.apk.outputs.version-name }}
+    steps:
+      # Only for apps/mobile/scripts/take-one-apk.sh, the check both publish
+      # jobs share.
+      - name: Checkout scripts
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: apps/mobile/scripts
+          persist-credentials: false
+
+      - name: Download APK
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.apk.outputs.artifact }}
+          path: apk
+
+      - name: Publish to the nightly pre-release
+        run: |
+          # A failing `gh release view` in the asset loop's pipe fails the job.
+          set -o pipefail
+          apps/mobile/scripts/take-one-apk.sh apk "$ASSET"
+
+          notes="Built from $GITHUB_SHA by run $GITHUB_RUN_NUMBER. Installs next to the release app as \"Amaterasu Nightly\"."
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            # Force-move the existing tag to this commit. A 422 means the tag
+            # is gone (the release outlived it), so create it instead.
+            if ! err=$(gh api --method PATCH "repos/$GH_REPO/git/refs/tags/$TAG" \
+              -f sha="$GITHUB_SHA" -F force=true 2>&1 > /dev/null); then
+              if [[ "$err" != *"HTTP 422"* ]]; then
+                echo "$err" >&2
+                exit 1
+              fi
+              echo "No $TAG tag to move ($err); creating it."
+              gh api --method POST "repos/$GH_REPO/git/refs" \
+                -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" > /dev/null
+            fi
+            gh release edit "$TAG" --prerelease --latest=false \
+              --title "Nightly $VERSION_NAME" --notes "$notes"
+          else
+            # A leftover tag without a release would make `create` reuse its
+            # old commit, so drop it first.
+            gh api --method DELETE "repos/$GH_REPO/git/refs/tags/$TAG" > /dev/null 2>&1 || true
+            gh release create "$TAG" --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "Nightly $VERSION_NAME" --notes "$notes"
+          fi
+
+          gh release upload "$TAG" "$ASSET" --clobber
+          # Exactly one asset: drop anything else left on the release.
+          gh release view "$TAG" --json assets --jq '.assets[].name' |
+            while IFS= read -r name; do
+              if [ "$name" != "$ASSET" ]; then
+                gh release delete-asset "$TAG" "$name" --yes
+              fi
+            done
+
+  # Attaches `amaterasu-<version>.apk` to the GitHub Release for the tag,
+  # creating the release if nothing else has yet. The Docker workflow creates
+  # no release, but the maintainer may make one by hand, before or during this
+  # run: an existing release keeps its title and notes, and losing the race to
+  # create it is fine. Re-running replaces the asset rather than adding one.
+  publish-release:
+    name: Publish release
+    needs: apk
+    if: needs.apk.outputs.kind == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+      VERSION_NAME: ${{ needs.apk.outputs.version-name }}
+    steps:
+      # Only for apps/mobile/scripts/take-one-apk.sh, the check both publish
+      # jobs share.
+      - name: Checkout scripts
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: apps/mobile/scripts
+          persist-credentials: false
+
+      - name: Download APK
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.apk.outputs.artifact }}
+          path: apk
+
+      - name: Attach to the tag's release
+        run: |
+          if [ "$TAG" != "v$VERSION_NAME" ]; then
+            echo "::error::Tag $TAG doesn't match the release version $VERSION_NAME."
+            exit 1
+          fi
+          asset="amaterasu-$VERSION_NAME.apk"
+          apps/mobile/scripts/take-one-apk.sh apk "$asset"
+
+          if ! gh release view "$TAG" > /dev/null 2>&1; then
+            # --verify-tag: never let `create` make a tag off the default branch.
+            if ! gh release create "$TAG" --verify-tag \
+              --title "Amaterasu $VERSION_NAME" --notes "Amaterasu $VERSION_NAME."; then
+              # Someone else created it since `view`; use theirs.
+              if ! gh release view "$TAG" > /dev/null 2>&1; then
+                echo "::error::Could not create the release for $TAG."
+                exit 1
+              fi
+            fi
+          fi
+
+          # --clobber replaces an asset of the same name, so a re-run doesn't
+          # add a second copy.
+          gh release upload "$TAG" "$asset" --clobber

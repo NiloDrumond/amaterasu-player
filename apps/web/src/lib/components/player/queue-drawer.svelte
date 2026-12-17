@@ -1,4 +1,6 @@
 <script lang="ts">
+	import CoverImage from '$lib/components/offline/cover-image.svelte';
+	import { albumCover } from '$lib/offline/resolve-cover-url';
 	import { getPlayer } from '$lib/player/player.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { draggable, droppable, type DragDropState } from '@thisux/sveltednd';
@@ -36,10 +38,12 @@
 
 {#if player.queueOpen}
 	<aside
-		class="fixed top-0 right-0 bottom-20 z-40 flex w-96 flex-col border-l bg-background"
+		class="fixed top-0 right-0 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-[70] flex w-full flex-col bg-background md:w-96 md:border-l"
 		transition:fly={{ x: 400, duration: 200 }}
 	>
-		<header class="flex h-12 shrink-0 items-center justify-between border-b px-4">
+		<header
+			class="flex h-12 shrink-0 items-center justify-between border-b px-4 pt-[env(safe-area-inset-top)]"
+		>
 			<span class="font-medium">Queue</span>
 			<Button
 				size="icon"
@@ -60,7 +64,7 @@
 				{#each player.queue as item, i (item.track.id + '-' + i)}
 					{@const track = item.track}
 					<div
-						use:draggable={{ container: i.toString(), dragData: item }}
+						use:draggable={{ container: i.toString(), dragData: item, handle: '.drag-handle' }}
 						use:droppable={{ container: i.toString(), callbacks: { onDrop } }}
 						class={[
 							'flex cursor-pointer items-center gap-2 px-2 py-2 hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
@@ -71,12 +75,13 @@
 						onclick={(e) => onRowClick(e, i)}
 						onkeydown={(e) => onRowKeydown(e, i)}
 					>
-						<Icons.Grip class="size-4 shrink-0 text-muted-foreground" />
-						{#if track.album?.coverUrl}
-							<img src={track.album.coverUrl} alt="" class="size-10 shrink-0 rounded" />
-						{:else}
-							<div class="size-10 shrink-0 rounded bg-muted"></div>
-						{/if}
+						<div
+							class="drag-handle flex size-10 shrink-0 cursor-grab touch-none items-center justify-center text-muted-foreground active:cursor-grabbing md:size-6"
+							aria-hidden="true"
+						>
+							<Icons.Grip class="size-4" />
+						</div>
+						<CoverImage source={albumCover(track.album)} class="size-10 shrink-0 rounded" />
 						<div class="flex min-w-0 flex-1 flex-col">
 							<span class="truncate text-sm font-medium">{track.title}</span>
 							<span class="truncate text-xs text-muted-foreground">{track.artist?.name ?? ''}</span>
@@ -84,6 +89,7 @@
 						<Button
 							size="icon"
 							variant="ghost"
+							class="size-10 shrink-0 md:size-8"
 							onclick={() => player.removeAt(i)}
 							aria-label="Remove"
 						>

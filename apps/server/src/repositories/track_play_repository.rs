@@ -2,32 +2,74 @@ use chrono::{DateTime, Utc};
 use sqlx::PgExecutor;
 use uuid::Uuid;
 
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 
 pub struct TrackPlayRepository;
 
+/// A play to record. Named fields, since three of them are optional ids that
+/// would be easy to swap by position.
+pub struct NewTrackPlay {
+    pub user_id: Uuid,
+    pub track_id: Uuid,
+    pub context_album_id: Option<Uuid>,
+    pub context_playlist_id: Option<Uuid>,
+    pub client_play_id: Option<Uuid>,
+    pub played_at: Option<DateTime<Utc>>,
+}
+
 impl TrackPlayRepository {
-    pub async fn record(
-        executor: impl PgExecutor<'_>,
-        user_id: Uuid,
-        track_id: Uuid,
-        context_album_id: Option<Uuid>,
-        context_playlist_id: Option<Uuid>,
-    ) -> AppResult<Uuid> {
+    /// Records a play. A `client_play_id` the user has already sent is
+    /// accepted and ignored, so a replayed scrobble counts once. A context
+    /// album or playlist that no longer exists is recorded as no context.
+    /// `played_at` defaults to now. A track that no longer exists is
+    /// `NotFound`.
+    pub async fn record(executor: impl PgExecutor<'_>, play: NewTrackPlay) -> AppResult<()> {
+        let NewTrackPlay {
+            user_id,
+            track_id,
+            context_album_id,
+            context_playlist_id,
+            client_play_id,
+            played_at,
+        } = play;
         let row = sqlx::query!(
             r#"
-            INSERT INTO track_plays (user_id, track_id, context_album_id, context_playlist_id)
-            VALUES ($1, $2, $3, $4)
-            RETURNING id
+            WITH track AS (
+                SELECT id FROM tracks WHERE id = $2
+            ),
+            inserted AS (
+                INSERT INTO track_plays (
+                    user_id, track_id, context_album_id, context_playlist_id,
+                    client_play_id, played_at
+                )
+                SELECT
+                    $1,
+                    track.id,
+                    (SELECT id FROM albums WHERE id = $3),
+                    (SELECT id FROM playlists WHERE id = $4),
+                    $5,
+                    COALESCE($6, now())
+                FROM track
+                ON CONFLICT (user_id, client_play_id)
+                    WHERE client_play_id IS NOT NULL
+                    DO NOTHING
+                RETURNING id
+            )
+            SELECT EXISTS (SELECT 1 FROM track) AS "track_exists!"
             "#,
             user_id,
             track_id,
             context_album_id,
             context_playlist_id,
+            client_play_id,
+            played_at,
         )
         .fetch_one(executor)
         .await?;
-        Ok(row.id)
+        if !row.track_exists {
+            return Err(AppError::NotFound);
+        }
+        Ok(())
     }
 
     pub async fn play_counts_for_tracks(

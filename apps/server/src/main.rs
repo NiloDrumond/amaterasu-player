@@ -22,6 +22,8 @@ mod services;
 mod state;
 mod streaming;
 mod tasks;
+mod transcoding;
+mod version;
 
 use config::Config;
 use state::AppState;
@@ -76,6 +78,13 @@ async fn main() -> anyhow::Result<()> {
         );
     }
 
+    if config.media_token_ttl != auth::media_token::MEDIA_TOKEN_TTL {
+        tracing::warn!(
+            seconds = config.media_token_ttl.num_seconds(),
+            "MEDIA_TOKEN_TTL_SECS shortens media tokens (dev build only)"
+        );
+    }
+
     let db_pool = db::create_pool(&config.database_url, config.database_max_connections).await?;
     tracing::info!("Database connected");
 
@@ -84,8 +93,23 @@ async fn main() -> anyhow::Result<()> {
 
     bootstrap_admin(&db_pool, &config).await?;
 
+    let server_identity = repositories::ServerIdentityRepository::get(&db_pool).await?;
+    tracing::info!(
+        instance_id = %server_identity.instance_id,
+        version = version::SERVER_VERSION,
+        "Server identity loaded"
+    );
+
     let covers_dir = std::path::PathBuf::from(&config.data_dir).join("covers");
     std::fs::create_dir_all(&covers_dir)?;
+
+    let transcodes_dir = std::path::PathBuf::from(&config.data_dir).join("transcodes");
+    std::fs::create_dir_all(&transcodes_dir)?;
+
+    let transcoder = std::sync::Arc::new(build_transcoder(
+        transcodes_dir,
+        config.transcode_concurrency,
+    ));
 
     let search_dir = std::path::PathBuf::from(&config.data_dir).join("search-index");
     let search_index = std::sync::Arc::new(search::SearchIndex::open(&search_dir)?);
@@ -181,24 +205,34 @@ async fn main() -> anyhow::Result<()> {
         client_log,
         mb_service,
         mb_lookup_sender,
+        transcoder.clone(),
         config.trust_proxy_headers,
+        server_identity,
+        config.media_token_ttl,
     );
 
     let tasks_state = app_state.clone();
-    tokio::spawn(async {
-        initialize_background_tasks(tasks_state).await;
+    let transcode_cache_max_bytes = config.transcode_cache_max_bytes;
+    tokio::spawn(async move {
+        initialize_background_tasks(tasks_state, transcode_cache_max_bytes).await;
     });
 
     // NOTE: tower_governor's `period` is the interval to replenish ONE token,
     // NOT a per-second rate. (`per_second(30)` means "1 token every 30s", which
     // throttled normal browsing to a crawl.) Express the intended rates as the
     // replenish period instead.
-    let auth_governor = GovernorConfigBuilder::default()
-        .key_extractor(SmartIpKeyExtractor)
-        .period(Duration::from_millis(500)) // ~2 req/s
-        .burst_size(5)
-        .finish()
-        .unwrap();
+    let sign_in_limits = || {
+        GovernorConfigBuilder::default()
+            .key_extractor(SmartIpKeyExtractor)
+            .period(Duration::from_millis(500)) // ~2 req/s
+            .burst_size(5)
+            .finish()
+            .unwrap()
+    };
+    let auth_governor = sign_in_limits();
+    // `GET /api/server` answers anyone too, so it gets sign-in's limits, but in
+    // its own bucket: probing a Server must not spend the sign-in budget.
+    let server_info_governor = sign_in_limits();
     let protected_governor = GovernorConfigBuilder::default()
         .key_extractor(SmartIpKeyExtractor)
         .period(Duration::from_nanos(1_000_000_000 / 30)) // ~30 req/s
@@ -216,6 +250,7 @@ async fn main() -> anyhow::Result<()> {
     let auth_limiter = auth_governor.limiter().clone();
     let protected_limiter = protected_governor.limiter().clone();
     let client_log_limiter = client_log_governor.limiter().clone();
+    let server_info_limiter = server_info_governor.limiter().clone();
     let interval = Duration::from_secs(60);
     tokio::spawn(async move {
         loop {
@@ -223,6 +258,7 @@ async fn main() -> anyhow::Result<()> {
             auth_limiter.retain_recent();
             protected_limiter.retain_recent();
             client_log_limiter.retain_recent();
+            server_info_limiter.retain_recent();
         }
     });
 
@@ -231,6 +267,7 @@ async fn main() -> anyhow::Result<()> {
         auth_governor,
         protected_governor,
         client_log_governor,
+        server_info_governor,
         config.cors_allowed_origins.as_deref(),
     );
 
@@ -253,6 +290,14 @@ async fn main() -> anyhow::Result<()> {
     .map_err(|e| anyhow::anyhow!("Server error: {}", e))?;
 
     Ok(())
+}
+
+fn build_transcoder(root: std::path::PathBuf, concurrency: usize) -> transcoding::TranscodeService {
+    transcoding::TranscodeService::new(
+        root,
+        std::sync::Arc::new(transcoding::FfmpegEncoder::new()),
+        concurrency,
+    )
 }
 
 async fn bootstrap_admin(pool: &sqlx::PgPool, config: &Config) -> anyhow::Result<()> {

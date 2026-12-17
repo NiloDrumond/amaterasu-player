@@ -9,12 +9,14 @@ use crate::routes::cover_routes::covers_routes;
 use crate::routes::home_routes::home_routes;
 use crate::routes::playlist_routes::playlist_routes;
 use crate::routes::search_routes::search_routes;
+use crate::routes::server_routes::server_routes;
 use crate::routes::tag_category_routes::tag_category_routes;
 use crate::routes::tag_routes::tag_routes;
 use crate::routes::track_routes::tracks_routes;
+use crate::routes::transcode_routes::transcode_routes;
 use crate::state::AppState;
 use axum::extract::{DefaultBodyLimit, State};
-use axum::http::{HeaderValue, Method, StatusCode};
+use axum::http::StatusCode;
 use axum::middleware;
 use axum::{
     routing::{any, get},
@@ -25,7 +27,6 @@ use governor::middleware::NoOpMiddleware;
 use tower_governor::governor::GovernorConfig;
 use tower_governor::key_extractor::SmartIpKeyExtractor;
 use tower_governor::GovernorLayer;
-use tower_http::cors::CorsLayer;
 
 mod admin_routes;
 mod album_collection_routes;
@@ -33,19 +34,23 @@ mod album_routes;
 mod artist_routes;
 mod auth_routes;
 mod client_log_routes;
+mod cors;
 mod cover_routes;
 mod home_routes;
 mod playlist_routes;
 mod search_routes;
+mod server_routes;
 mod tag_category_routes;
 mod tag_routes;
 mod track_routes;
+mod transcode_routes;
 
 pub fn create_api_router(
     state: AppState,
     auth_governor: GovernorConfig<SmartIpKeyExtractor, NoOpMiddleware<QuantaInstant>>,
     protected_governor: GovernorConfig<SmartIpKeyExtractor, NoOpMiddleware<QuantaInstant>>,
     client_log_governor: GovernorConfig<SmartIpKeyExtractor, NoOpMiddleware<QuantaInstant>>,
+    server_info_governor: GovernorConfig<SmartIpKeyExtractor, NoOpMiddleware<QuantaInstant>>,
     cors_origins: Option<&str>,
 ) -> Router {
     let admin_subtree = Router::new()
@@ -57,6 +62,7 @@ pub fn create_api_router(
         .merge(album_collection_routes())
         .merge(artists_routes())
         .merge(tracks_routes())
+        .merge(transcode_routes())
         .merge(covers_routes())
         .merge(home_routes())
         .merge(playlist_routes())
@@ -68,16 +74,21 @@ pub fn create_api_router(
         .layer(middleware::from_fn(auth_guard))
         .layer(GovernorLayer::new(protected_governor));
 
-    let rate_limited_routes = Router::new()
+    let sign_in_routes = Router::new()
         .merge(auth_routes::public_routes())
         .layer(GovernorLayer::new(auth_governor));
+
+    let server_info_route = Router::new()
+        .merge(server_routes())
+        .layer(GovernorLayer::new(server_info_governor));
 
     let client_log_route = Router::new()
         .merge(client_log_routes())
         .layer(GovernorLayer::new(client_log_governor));
 
     let public_routes = Router::new()
-        .merge(rate_limited_routes)
+        .merge(sign_in_routes)
+        .merge(server_info_route)
         .merge(client_log_route);
 
     let api_routes = Router::new()
@@ -99,32 +110,11 @@ pub fn create_api_router(
             session_extractor,
         ));
 
-    let cors = match cors_origins {
-        Some(origins) => {
-            let allowed: Vec<HeaderValue> = origins
-                .split(',')
-                .filter_map(|o| o.trim().parse().ok())
-                .collect();
-            CorsLayer::new()
-                .allow_origin(allowed)
-                .allow_methods([
-                    Method::GET,
-                    Method::POST,
-                    Method::PUT,
-                    Method::PATCH,
-                    Method::DELETE,
-                ])
-                .allow_headers([axum::http::header::CONTENT_TYPE])
-                .allow_credentials(true)
-        }
-        None => CorsLayer::new(),
-    };
-
     Router::new()
         .route("/health", get(health_check))
         .nest("/api", api_routes)
         .merge(grafana_proxy_routes)
-        .layer(cors)
+        .layer(cors::cors_layer(cors_origins))
         .layer(DefaultBodyLimit::max(16 * 1024 * 1024))
         .with_state(state)
 }

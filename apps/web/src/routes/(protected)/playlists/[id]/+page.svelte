@@ -9,6 +9,8 @@
 	import { shuffle } from '$lib/utils/shuffle';
 	import { toast } from 'svelte-sonner';
 	import { draggable, droppable, type DragDropState } from '@thisux/sveltednd';
+	import { createAttachmentKey, fromAction } from 'svelte/attachments';
+	import { playlistTrackColumns } from '$lib/components/playlists/playlist-track-columns';
 	import type { PlaylistTrackResponse } from '$lib/bindings/response/playlist/playlist-track-response';
 	import { asTrackResponse } from '$lib/utils/playlist-track';
 	import type { FilterNode } from '$lib/bindings/filter/filter-node';
@@ -17,14 +19,17 @@
 	import TrackRowContextMenu from '$lib/components/tracks/track-row-context-menu.svelte';
 	import { tracksColumns } from '$lib/components/tracks/columns.js';
 	import DataTable from '$lib/components/ui/data-table/data-table.svelte';
-	import AudioVisualizer from '$lib/components/player/audio-visualizer.svelte';
-	import AlbumCell from '$lib/components/tracks/album-cell.svelte';
+	import TrackMobileRow from '$lib/components/tracks/track-mobile-row.svelte';
 	import FilterBar from '$lib/components/filters/filter-bar.svelte';
 	import SearchInput from '$lib/components/filters/search-input.svelte';
 	import { getTextSearch, setTextSearch } from '$lib/utils/filter-url';
 	import { Icons } from '$lib/components/ui/icons';
+	import DetailHero from '$lib/components/detail-hero.svelte';
+	import DownloadPlaylistButton from '$lib/components/offline/download-playlist-button.svelte';
+	import { usePageItem } from '$lib/state/page-heading.svelte';
 
 	let { data } = $props();
+	usePageItem(() => data.playlist.name);
 	const player = getPlayer();
 
 	const isDynamic = $derived(data.playlist.playlistType === 'dynamic');
@@ -45,6 +50,12 @@
 		invalidatePlaylistsCache();
 		await invalidateAll();
 	}
+
+	// Stable attachment keys. Creating these inside `rowProps` would mint a new
+	// symbol on every render, tearing down and re-registering the drag and drop
+	// handlers each time.
+	const dragKey = createAttachmentKey();
+	const dropKey = createAttachmentKey();
 
 	// Local override for optimistic drag reorder; null means "use server data"
 	let localTracks = $state<PlaylistTrackResponse[] | null>(null);
@@ -89,8 +100,11 @@
 	);
 	const duration = $derived(formatMilliseconds(totalDurationMs));
 
-	async function handleDrop(state: DragDropState<PlaylistTrackResponse>) {
-		const { draggedItem, targetContainer, dropPosition } = state;
+	async function handleDrop(state: DragDropState<unknown>) {
+		const { targetContainer, dropPosition } = state;
+		// Narrowed, not inferred: `fromAction` erases the action's generic, and
+		// the payload is whatever this screen's own draggable set as `dragData`.
+		const draggedItem = state.draggedItem as PlaylistTrackResponse | null;
 		if (!draggedItem || targetContainer == null) return;
 
 		const draggedPlaylistTrackId = draggedItem.playlistTrackId;
@@ -132,33 +146,25 @@
 	}
 </script>
 
-<div class="flex flex-col gap-6 p-6">
-	<!-- Hero -->
-	<div class="flex flex-row items-end gap-6">
-		<div
-			class="flex size-48 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground"
-		>
+<div class="flex flex-col gap-6 p-4 md:p-6">
+	<DetailHero
+		eyebrow={isDynamic ? 'Dynamic Playlist' : 'Playlist'}
+		title={data.playlist.name}
+		meta={[`${trackCount} tracks`, duration].filter(Boolean).join(' · ')}
+	>
+		{#snippet art()}
 			{#if isDynamic}
 				<Icons.Sparkle class="size-16 opacity-30" />
 			{:else}
 				<Icons.Playlist class="size-16 opacity-30" />
 			{/if}
-		</div>
-		<div class="flex min-w-0 flex-col gap-1">
-			<p class="text-xs font-medium tracking-widest text-muted-foreground uppercase">
-				{isDynamic ? 'Dynamic Playlist' : 'Playlist'}
-			</p>
-			<h1 class="flex items-center gap-2 truncate text-3xl">
-				{#if isDynamic}
-					<Icons.Sparkle class="size-6 shrink-0" />
-				{/if}
-				<span class="truncate">{data.playlist.name}</span>
-			</h1>
-			<p class="text-sm text-muted-foreground">
-				{[`${trackCount} tracks`, duration].filter(Boolean).join(' · ')}
-			</p>
-		</div>
-	</div>
+		{/snippet}
+		{#snippet titleIcon()}
+			{#if isDynamic}
+				<Icons.Sparkle class="size-6 shrink-0" />
+			{/if}
+		{/snippet}
+	</DetailHero>
 
 	{#if isDynamic}
 		<div class="flex flex-col gap-2">
@@ -197,6 +203,11 @@
 			<Icons.Pin class="size-4" />
 			Pin to home
 		</Button>
+		<DownloadPlaylistButton
+			playlistId={data.playlist.id}
+			name={data.playlist.name}
+			tracks={tracks.map(asTrackResponse)}
+		/>
 	</div>
 
 	<!-- Tracks table -->
@@ -215,104 +226,49 @@
 			{#snippet rowContextMenu({ row, trigger })}
 				<TrackRowContextMenu track={row} {trigger} />
 			{/snippet}
+			{#snippet mobileRow({ row })}
+				<TrackMobileRow track={row} />
+			{/snippet}
 		</DataTable>
 	{:else}
-		<div class="overflow-hidden rounded-md border">
-			<!-- Table header -->
-			<div
-				class="grid h-10 grid-cols-[40px_1fr_220px_180px_60px_50px] items-center gap-x-4 border-b bg-background px-2 text-xs font-medium text-foreground"
-			>
-				<span></span>
-				<span>TITLE</span>
-				<span>ALBUM</span>
-				<span>ARTIST</span>
-				<span>TIME</span>
-				<span></span>
-			</div>
-
-			{#each tracks as track (track.playlistTrackId)}
-				{@const isPlaying = player.currentTrack?.id === track.id}
+		<DataTable
+			storageKey="playlist:manual-tracks"
+			data={tracks}
+			columns={playlistTrackColumns(data.playlist.id, () => invalidateAll())}
+			onRowClick={(_row, index) =>
+				player.playQueue(tracks.map(asTrackResponse), index, { playlistId: data.playlist.id })}
+			isRowPlaying={(row) => row.id === player.currentTrack?.id}
+			rowProps={(row) => ({
+				[dragKey]: fromAction(draggable, () => ({
+					container: row.playlistTrackId,
+					dragData: row,
+					handle: '.drag-handle',
+				})),
+				[dropKey]: fromAction(droppable, () => ({
+					container: row.playlistTrackId,
+					callbacks: { onDrop: handleDrop },
+				})),
+			})}
+		>
+			{#snippet rowContextMenu({ row, trigger })}
 				<PlaylistTrackRowContextMenu
 					playlistId={data.playlist.id}
-					playlistTrackId={track.playlistTrackId}
+					trackId={row.id}
 					onRemoved={() => invalidateAll()}
-				>
-					{#snippet trigger({ props })}
-						<div
-							{...props}
-							data-state={isPlaying ? 'playing' : undefined}
-							class="group grid grid-cols-[40px_1fr_220px_180px_60px_50px] items-center gap-x-4 border-b px-2 py-1 transition-colors last:border-b-0 hover:bg-muted/50 data-[state=playing]:bg-accent/40"
-							use:draggable={{
-								container: track.playlistTrackId,
-								dragData: track,
-								handle: '.drag-handle',
-							}}
-							use:droppable={{
-								container: track.playlistTrackId,
-								callbacks: { onDrop: handleDrop },
-							}}
-						>
-							<!-- Drag handle -->
-							<div
-								class="drag-handle flex cursor-grab items-center justify-center text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 active:cursor-grabbing"
-							>
-								<Icons.Grip class="size-4" />
-							</div>
-
-							<!-- Title -->
-							<button
-								class="flex min-w-0 items-center gap-2 text-left text-sm font-semibold data-[playing=true]:text-primary"
-								data-playing={isPlaying}
-								onclick={() => {
-									const i = tracks.findIndex((t) => t.playlistTrackId === track.playlistTrackId);
-									player.playQueue(tracks.map(asTrackResponse), i, {
-										playlistId: data.playlist.id,
-									});
-								}}
-							>
-								{#if isPlaying}
-									<AudioVisualizer />
-								{/if}
-								<span class="truncate">{track.title}</span>
-							</button>
-
-							<!-- Album -->
-							<span class="min-w-0 truncate text-sm text-muted-foreground">
-								{#if track.album}
-									<AlbumCell album={track.album} />
-								{/if}
-							</span>
-
-							<!-- Artist -->
-							<span class="min-w-0 truncate text-sm text-muted-foreground">
-								{#if track.artist}
-									<a
-										href={`/artists/${track.artist.id}`}
-										class="transition-colors hover:text-foreground"
-										onclick={(e) => e.stopPropagation()}
-									>
-										{track.artist.name}
-									</a>
-								{/if}
-							</span>
-
-							<!-- Duration -->
-							<span class="text-sm text-muted-foreground">
-								{formatMilliseconds(track.durationMs)}
-							</span>
-
-							<!-- Actions -->
-							<div class="flex justify-end">
-								<PlaylistTrackActions
-									playlistId={data.playlist.id}
-									playlistTrackId={track.playlistTrackId}
-									onRemoved={() => invalidateAll()}
-								/>
-							</div>
-						</div>
+					{trigger}
+				/>
+			{/snippet}
+			{#snippet mobileRow({ row })}
+				<TrackMobileRow track={asTrackResponse(row)}>
+					{#snippet actions()}
+						<PlaylistTrackActions
+							playlistId={data.playlist.id}
+							trackId={row.id}
+							onRemoved={() => invalidateAll()}
+						/>
 					{/snippet}
-				</PlaylistTrackRowContextMenu>
-			{/each}
-		</div>
+				</TrackMobileRow>
+			{/snippet}
+		</DataTable>
 	{/if}
 </div>

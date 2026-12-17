@@ -1,9 +1,12 @@
 import { browser } from '$app/environment';
+import { getApiBase, isCrossOriginMode } from '$lib/config';
+import { heldSessionCredential } from './session-credential';
 
 // Buffered client-side log/error reporter. Errors and manual log calls are
 // queued and flushed in batches to `/api/client-logs`, which forwards them to
 // Loki as the `service=amaterasu-web` stream. The user identity is stamped
-// server-side from the session cookie, so nothing identifying is sent here.
+// server-side from the session (the cookie, or the bearer header in
+// cross-origin mode), so nothing identifying is sent in the batch.
 
 export type LogLevel = 'error' | 'warn' | 'info';
 
@@ -73,14 +76,7 @@ function flush() {
 	queue = [];
 	sending = true;
 
-	// Raw `fetch` (not the `api()` wrapper) so a failure here can't be reported
-	// back through the logger. `keepalive` lets it survive a navigation.
-	fetch(ENDPOINT, {
-		method: 'POST',
-		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify({ entries: batch }),
-		keepalive: true,
-	})
+	post(serialize(batch))
 		.catch(() => {
 			// Drop on failure; never re-enqueue.
 		})
@@ -90,16 +86,62 @@ function flush() {
 		});
 }
 
+/**
+ * Raw `fetch` (not the `api()` wrapper) so a failure here can't be reported
+ * back through the logger. `keepalive` lets it survive a navigation. In
+ * cross-origin mode it goes to the Server's address with the bearer header,
+ * as `api()` does; the Server accepts a batch without one too.
+ */
+async function post(body: string): Promise<void> {
+	const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+	const credential = isCrossOriginMode() ? await heldSessionCredential() : null;
+	if (credential) headers.Authorization = `Bearer ${credential}`;
+	await fetch(`${getApiBase()}${ENDPOINT}`, {
+		method: 'POST',
+		headers,
+		body,
+		keepalive: true,
+	});
+}
+
+/**
+ * The flush on hide or unload. Same origin it uses `sendBeacon`, which the
+ * browser delivers after the page is gone and which carries the cookie. In
+ * cross-origin mode a beacon would reach the Server anonymous, since it cannot
+ * carry a header and a cross-site cookie is never sent, so it posts with
+ * `keepalive` and the bearer instead. It skips the `sending` guard: an
+ * in-flight flush holds other entries, and this is the last chance for these.
+ */
 function flushBeacon() {
 	if (!browser || queue.length === 0) return;
 	const batch = queue;
 	queue = [];
+	if (isCrossOriginMode()) {
+		post(serialize(batch)).catch(() => {
+			// Drop on failure; never re-enqueue.
+		});
+		return;
+	}
 	try {
-		const blob = new Blob([JSON.stringify({ entries: batch })], { type: 'application/json' });
+		const blob = new Blob([serialize(batch)], { type: 'application/json' });
 		navigator.sendBeacon(ENDPOINT, blob);
 	} catch {
 		// sendBeacon can throw on oversized payloads; drop quietly.
 	}
+}
+
+/**
+ * Replaces every media token in `text`. A media URL is a working key to the
+ * library for hours, so one that ends up in an error or its context must not
+ * reach the Server's logs. Applied to the serialized batch, so it covers the
+ * page URL, messages, stacks and context alike.
+ */
+export function scrubMediaTokens(text: string): string {
+	return text.replace(/([?&]token=)[^&\s"'#\\]+/g, '$1REDACTED');
+}
+
+function serialize(batch: QueuedEntry[]): string {
+	return scrubMediaTokens(JSON.stringify({ entries: batch }));
 }
 
 function truncate(s: string): string {

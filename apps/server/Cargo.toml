@@ -1,6 +1,6 @@
 [package]
 name = "amaterasu-server"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 
 [dependencies]
@@ -16,6 +16,7 @@ tower_governor = { version = "0.8", features = ["axum", "tracing"] }
 
 # Auth
 argon2 = "0.5"
+hmac = "0.13"
 ipnet = { version = "2", features = ["serde"] }
 rand = "0.10"
 
@@ -83,3 +84,4 @@ base64 = "0.22.1"
 
 [dev-dependencies]
 wiremock = "0.6"
+tempfile = "3"

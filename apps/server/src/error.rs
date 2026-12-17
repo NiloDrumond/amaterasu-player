@@ -56,19 +56,22 @@ impl IntoResponse for AppError {
                     tracing::error!("Auth error: {:?}", e);
                     (StatusCode::INTERNAL_SERVER_ERROR, "Internal server error")
                 }
-                AuthError::MissingSessionCookie
+                AuthError::MissingSession
                 | AuthError::SessionNotFound(_)
                 | AuthError::ExpiredSession
+                | AuthError::InvalidMediaToken
                 | AuthError::UserNotFoundForSession(_) => {
                     (StatusCode::UNAUTHORIZED, "Unauthorized")
                 }
                 AuthError::Forbidden => (StatusCode::FORBIDDEN, "Admin access required"),
             },
+            AppError::NotFound | AppError::Database(sqlx::Error::RowNotFound) => {
+                (StatusCode::NOT_FOUND, "Resource not found")
+            }
             AppError::Database(e) => {
                 tracing::error!("Database error: {:?}", e);
                 (StatusCode::INTERNAL_SERVER_ERROR, "Database error")
             }
-            AppError::NotFound => (StatusCode::NOT_FOUND, "Resource not found"),
             AppError::BadRequest(msg) => (StatusCode::BAD_REQUEST, msg.as_str()),
             AppError::Conflict(msg) => (StatusCode::CONFLICT, msg.as_str()),
             AppError::AlbumNotEmpty => (StatusCode::CONFLICT, "Album still has tracks"),
@@ -92,3 +95,29 @@ impl IntoResponse for AppError {
 }
 
 pub type AppResult<T> = Result<T, AppError>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn row_not_found_responds_404() {
+        let response = AppError::Database(sqlx::Error::RowNotFound).into_response();
+
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn other_database_errors_respond_500() {
+        let response = AppError::Database(sqlx::Error::PoolTimedOut).into_response();
+
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    }
+
+    #[test]
+    fn a_request_with_no_session_credential_responds_401() {
+        let response = AppError::Auth(AuthError::MissingSession).into_response();
+
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+}

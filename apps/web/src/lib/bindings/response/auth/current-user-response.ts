@@ -2,6 +2,10 @@
 import type { UserPreferences } from '../user/user-preferences';
 
 export type CurrentUserResponse = {
+	/**
+	 * What identifies the account on the client, such as on an Outbox entry.
+	 */
+	id: string;
 	name: string;
 	email: string;
 	role: string;

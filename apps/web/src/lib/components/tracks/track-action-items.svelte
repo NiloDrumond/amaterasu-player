@@ -3,6 +3,7 @@
 	import type { TrackResponse } from '$lib/bindings/response/track/track-response';
 	import { getPlayer } from '$lib/player/player.svelte';
 	import { page } from '$app/state';
+	import { getDownloads } from '$lib/state/downloads.svelte';
 
 	let {
 		track,
@@ -16,6 +17,8 @@
 
 	const player = getPlayer();
 	const isAdmin = $derived(page.data.user?.role === 'admin');
+	const downloads = getDownloads();
+	const downloadStatus = $derived(downloads.statusOf(track.id));
 </script>
 
 <DropdownMenu.Group>
@@ -30,6 +33,12 @@
 	{/if}
 	<DropdownMenu.Item onclick={onAddToPlaylist}>Add to Playlist</DropdownMenu.Item>
 	<DropdownMenu.Item onclick={onEditTags}>Edit Tags</DropdownMenu.Item>
+	{#if downloadStatus === 'done'}
+		<DropdownMenu.Item onclick={() => downloads.remove(track.id)}>Remove Download</DropdownMenu.Item
+		>
+	{:else if downloads.canDownload(track.id)}
+		<DropdownMenu.Item onclick={() => downloads.enqueueTrack(track)}>Download</DropdownMenu.Item>
+	{/if}
 	{#if isAdmin}
 		<DropdownMenu.Separator />
 		<DropdownMenu.Item

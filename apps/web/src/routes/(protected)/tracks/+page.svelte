@@ -2,6 +2,7 @@
 	import { tracksColumns } from '$lib/components/tracks/columns.js';
 	import DataTable from '$lib/components/ui/data-table/data-table.svelte';
 	import TrackRowContextMenu from '$lib/components/tracks/track-row-context-menu.svelte';
+	import TrackMobileRow from '$lib/components/tracks/track-mobile-row.svelte';
 	import FilterBar from '$lib/components/filters/filter-bar.svelte';
 	import SearchInput from '$lib/components/filters/search-input.svelte';
 	import SaveAsDynamicPlaylist from '$lib/components/filters/save-as-dynamic-playlist.svelte';
@@ -42,7 +43,6 @@
 	});
 
 	function onChangePage(newPage: number) {
-		if (!data.tracks) return;
 		const url = new URL(page.url);
 		url.searchParams.set('offset', (data.tracks.limit * (newPage - 1)).toString());
 		goto(url);
@@ -60,57 +60,55 @@
 	}
 </script>
 
-{#if data.error}
-	<h1>Error</h1>
-	<p>{data.error.message}</p>
-{:else}
-	<div class="flex flex-col gap-3 p-4">
-		<h1 class="tracking-widest uppercase">Tracks</h1>
-		<FilterBar entity="tracks" {filter} onChange={onFilterChange}>
-			{#snippet leading()}
-				<SearchInput
-					value={getTextSearch(filter)}
-					onChange={(q) => onFilterChange(setTextSearch(filter, q))}
-					placeholder="Search tracks…"
-				/>
-			{/snippet}
-			{#snippet trailing()}
-				<ShuffleButton
-					active={extractSortFromUrl(page.url).sort === 'random'}
-					onShuffle={() => {
-						goto(applyRandomSortToUrl(new URL(page.url), generateSeed()), {
-							keepFocus: true,
-							noScroll: true,
-						});
-					}}
-				/>
-				<SaveAsDynamicPlaylist {filter} />
-			{/snippet}
-		</FilterBar>
-		<DataTable
-			storageKey="tracks"
-			data={data.tracks.data}
-			columns={tracksColumns.filter((col) => col.id !== 'trackNo')}
-			pagination={{
-				page: data.page,
-				totalPages: Math.ceil(Number(data.tracks.total) / data.tracks.limit),
-				onChangePage: onChangePage,
-			}}
-			serverSort={{
-				...extractSortFromUrl(page.url),
-				onSortChange: (sort: string | null, dir: SortDir) => {
-					goto(applySortToUrl(new URL(page.url), sort, dir), {
+<div class="flex flex-col gap-3 p-4">
+	<h1 class="hidden tracking-widest uppercase md:block">Tracks</h1>
+	<FilterBar entity="tracks" {filter} onChange={onFilterChange}>
+		{#snippet leading()}
+			<SearchInput
+				value={getTextSearch(filter)}
+				onChange={(q) => onFilterChange(setTextSearch(filter, q))}
+				placeholder="Search tracks…"
+			/>
+		{/snippet}
+		{#snippet trailing()}
+			<ShuffleButton
+				active={extractSortFromUrl(page.url).sort === 'random'}
+				onShuffle={() => {
+					goto(applyRandomSortToUrl(new URL(page.url), generateSeed()), {
 						keepFocus: true,
 						noScroll: true,
 					});
-				},
-			}}
-			onRowClick={(_row, index) => player.playQueue(data.tracks.data, index)}
-			isRowPlaying={(row) => row.id === player.currentTrack?.id}
-		>
-			{#snippet rowContextMenu({ row, trigger })}
-				<TrackRowContextMenu track={row} {trigger} />
-			{/snippet}
-		</DataTable>
-	</div>
-{/if}
+				}}
+			/>
+			<SaveAsDynamicPlaylist {filter} />
+		{/snippet}
+	</FilterBar>
+	<DataTable
+		storageKey="tracks"
+		data={data.tracks.data}
+		columns={tracksColumns.filter((col) => col.id !== 'trackNo')}
+		pagination={{
+			page: data.page,
+			totalPages: Math.ceil(Number(data.tracks.total) / data.tracks.limit),
+			onChangePage: onChangePage,
+		}}
+		serverSort={{
+			...extractSortFromUrl(page.url),
+			onSortChange: (sort: string | null, dir: SortDir) => {
+				goto(applySortToUrl(new URL(page.url), sort, dir), {
+					keepFocus: true,
+					noScroll: true,
+				});
+			},
+		}}
+		onRowClick={(_row, index) => player.playQueue(data.tracks.data, index)}
+		isRowPlaying={(row) => row.id === player.currentTrack?.id}
+	>
+		{#snippet rowContextMenu({ row, trigger })}
+			<TrackRowContextMenu track={row} {trigger} />
+		{/snippet}
+		{#snippet mobileRow({ row })}
+			<TrackMobileRow track={row} />
+		{/snippet}
+	</DataTable>
+</div>

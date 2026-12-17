@@ -1,9 +1,20 @@
 import type { TrackResponse } from '$lib/bindings/response/track/track-response';
+import { isCrossOriginMode } from '$lib/config';
+import { mediaTokens } from '$lib/services/media-token';
 import { scrobbleTrack } from '$lib/services/track-service';
+import { getOfflineStorage } from '$lib/offline/offline-storage';
+import {
+	remoteStreamUrl,
+	resolveStreamUrl,
+	type ResolvedUrl,
+} from '$lib/offline/resolve-stream-url';
+import type { Play } from '$lib/state/outbox';
 import { shuffle } from '$lib/utils/shuffle';
-import { getContext, setContext } from 'svelte';
+import { getContext, onDestroy, setContext } from 'svelte';
 
 export type RepeatMode = 'off' | 'all' | 'one';
+
+export type PlaybackFailure = 'ignored' | 'retried' | 'skipped' | 'stopped';
 
 const PLAYER_KEY = Symbol.for('amaterasu-player');
 
@@ -36,6 +47,29 @@ const VISUALIZER_BIN_START = 1;
 const VISUALIZER_BIN_END = 20;
 const VISUALIZER_DECAY = 0.85;
 
+export type StreamUrlResolver = (track: TrackResponse) => Promise<ResolvedUrl>;
+
+/** Records a play. The protected shell passes the Outbox's, so a play with no server waits. */
+export type Scrobbler = (play: Play) => Promise<void> | void;
+
+/** Mints a new media token, whatever the one held looks like. Null when none can be had. */
+export type MediaTokenRefresher = () => Promise<string | null>;
+
+/** Sends the play once and forgets it, for a player built outside the shell. */
+const sendScrobble: Scrobbler = async ({ trackId, contextAlbumId, contextPlaylistId }) => {
+	await scrobbleTrack(fetch, trackId, { contextAlbumId, contextPlaylistId });
+};
+
+/**
+ * Reaches for the offline stores inside the call, never at construction:
+ * `PlayerState` is built under node by the unit tests, where there is no
+ * IndexedDB, OPFS or object URL. A rejection streams, as any resolver's does.
+ */
+function resolveFromOfflineStorage(track: TrackResponse): Promise<ResolvedUrl> {
+	const { store, blobs } = getOfflineStorage();
+	return resolveStreamUrl(track, store, blobs);
+}
+
 function toItems(tracks: TrackResponse[], origin: PlaybackContext): QueueItem[] {
 	return tracks.map((track) => ({ track, origin }));
 }
@@ -61,17 +95,94 @@ export class PlayerState {
 	private analyser: AnalyserNode | null = null;
 	private freqBuffer: Uint8Array<ArrayBuffer> | null = null;
 	private rafId: number | null = null;
+	private resolve: StreamUrlResolver;
+	private scrobble: Scrobbler;
+	/** The track `streamUrl` was resolved for, or is resolving for. */
+	private urlTrackId: string | null = null;
+	/** Bumped per track change, so a late resolution can tell it is stale. */
+	private resolution = 0;
+	/** The object URL in `streamUrl`, when it is one this player must revoke. */
+	private ownedUrl: string | null = null;
+	/** Tracks failed since one last played; bounds skipping round a repeating queue. */
+	private failuresInARow = 0;
+	private refreshMediaToken: MediaTokenRefresher;
+	/** Whether the current track has had its one retry with a fresh media token. */
+	private retriedWithFreshToken = false;
+	/** Where to seek once the element has loaded a retried URL. */
+	private resumePosition: number | null = null;
 
 	currentItem = $derived<QueueItem | null>(this.queue[this.index] ?? null);
 	currentTrack = $derived<TrackResponse | null>(this.currentItem?.track ?? null);
 	currentOrigin = $derived<PlaybackContext>(this.currentItem?.origin ?? {});
-	streamUrl = $derived<string | null>(
-		this.currentTrack ? `/api/tracks/${this.currentTrack.id}/stream` : null,
-	);
+	/**
+	 * Resolved, not derived: local bytes when the track is downloaded, the
+	 * server's stream otherwise. Null while the current track is resolving.
+	 */
+	streamUrl = $state<string | null>(null);
 	hasNext = $derived(
 		this.index < this.queue.length - 1 || (this.repeatMode === 'all' && this.queue.length > 0),
 	);
 	hasPrev = $derived(this.index > 0);
+
+	constructor(
+		resolve: StreamUrlResolver = resolveFromOfflineStorage,
+		scrobble: Scrobbler = sendScrobble,
+		refreshMediaToken: MediaTokenRefresher = () => mediaTokens.renew(),
+	) {
+		this.resolve = resolve;
+		this.scrobble = scrobble;
+		this.refreshMediaToken = refreshMediaToken;
+	}
+
+	/**
+	 * Runs after anything that can change the current track. Assigning `src`
+	 * restarts the element, so the URL is assigned once per track change, after
+	 * resolution, and never swapped later.
+	 */
+	private async resolveCurrentUrl() {
+		const track = this.currentTrack;
+		const trackId = track?.id ?? null;
+		// Keyed on the track, not the URL: a local resolution mints a new object
+		// URL every time, so comparing URLs would reassign the same bytes.
+		if (trackId === this.urlTrackId) return;
+		this.urlTrackId = trackId;
+		this.retriedWithFreshToken = false;
+		this.resumePosition = null;
+		await this.loadUrl(track);
+	}
+
+	/** Resolves `track` into `streamUrl`, replacing whatever URL is there. */
+	private async loadUrl(track: TrackResponse | null) {
+		const resolution = ++this.resolution;
+		this.releaseUrl();
+		if (!track) return;
+		const resolved = await this.resolve(track).catch(
+			(): ResolvedUrl => ({ url: remoteStreamUrl(track.id), isLocal: false }),
+		);
+		if (resolution !== this.resolution) {
+			// The track changed while this one resolved; a newer resolution owns
+			// `streamUrl`. Drop this URL, and free it if it was ours to free.
+			if (resolved.isLocal) URL.revokeObjectURL(resolved.url);
+			return;
+		}
+		this.streamUrl = resolved.url;
+		if (resolved.isLocal) this.ownedUrl = resolved.url;
+	}
+
+	/** Frees the object URL this player holds. Called when its component unmounts. */
+	destroy() {
+		// Bumping the resolution also drops, and revokes, one still in flight.
+		this.resolution++;
+		this.urlTrackId = null;
+		this.releaseUrl();
+	}
+
+	/** Clears `streamUrl`, revoking it only if this player created it. */
+	private releaseUrl() {
+		if (this.ownedUrl) URL.revokeObjectURL(this.ownedUrl);
+		this.ownedUrl = null;
+		this.streamUrl = null;
+	}
 
 	playQueue(tracks: TrackResponse[], startIndex: number, origin: PlaybackContext = {}) {
 		if (tracks.length === 0) return;
@@ -92,6 +203,7 @@ export class PlayerState {
 		this.isPlaying = true;
 		this.stopAfterCurrent = false;
 		this.resetScrobble();
+		void this.resolveCurrentUrl();
 	}
 
 	toggle() {
@@ -113,6 +225,7 @@ export class PlayerState {
 		} else {
 			this.isPlaying = false;
 		}
+		void this.resolveCurrentUrl();
 	}
 
 	prev() {
@@ -122,6 +235,7 @@ export class PlayerState {
 			this.isPlaying = true;
 			this.resetScrobble();
 		}
+		void this.resolveCurrentUrl();
 	}
 
 	onEnded() {
@@ -138,6 +252,89 @@ export class PlayerState {
 			return;
 		}
 		this.next();
+	}
+
+	onPlaybackStarted() {
+		this.failuresInARow = 0;
+		// The URL plays, so its token was good: a later expiry on this track,
+		// say after it started on a stale token, earns a retry of its own.
+		this.retriedWithFreshToken = false;
+	}
+
+	/**
+	 * The element gave up on the current track, as an undownloaded one does
+	 * offline. Moves on, so a mixed queue reaches its next playable track, and
+	 * stops once there is nothing left to try. Repeat one skips too: it would
+	 * only fail the same way again.
+	 *
+	 * A media token can run out while the track sits paused too, so that one
+	 * is retried whether playing or not; any other failure while paused is
+	 * left for the next play.
+	 *
+	 * Whether the track was playing is read on entry: a failing element pauses
+	 * itself right after its error event, and the bar mirrors that pause into
+	 * `isPlaying` while the fresh token is minted. That pause is the failure,
+	 * not the listener's, so a retried track goes on playing.
+	 */
+	async onPlaybackError(): Promise<PlaybackFailure> {
+		const wasPlaying = this.isPlaying;
+		if (this.mayBeExpiredToken()) {
+			const retry = await this.retryWithFreshToken();
+			if (retry === 'retried') this.isPlaying = wasPlaying;
+			if (retry !== 'no-token') return retry;
+		}
+		if (!wasPlaying) return 'ignored';
+		this.failuresInARow += 1;
+		if (this.stopAfterCurrent || !this.hasNext || this.failuresInARow >= this.queue.length) {
+			this.stopAfterCurrent = false;
+			this.isPlaying = false;
+			this.failuresInARow = 0;
+			return 'stopped';
+		}
+		this.next();
+		return 'skipped';
+	}
+
+	/**
+	 * An element error cannot show the status, so in cross-origin mode any
+	 * failure of a remote URL may be its media token running out. Local bytes
+	 * and the web deployment carry no token.
+	 */
+	private mayBeExpiredToken(): boolean {
+		return (
+			isCrossOriginMode() &&
+			!this.retriedWithFreshToken &&
+			this.streamUrl !== null &&
+			this.ownedUrl === null
+		);
+	}
+
+	/**
+	 * Resolves the current track again with a fresh token, to resume where it
+	 * failed, playing or paused as it was. Reloads nothing when no fresh token
+	 * can be had, as with the Server unreachable.
+	 */
+	private async retryWithFreshToken(): Promise<'retried' | 'ignored' | 'no-token'> {
+		this.retriedWithFreshToken = true;
+		const position = this.currentTime;
+		const resolution = this.resolution;
+		const token = await this.refreshMediaToken();
+		// The listener moved on while the token was minted.
+		if (resolution !== this.resolution) return 'ignored';
+		if (token === null) return 'no-token';
+		this.resumePosition = position;
+		await this.loadUrl(this.currentTrack);
+		return 'retried';
+	}
+
+	/**
+	 * The position a retried URL should resume at, once its metadata has
+	 * loaded. Answers it once.
+	 */
+	takeResumePosition(): number | null {
+		const position = this.resumePosition;
+		this.resumePosition = null;
+		return position;
 	}
 
 	toggleShuffle() {
@@ -160,6 +357,7 @@ export class PlayerState {
 			}
 			this.originalQueue = null;
 		}
+		void this.resolveCurrentUrl();
 	}
 
 	cycleRepeatMode() {
@@ -187,6 +385,7 @@ export class PlayerState {
 		this.currentTime = 0;
 		this.stopAfterCurrent = false;
 		this.resetScrobble();
+		void this.resolveCurrentUrl();
 	}
 
 	toggleStopAfterCurrent() {
@@ -215,18 +414,31 @@ export class PlayerState {
 
 	toggleQueue() {
 		this.queueOpen = !this.queueOpen;
+		// The queue and the full-screen view are mutually exclusive surfaces. On a
+		// phone the queue is only reachable from the full-screen player, so
+		// without this it opened on top of it — leaving the player bar hidden
+		// behind both and the transport unreachable.
+		if (this.queueOpen) this.focusedOpen = false;
 	}
 
 	openFocused() {
 		this.focusedOpen = true;
+		// The mirror of toggleQueue's guard above. The drawer renders at a higher
+		// z-index than the full-screen view, so reopening the view underneath an
+		// open queue left a panel covering it and a dead strip along the bottom
+		// where the player bar was hidden behind both.
+		this.queueOpen = false;
 	}
 
 	closeFocused() {
 		this.focusedOpen = false;
 	}
 
+	// Delegates rather than flipping the flag, so the keyboard shortcut that
+	// calls this inherits the mutual exclusion instead of bypassing it.
 	toggleFocused() {
-		this.focusedOpen = !this.focusedOpen;
+		if (this.focusedOpen) this.closeFocused();
+		else this.openFocused();
 	}
 
 	jumpTo(i: number) {
@@ -235,6 +447,7 @@ export class PlayerState {
 		this.currentTime = 0;
 		this.isPlaying = true;
 		this.resetScrobble();
+		void this.resolveCurrentUrl();
 	}
 
 	removeAt(i: number) {
@@ -253,6 +466,7 @@ export class PlayerState {
 			this.currentTime = 0;
 			this.resetScrobble();
 		}
+		void this.resolveCurrentUrl();
 	}
 
 	reorder(from: number, to: number) {
@@ -267,6 +481,7 @@ export class PlayerState {
 			const found = next.findIndex((it) => it.track.id === currentId);
 			if (found !== -1) this.index = found;
 		}
+		void this.resolveCurrentUrl();
 	}
 
 	playNext(tracks: TrackResponse[], origin: PlaybackContext = {}) {
@@ -274,11 +489,13 @@ export class PlayerState {
 		const insertAt = this.index + 1;
 		const items = toItems(tracks, origin);
 		this.queue = [...this.queue.slice(0, insertAt), ...items, ...this.queue.slice(insertAt)];
+		void this.resolveCurrentUrl();
 	}
 
 	playLater(tracks: TrackResponse[], origin: PlaybackContext = {}) {
 		if (tracks.length === 0) return;
 		this.queue = [...this.queue, ...toItems(tracks, origin)];
+		void this.resolveCurrentUrl();
 	}
 
 	/**
@@ -297,7 +514,8 @@ export class PlayerState {
 		if (!halfway && !longEnough) return;
 
 		this.scrobbledTrackKey = playKey;
-		void scrobbleTrack(fetch, item.track.id, {
+		void this.scrobble({
+			trackId: item.track.id,
 			contextAlbumId: item.origin.albumId ?? null,
 			contextPlaylistId: item.origin.playlistId ?? null,
 		});
@@ -370,8 +588,10 @@ export class PlayerState {
 	}
 }
 
-export function setPlayer(): PlayerState {
-	return setContext(PLAYER_KEY, new PlayerState());
+export function setPlayer(scrobble?: Scrobbler): PlayerState {
+	const player = new PlayerState(undefined, scrobble);
+	onDestroy(() => player.destroy());
+	return setContext(PLAYER_KEY, player);
 }
 
 export function getPlayer(): PlayerState {

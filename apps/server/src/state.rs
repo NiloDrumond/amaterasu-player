@@ -4,10 +4,12 @@ use std::sync::Arc;
 use axum::extract::FromRef;
 use sqlx::PgPool;
 
+use crate::db::entities::ServerIdentity;
 use crate::musicbrainz::{LookupSender, MetadataSuggestionService};
 use crate::scanner::LibraryScanner;
 use crate::search::SearchIndex;
 use crate::services::RecommendationCache;
+use crate::transcoding::TranscodeService;
 
 #[derive(Clone, FromRef)]
 pub struct AppState {
@@ -23,7 +25,11 @@ pub struct AppState {
     pub mb_service: Option<MetadataSuggestionService>,
     pub mb_lookup_sender: Option<LookupSender>,
     pub recommendation_cache: Arc<RecommendationCache>,
+    pub transcoder: Arc<TranscodeService>,
     pub trust_proxy_headers: bool,
+    /// Loaded once at startup; the row never changes while the Server runs.
+    pub server_identity: Arc<ServerIdentity>,
+    pub media_token_ttl: chrono::Duration,
 }
 
 impl FromRef<AppState> for () {
@@ -41,7 +47,10 @@ impl AppState {
         client_log: Option<crate::handlers::client_log_handlers::LokiIngest>,
         mb_service: Option<MetadataSuggestionService>,
         mb_lookup_sender: Option<LookupSender>,
+        transcoder: Arc<TranscodeService>,
         trust_proxy_headers: bool,
+        server_identity: ServerIdentity,
+        media_token_ttl: chrono::Duration,
     ) -> Self {
         Self {
             db,
@@ -53,7 +62,10 @@ impl AppState {
             mb_service,
             mb_lookup_sender,
             recommendation_cache: Arc::new(RecommendationCache::new()),
+            transcoder,
             trust_proxy_headers,
+            server_identity: Arc::new(server_identity),
+            media_token_ttl,
         }
     }
 }

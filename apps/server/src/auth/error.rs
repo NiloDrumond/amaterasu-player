@@ -14,11 +14,15 @@ pub enum AuthError {
     #[error("Password doesn't match")]
     PasswordDoesntMatch,
 
-    #[error("Missing session cookie on protected route")]
-    MissingSessionCookie,
+    #[error("Missing session credential on protected route")]
+    MissingSession,
 
-    #[error("Session not found for cookie: {0}")]
+    #[error("Session not found: {0}")]
     SessionNotFound(String),
+
+    /// Carries nothing of the token, so it never reaches a log line.
+    #[error("Media token is malformed, expired or matches no live session")]
+    InvalidMediaToken,
 
     #[error("Session is no longer valid")]
     ExpiredSession,

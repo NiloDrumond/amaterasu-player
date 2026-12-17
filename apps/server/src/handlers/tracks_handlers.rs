@@ -7,7 +7,7 @@ use crate::{
         response::{PaginatedResponse, TrackResponse},
     },
     error::{AppError, AppResult},
-    repositories::{TrackFavoriteRepository, TrackPlayRepository, TrackSortKey},
+    repositories::{NewTrackPlay, TrackFavoriteRepository, TrackPlayRepository, TrackSortKey},
     services::LibraryService,
     state::AppState,
 };
@@ -90,12 +90,17 @@ pub async fn scrobble_track(
     Path(id): Path<Uuid>,
     Garde(Json(body)): Garde<Json<ScrobbleParams>>,
 ) -> AppResult<StatusCode> {
+    body.check_played_at(chrono::Utc::now())?;
     TrackPlayRepository::record(
         &state.db,
-        auth_user.user.id,
-        id,
-        body.context_album_id,
-        body.context_playlist_id,
+        NewTrackPlay {
+            user_id: auth_user.user.id,
+            track_id: id,
+            context_album_id: body.context_album_id,
+            context_playlist_id: body.context_playlist_id,
+            client_play_id: body.client_play_id,
+            played_at: body.played_at,
+        },
     )
     .await?;
     Ok(StatusCode::NO_CONTENT)

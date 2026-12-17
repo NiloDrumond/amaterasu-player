@@ -12,6 +12,10 @@ export default defineConfig({
 		noExternal: ['@thisux/sveltednd'],
 	},
 	server: {
+		// Bound to all interfaces so a phone on the LAN can reach the dev server.
+		// The /api proxy still targets localhost: it runs on this machine, so the
+		// Rust server stays bound to 127.0.0.1.
+		host: true,
 		proxy: {
 			'/api': 'http://localhost:8080',
 			'/admin/logs': 'http://localhost:8080',
