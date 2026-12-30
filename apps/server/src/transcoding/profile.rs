@@ -70,20 +70,20 @@ impl TranscodeProfile {
         }
     }
 
-    /// Output-side ffmpeg arguments. The input path, metadata arguments and
-    /// output path are supplied by the encoder.
-    ///
-    /// MP3 carries embedded cover art through as an attached picture; Ogg/Opus
-    /// cover art is poorly supported by ffmpeg's muxer, so art is dropped there
-    /// and clients rely on separately cached cover images instead.
+    /// Whether the encoded file embeds cover art. MP3 carries it as an
+    /// attached picture; Ogg/Opus cover art is poorly supported by ffmpeg's
+    /// muxer, so art is dropped there and clients rely on separately cached
+    /// cover images instead.
+    pub fn carries_picture(self) -> bool {
+        matches!(self, Self::Mp3_320)
+    }
+
+    /// Output-side codec and container arguments. The inputs, stream maps,
+    /// metadata arguments and output path are supplied by the encoder.
     pub fn ffmpeg_args(self) -> &'static [&'static str] {
         match self {
             Self::Original => &[],
             Self::Mp3_320 => &[
-                "-map",
-                "0:a:0",
-                "-map",
-                "0:v:0?",
                 "-c:a",
                 "libmp3lame",
                 "-b:a",
@@ -98,8 +98,6 @@ impl TranscodeProfile {
                 "mp3",
             ],
             Self::Opus_128 => &[
-                "-map",
-                "0:a:0",
                 "-vn",
                 "-c:a",
                 "libopus",

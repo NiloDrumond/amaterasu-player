@@ -1,7 +1,8 @@
 //! The Card Listing reads the shape in the spec's API contract sketch.
 
-use amaterasu_sync::card::{SelectionEntry, SelectionKind};
+use amaterasu_sync::card::{CardBinding, Profile, SelectionEntry, SelectionKind};
 use amaterasu_sync::listing::CardListing;
+use amaterasu_sync::model::ModelName;
 use uuid::Uuid;
 
 #[test]
@@ -49,4 +50,15 @@ fn favorites_entry_has_no_id() {
         serde_json::to_string(&entry).unwrap(),
         r#"{"kind":"favorites"}"#
     );
+}
+
+#[test]
+fn the_card_binding_keeps_its_json_shape() {
+    let json = r#"{"schemaVersion":1,"instanceId":"srv","accountId":"00000000-0000-0000-0000-000000000001","model":"echo-nano","profile":"original"}"#;
+
+    let binding: CardBinding = serde_json::from_str(json).unwrap();
+
+    assert_eq!(binding.model, ModelName::EchoNano);
+    assert_eq!(binding.profile, Profile::Original);
+    assert_eq!(serde_json::to_string(&binding).unwrap(), json);
 }

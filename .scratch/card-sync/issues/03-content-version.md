@@ -14,3 +14,4 @@
 ## Comments
 
 `crate::transcoding::version`: `content_version(track, tags, profile, file_size)`, `passthrough_version(track, file_size)` and `estimated_bytes(track, profile)`. Encoded versions are `cache::encoded_key`, which `TranscodeService::ensure` now uses to name its cache entries (a test checks the served file's stem equals the version); `Original` is `passthrough_version`, which `etag_for` now wraps. Estimates for encoded profiles add a fixed allowance (256 KiB for MP3 ID3 and cover, 16 KiB for Opus), on top of the tool's safety margin. The module carries `#[allow(dead_code)]` until ticket 04 calls it.
+- Review fix: `passthrough_version(track)` takes the size for the `{mtime}-{size}` fallback from `tracks.file_size_bytes`, for both `etag_for` and the Card Listing. Before, the download used the size it got from stat and the listing used the row's size. `content_version` lost its `file_size` parameter.

@@ -2,7 +2,6 @@
 //! a typed name means, and what each entry costs on the Card. Pure.
 
 use crate::card::{SelectionEntry, SelectionKind};
-use crate::cli::kind_name;
 use crate::http::Candidate;
 use crate::listing::CardListing;
 
@@ -21,13 +20,13 @@ pub fn pick(
         .partition(|c| c.name.to_lowercase() == wanted);
     let mut choices = if exact.is_empty() { partial } else { exact };
     match choices.len() {
-        0 => Err(format!("no {} named {query:?}", kind_name(kind))),
+        0 => Err(format!("no {} named {query:?}", kind.word())),
         1 => Ok(choices.remove(0)),
         _ => {
             let mut message = format!(
                 "{query:?} matches {} {}s; pick one with --id:",
                 choices.len(),
-                kind_name(kind)
+                kind.word()
             );
             for c in &choices {
                 message.push_str(&format!("\n  {}  {}", c.id, label(c)));
@@ -108,11 +107,11 @@ pub fn largest_entries_text(
     for (index, totals) in largest_entries(listing, entries.len(), n) {
         let entry = &entries[index];
         let who = match (entry.kind, name_of(entry)) {
-            (SelectionKind::Favorites, _) => "favorites".to_owned(),
-            (kind, Some(name)) => format!("{} {name:?}", kind_name(kind)),
+            (SelectionKind::Favorites, _) => "favourites".to_owned(),
+            (kind, Some(name)) => format!("{} {name:?}", kind.word()),
             (kind, None) => format!(
                 "{} {}",
-                kind_name(kind),
+                kind.word(),
                 entry.id.map(|id| id.to_string()).unwrap_or_default()
             ),
         };

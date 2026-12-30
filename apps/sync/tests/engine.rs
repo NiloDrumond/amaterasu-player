@@ -7,9 +7,13 @@ use std::fs;
 use std::path::Path;
 
 use amaterasu_sync::api::ServerIdentity;
-use amaterasu_sync::card::{Card, CardBinding, FixedFreeSpace, SelectionEntry, SelectionKind};
+use amaterasu_sync::card::{
+    staged_move_path, Card, CardBinding, FixedFreeSpace, Profile, SelectionEntry, SelectionKind,
+};
 use amaterasu_sync::engine::{sync, SyncError, SyncOptions};
 use amaterasu_sync::fake::FakeServer;
+use amaterasu_sync::model::ModelName;
+use amaterasu_sync::plan::Action;
 use tempfile::TempDir;
 use uuid::Uuid;
 
@@ -69,8 +73,8 @@ fn blank_card() -> (TempDir, Card) {
     card.init(&CardBinding::new(
         "server-1",
         account(),
-        "echo-nano",
-        "mp3-320",
+        ModelName::EchoNano,
+        Profile::Mp3_320,
     ))
     .unwrap();
     card.add_to_selection(collection()).unwrap();
@@ -298,8 +302,8 @@ fn a_card_from_another_account_is_refused_unless_adopted() {
     card.init(&CardBinding::new(
         "server-1",
         id(0xB0B),
-        "echo-nano",
-        "mp3-320",
+        ModelName::EchoNano,
+        Profile::Mp3_320,
     ))
     .unwrap();
     card.add_to_selection(collection()).unwrap();
@@ -331,14 +335,48 @@ fn a_card_from_another_server_is_refused() {
     card.init(&CardBinding::new(
         "server-2",
         account(),
-        "echo-nano",
-        "mp3-320",
+        ModelName::EchoNano,
+        Profile::Mp3_320,
     ))
     .unwrap();
 
     let refused = sync(&server, &card, &options());
 
     assert!(matches!(refused, Err(SyncError::ForeignCard { .. })));
+}
+
+#[test]
+fn a_listing_from_another_server_is_refused_unless_adopted() {
+    // The session says server-1, but the address now answers as server-2.
+    let server = server_with(1);
+    server.list_as("server-2");
+    let (dir, card) = blank_card();
+
+    let refused = sync(&server, &card, &options());
+
+    let Err(SyncError::ForeignCard {
+        card: bound,
+        server: answered,
+    }) = refused
+    else {
+        panic!("expected a refusal, got {refused:?}");
+    };
+    assert_eq!(bound.instance_id, "server-1");
+    assert_eq!(answered.instance_id, "server-2");
+    assert!(files(dir.path()).is_empty());
+    assert_eq!(server.downloads(), 0);
+
+    let adopted = sync(
+        &server,
+        &card,
+        &SyncOptions {
+            adopt: true,
+            ..options()
+        },
+    )
+    .unwrap();
+    assert_eq!(adopted.added, 1);
+    assert_eq!(card.binding().unwrap().unwrap().instance_id, "server-2");
 }
 
 #[test]
@@ -379,8 +417,8 @@ fn over_the_free_space_refuses_without_writing() {
     card.init(&CardBinding::new(
         "server-1",
         account(),
-        "echo-nano",
-        "mp3-320",
+        ModelName::EchoNano,
+        Profile::Mp3_320,
     ))
     .unwrap();
     card.add_to_selection(collection()).unwrap();
@@ -463,6 +501,74 @@ fn an_interrupted_sync_resumes_and_ends_with_a_clean_manifest() {
             .count(),
         0
     );
+}
+
+#[test]
+fn a_run_cut_between_staging_and_placing_moves_loses_nothing() {
+    let server = server_with(2);
+    let (dir, card) = blank_card();
+    sync(&server, &card, &options()).unwrap();
+    let downloads = server.downloads();
+
+    // The two tracks swap paths, and the run dies once both files are staged:
+    // the manifest still names the old paths, which are now empty.
+    server.put_track(id(1), &album_path(2), "v1", audio(1, "v1", 1_001));
+    server.put_track(id(2), &album_path(1), "v1", audio(2, "v1", 1_002));
+    for n in [1, 2] {
+        fs::rename(
+            dir.path().join(album_path(n)),
+            dir.path().join(staged_move_path(id(n))),
+        )
+        .unwrap();
+    }
+
+    let preview = sync(
+        &server,
+        &card,
+        &SyncOptions {
+            dry_run: true,
+            ..options()
+        },
+    )
+    .unwrap();
+    assert!(preview
+        .plan
+        .actions
+        .iter()
+        .all(|a| matches!(a, Action::Move { .. })));
+
+    let report = sync(&server, &card, &options()).unwrap();
+
+    assert_eq!(server.downloads(), downloads, "nothing is downloaded again");
+    assert_eq!(report.moved, 2);
+    assert!(!report.has_failures());
+    let expected: BTreeMap<String, Vec<u8>> = [
+        (album_path(2), audio(1, "v1", 1_001)),
+        (album_path(1), audio(2, "v1", 1_002)),
+    ]
+    .into();
+    assert_eq!(files(dir.path()), expected);
+    assert_eq!(
+        fs::read_dir(dir.path().join(".amaterasu/tmp"))
+            .unwrap()
+            .count(),
+        0
+    );
+    let again = sync(&server, &card, &options()).unwrap();
+    assert!(again.plan.actions.is_empty());
+}
+
+#[test]
+fn a_staged_move_whose_track_left_the_card_is_cleaned_up() {
+    let server = server_with(1);
+    let (dir, card) = blank_card();
+    let stray = dir.path().join(staged_move_path(id(9)));
+    fs::create_dir_all(stray.parent().unwrap()).unwrap();
+    fs::write(&stray, vec![0; 4096]).unwrap();
+
+    sync(&server, &card, &options()).unwrap();
+
+    assert!(!stray.exists());
 }
 
 #[test]
@@ -603,8 +709,8 @@ fn no_partial_file_ever_appears_under_music() {
     card.init(&CardBinding::new(
         "server-1",
         account(),
-        "echo-nano",
-        "mp3-320",
+        ModelName::EchoNano,
+        Profile::Mp3_320,
     ))
     .unwrap();
     card.add_to_selection(collection()).unwrap();
@@ -651,6 +757,33 @@ fn progress_reports_done_total_and_bytes() {
 }
 
 #[test]
+fn progress_drops_failed_and_skipped_tracks_from_the_bytes_left() {
+    let server = server_with(4);
+    server.vanish(id(1));
+    server.fail_permanently(id(2));
+    let (_dir, card) = blank_card();
+    let seen = std::sync::Mutex::new(Vec::new());
+    let progress = |p: &amaterasu_sync::engine::Progress| seen.lock().unwrap().push(p.clone());
+
+    sync(
+        &server,
+        &card,
+        &SyncOptions {
+            progress: Some(&progress),
+            ..options()
+        },
+    )
+    .unwrap();
+
+    let seen = seen.into_inner().unwrap();
+    let last = seen.last().unwrap();
+    assert_eq!((last.done, last.total), (4, 4));
+    assert_eq!(last.bytes_total, 1_003 + 1_004);
+    assert_eq!(last.bytes_written, last.bytes_total);
+    assert_eq!(last.eta(), Some(std::time::Duration::ZERO));
+}
+
+#[test]
 fn a_profile_override_sticks_to_the_card() {
     let server = server_with(1);
     let (_dir, card) = blank_card();
@@ -659,11 +792,11 @@ fn a_profile_override_sticks_to_the_card() {
         &server,
         &card,
         &SyncOptions {
-            profile: Some("original".to_owned()),
+            profile: Some(Profile::Original),
             ..options()
         },
     )
     .unwrap();
 
-    assert_eq!(card.binding().unwrap().unwrap().profile, "original");
+    assert_eq!(card.binding().unwrap().unwrap().profile, Profile::Original);
 }

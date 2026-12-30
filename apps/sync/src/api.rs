@@ -8,8 +8,9 @@ use std::io::Write;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::card::SelectionEntry;
+use crate::card::{Profile, SelectionEntry};
 use crate::listing::CardListing;
+use crate::model::ModelName;
 
 /// Which Server and Account the session belongs to. A Card is bound to one.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,9 +24,9 @@ pub struct ServerIdentity {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ListingRequest {
-    pub profile: String,
-    /// Player model name, e.g. `echo-nano`; the Server's path rules follow it.
-    pub model: String,
+    pub profile: Profile,
+    /// The Server's path rules follow it.
+    pub model: ModelName,
     pub selection: Vec<SelectionEntry>,
 }
 
@@ -40,7 +41,12 @@ pub trait ServerApi: Sync {
 
     /// Stream a track's bytes for `profile` into `out`. On error, whatever was
     /// written so far is discarded by the caller.
-    fn download(&self, track_id: Uuid, profile: &str, out: &mut dyn Write) -> Result<(), ApiError>;
+    fn download(
+        &self,
+        track_id: Uuid,
+        profile: Profile,
+        out: &mut dyn Write,
+    ) -> Result<(), ApiError>;
 }
 
 /// Why a Server call failed; `kind` decides what the engine does next.

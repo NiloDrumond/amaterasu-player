@@ -118,7 +118,7 @@ pub fn assemble_listing(
                 path: paths.remove(&t.id).unwrap_or_default(),
                 artist: tags.artist.clone(),
                 title: t.title.clone(),
-                version: content_version(t, &tags, profile, t.file_size_bytes.unwrap_or(0) as u64),
+                version: content_version(t, &tags, profile),
                 duration_ms: u64::try_from(t.duration_ms).unwrap_or(0),
                 estimated_bytes: estimated_bytes(t, profile),
                 entries: named_by.remove(&t.id).unwrap_or_default(),

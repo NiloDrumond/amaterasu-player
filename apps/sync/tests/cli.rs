@@ -2,8 +2,10 @@
 
 use std::path::PathBuf;
 
+use amaterasu_sync::card::Profile;
 use amaterasu_sync::card::SelectionKind;
-use amaterasu_sync::cli::{Cli, Command, ModelArg, ProfileArg, SelectCommand, Target};
+use amaterasu_sync::cli::{Cli, Command, EntryArg, SelectCommand};
+use amaterasu_sync::model::ModelName;
 use uuid::Uuid;
 
 fn parse(args: &[&str]) -> Cli {
@@ -49,16 +51,16 @@ fn init_needs_a_model_and_defaults_to_mp3_320() {
     assert_eq!(
         parse(&["init", "--model", "echo-nano"]).command,
         Command::Init {
-            model: ModelArg::EchoNano,
-            profile: ProfileArg::Mp3_320,
+            model: ModelName::EchoNano,
+            profile: Profile::Mp3_320,
             server: None,
         }
     );
     assert_eq!(
         parse(&["init", "--model", "echo-nano", "--profile", "original"]).command,
         Command::Init {
-            model: ModelArg::EchoNano,
-            profile: ProfileArg::Original,
+            model: ModelName::EchoNano,
+            profile: Profile::Original,
             server: None,
         }
     );
@@ -78,9 +80,9 @@ fn init_refuses_profiles_the_card_cannot_take() {
 
 #[test]
 fn profiles_and_models_have_their_wire_names() {
-    assert_eq!(ProfileArg::Mp3_320.as_str(), "mp3-320");
-    assert_eq!(ProfileArg::Original.as_str(), "original");
-    assert_eq!(ModelArg::EchoNano.as_str(), "echo-nano");
+    assert_eq!(Profile::Mp3_320.as_str(), "mp3-320");
+    assert_eq!(Profile::Original.as_str(), "original");
+    assert_eq!(ModelName::EchoNano.as_str(), "echo-nano");
 }
 
 #[test]
@@ -89,7 +91,7 @@ fn select_add_names_a_kind_and_a_name() {
 
     assert_eq!(
         cli.command,
-        Command::Select(SelectCommand::Add(Target {
+        Command::Select(SelectCommand::Add(EntryArg {
             kind: SelectionKind::Collection,
             name: Some("Echo Nano".to_owned()),
             id: None,
@@ -98,17 +100,34 @@ fn select_add_names_a_kind_and_a_name() {
 }
 
 #[test]
-fn favourites_need_no_name() {
-    let cli = parse(&["select", "add", "favorites"]);
+fn favourites_need_no_name_and_take_either_spelling() {
+    for word in ["favourites", "favorites", "Favourites"] {
+        let cli = parse(&["select", "add", word]);
 
-    assert_eq!(
-        cli.command,
-        Command::Select(SelectCommand::Add(Target {
-            kind: SelectionKind::Favorites,
-            name: None,
-            id: None,
-        }))
-    );
+        assert_eq!(
+            cli.command,
+            Command::Select(SelectCommand::Add(EntryArg {
+                kind: SelectionKind::Favorites,
+                name: None,
+                id: None,
+            }))
+        );
+    }
+}
+
+#[test]
+fn every_kind_is_printed_as_the_word_that_is_typed() {
+    for (kind, word) in [
+        (SelectionKind::Collection, "collection"),
+        (SelectionKind::Playlist, "playlist"),
+        (SelectionKind::Favorites, "favourites"),
+        (SelectionKind::Album, "album"),
+        (SelectionKind::Artist, "artist"),
+    ] {
+        assert_eq!(kind.word(), word);
+        assert_eq!(SelectionKind::from_word(word), Some(kind));
+    }
+    assert!(fails(&["select", "add", "genre", "x"]));
 }
 
 #[test]
@@ -118,7 +137,7 @@ fn an_id_can_stand_in_for_a_name() {
 
     assert_eq!(
         cli.command,
-        Command::Select(SelectCommand::Remove(Target {
+        Command::Select(SelectCommand::Remove(EntryArg {
             kind: SelectionKind::Album,
             name: None,
             id: Some(Uuid::from_u128(10)),
@@ -139,13 +158,13 @@ fn a_name_and_an_id_together_are_refused() {
 }
 
 #[test]
-fn target_checks_that_named_kinds_have_a_name_or_id() {
-    let bare = Target {
+fn an_entry_checks_that_named_kinds_have_a_name_or_id() {
+    let bare = EntryArg {
         kind: SelectionKind::Playlist,
         name: None,
         id: None,
     };
-    let favourites_with_name = Target {
+    let favourites_with_name = EntryArg {
         kind: SelectionKind::Favorites,
         name: Some("x".to_owned()),
         id: None,
@@ -193,7 +212,7 @@ fn sync_takes_dry_run_concurrency_adopt_and_profile() {
             dry_run: true,
             concurrency: 4,
             adopt: true,
-            profile: Some(ProfileArg::Original),
+            profile: Some(Profile::Original),
         }
     );
 }

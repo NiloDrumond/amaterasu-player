@@ -12,7 +12,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::model::{PlayerModel, PlaylistStyle, PlaylistStyleOverride};
+use crate::model::{ModelName, PlayerModel, PlaylistStyle, PlaylistStyleOverride};
 
 /// Current schema version of the files in `.amaterasu/`.
 pub const SCHEMA_VERSION: u32 = 1;
@@ -28,6 +28,41 @@ pub const MANIFEST_FILE: &str = ".amaterasu/manifest.json";
 /// Folder for `.part` files, relative to the Card root.
 pub const TMP_DIR: &str = ".amaterasu/tmp";
 
+/// Where a move parks a track's file between its two phases (so tracks can
+/// swap paths). A run cut in between leaves it here; the next run finds it.
+pub fn staged_move_path(track_id: Uuid) -> String {
+    format!("{TMP_DIR}/{track_id}.move")
+}
+
+/// The Download profile a Card's tracks are fetched in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, clap::ValueEnum)]
+pub enum Profile {
+    /// MP3 at 320 kbps, fully tagged.
+    #[serde(rename = "mp3-320")]
+    #[value(name = "mp3-320")]
+    Mp3_320,
+    /// The original files, bit for bit.
+    #[serde(rename = "original")]
+    #[value(name = "original")]
+    Original,
+}
+
+impl Profile {
+    /// The wire name, as the Server's `profile` parameter takes it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Profile::Mp3_320 => "mp3-320",
+            Profile::Original => "original",
+        }
+    }
+}
+
+impl std::fmt::Display for Profile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// Which Server and Account a Card belongs to, and the rules it follows.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -36,10 +71,8 @@ pub struct CardBinding {
     /// The Server's `instanceId`.
     pub instance_id: String,
     pub account_id: Uuid,
-    /// Player model name, e.g. `echo-nano`.
-    pub model: String,
-    /// Download profile, e.g. `mp3-320` or `original`.
-    pub profile: String,
+    pub model: ModelName,
+    pub profile: Profile,
     /// Changes to the model's playlist style for this Card, edited by hand
     /// (see [`PlaylistStyleOverride`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -132,24 +165,24 @@ impl CardSelection {
 }
 
 impl CardBinding {
-    pub fn new(instance_id: &str, account_id: Uuid, model: &str, profile: &str) -> Self {
+    pub fn new(instance_id: &str, account_id: Uuid, model: ModelName, profile: Profile) -> Self {
         CardBinding {
             schema_version: SCHEMA_VERSION,
             instance_id: instance_id.to_owned(),
             account_id,
-            model: model.to_owned(),
-            profile: profile.to_owned(),
+            model,
+            profile,
             playlist_style: None,
         }
     }
 
     /// The Card's Player model, with this binding's playlist style changes.
-    pub fn player_model(&self) -> Option<PlayerModel> {
-        let mut model = PlayerModel::by_name(&self.model)?;
+    pub fn player_model(&self) -> PlayerModel {
+        let mut model = self.model.rules();
         if let Some(changes) = &self.playlist_style {
             model.playlist_style = model.playlist_style.with(changes);
         }
-        Some(model)
+        model
     }
 }
 

@@ -1,8 +1,9 @@
 //! The sync engine: [`sync`] makes a [`Card`] match its Card Selection on a
 //! Server, through the [`ServerApi`] seam.
 //!
-//! Order: check the binding, clean stale `.part` files, fetch the Card
-//! Listing, plan, check the budget, then execute: deletes, moves, adds and
+//! Order: check the binding, fetch the Card Listing and check the Server
+//! that answered, clean up what an interrupted run left, plan, check the
+//! budget, then execute: deletes, moves, adds and
 //! replaces (concurrently), then playlists, saving the Card Manifest after
 //! every file.
 
@@ -18,7 +19,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 use crate::api::{ApiError, ApiErrorKind, ListingRequest, ServerApi, ServerIdentity};
-use crate::card::{Card, CardManifest, ManifestPlaylist, ManifestTrack, SelectionEntry, TMP_DIR};
+use crate::card::{
+    staged_move_path, Card, CardManifest, ManifestPlaylist, ManifestTrack, Profile, SelectionEntry,
+    STATE_DIR, TMP_DIR,
+};
 use crate::listing::{CardListing, ListedTrack};
 use crate::m3u::{self, M3uEntry};
 use crate::model::PlayerModel;
@@ -32,7 +36,7 @@ pub struct SyncOptions<'a> {
     /// Downloads in flight at once (at least 1).
     pub concurrency: usize,
     /// Download profile for this and later syncs, instead of the Card's.
-    pub profile: Option<String>,
+    pub profile: Option<Profile>,
     /// Take over a Card bound to another Server or Account.
     pub adopt: bool,
     /// Tries per download when errors are transient (at least 1).
@@ -64,7 +68,8 @@ pub struct Progress {
     pub done: usize,
     pub total: usize,
     pub bytes_written: u64,
-    /// Estimated bytes of all adds and replaces.
+    /// Estimated bytes of the adds and replaces, less those that failed or
+    /// were skipped.
     pub bytes_total: u64,
     pub elapsed: Duration,
 }
@@ -166,7 +171,6 @@ pub enum SyncError {
         card: ServerIdentity,
         server: ServerIdentity,
     },
-    UnknownModel(String),
     /// Over the track limit or the free space: nothing was written.
     OverBudget(Overage),
     /// A Server call failed (including an expired session, kind
@@ -184,7 +188,6 @@ impl fmt::Display for SyncError {
                 "this Card belongs to Server {} / Account {}, not {} / {}",
                 card.instance_id, card.account_id, server.instance_id, server.account_id
             ),
-            SyncError::UnknownModel(name) => write!(f, "unknown Player model {name:?}"),
             SyncError::OverBudget(overage) => write!(f, "{overage}"),
             SyncError::Api(e) => write!(f, "{e}"),
             SyncError::Io(e) => write!(f, "{e}"),
@@ -211,36 +214,47 @@ pub fn sync(api: &dyn ServerApi, card: &Card, options: &SyncOptions) -> Result<R
     let mut binding = card
         .binding()?
         .ok_or_else(|| SyncError::NotACard(card.root().to_owned()))?;
+    let bound = ServerIdentity {
+        instance_id: binding.instance_id.clone(),
+        account_id: binding.account_id,
+    };
     let server = api.identity()?;
-    let foreign =
-        binding.instance_id != server.instance_id || binding.account_id != server.account_id;
-    if foreign && !options.adopt {
+    if server != bound && !options.adopt {
         return Err(SyncError::ForeignCard {
-            card: ServerIdentity {
-                instance_id: binding.instance_id,
-                account_id: binding.account_id,
-            },
+            card: bound,
             server,
         });
     }
-    let model = binding
-        .player_model()
-        .ok_or_else(|| SyncError::UnknownModel(binding.model.clone()))?;
-    let profile = options
-        .profile
-        .clone()
-        .unwrap_or_else(|| binding.profile.clone());
-
-    if !options.dry_run {
-        clean_tmp(card)?;
-    }
+    let model = binding.player_model();
+    let profile = options.profile.unwrap_or(binding.profile);
 
     let listing = api.card_listing(&ListingRequest {
-        profile: profile.clone(),
-        model: model.name.clone(),
+        profile,
+        model: binding.model,
         selection: card.selection()?.entries,
     })?;
-    let manifest = card.manifest()?;
+    // The Server that answered, which is not always the one the session was
+    // made on (the address may now reach another installation).
+    let server = ServerIdentity {
+        instance_id: listing.instance_id.clone(),
+        account_id: server.account_id,
+    };
+    if server != bound && !options.adopt {
+        return Err(SyncError::ForeignCard {
+            card: bound,
+            server,
+        });
+    }
+
+    let mut manifest = card.manifest()?;
+    let adopted = adopt_staged_moves(card, &mut manifest);
+    if !options.dry_run {
+        if adopted {
+            card.write_manifest(&manifest)?;
+        }
+        clean_tmp(card, &manifest)?;
+    }
+
     let observed: ObservedFiles = manifest
         .tracks
         .iter()
@@ -296,17 +310,17 @@ pub fn sync(api: &dyn ServerApi, card: &Card, options: &SyncOptions) -> Result<R
     }
     report.plan.budget.check().map_err(SyncError::OverBudget)?;
 
-    if foreign || binding.profile != profile {
+    if server != bound || binding.profile != profile {
         binding.instance_id = server.instance_id;
         binding.account_id = server.account_id;
-        binding.profile = profile.clone();
+        binding.profile = profile;
         card.write_binding(&binding)?;
     }
 
     let exec = Executor {
         api,
         card,
-        profile: &profile,
+        profile,
         model: &model,
         options,
         manifest: Mutex::new(manifest),
@@ -318,13 +332,41 @@ pub fn sync(api: &dyn ServerApi, card: &Card, options: &SyncOptions) -> Result<R
     Ok(report)
 }
 
-/// Remove `.part` files an interrupted run left behind.
-fn clean_tmp(card: &Card) -> io::Result<()> {
+/// A run cut between the two phases of its moves leaves files staged in
+/// `.amaterasu/tmp/` while the manifest still names their old, now empty,
+/// paths. Point those entries at the staged files, so the plan moves them
+/// on instead of downloading them again. Returns whether anything changed.
+fn adopt_staged_moves(card: &Card, manifest: &mut CardManifest) -> bool {
+    let mut changed = false;
+    for track in &mut manifest.tracks {
+        let staged = staged_move_path(track.track_id);
+        if track.path != staged
+            && card.file_size(&track.path).is_none()
+            && card.file_size(&staged).is_some()
+        {
+            track.path = staged;
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Remove what an interrupted run left in `.amaterasu/tmp/`: partial
+/// downloads, and staged moves the manifest does not hold.
+fn clean_tmp(card: &Card, manifest: &CardManifest) -> io::Result<()> {
     let tmp = card.root().join(TMP_DIR);
     fs::create_dir_all(&tmp)?;
     for entry in fs::read_dir(&tmp)? {
         let path = entry?.path();
-        if path.is_file() && path.extension().is_some_and(|e| e == "part") {
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let held = manifest
+            .tracks
+            .iter()
+            .any(|t| t.path == format!("{TMP_DIR}/{name}"));
+        let leftover = name.ends_with(".part") || name.ends_with(".move");
+        if path.is_file() && leftover && !held {
             fs::remove_file(path)?;
         }
     }
@@ -334,7 +376,7 @@ fn clean_tmp(card: &Card) -> io::Result<()> {
 struct Executor<'a> {
     api: &'a dyn ServerApi,
     card: &'a Card,
-    profile: &'a str,
+    profile: Profile,
     model: &'a PlayerModel,
     options: &'a SyncOptions<'a>,
     manifest: Mutex<CardManifest>,
@@ -342,6 +384,20 @@ struct Executor<'a> {
     /// Set when the sync must stop (an expired session, an unwritable
     /// manifest); remaining actions are not attempted.
     stop: Mutex<Option<SyncError>>,
+}
+
+/// What a manifest entry, and so a file on the Card, belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Owner {
+    Track(Uuid),
+    Playlist(Uuid),
+}
+
+/// Tracks are the common case: a bare id is a track's.
+impl From<Uuid> for Owner {
+    fn from(track_id: Uuid) -> Self {
+        Owner::Track(track_id)
+    }
 }
 
 /// A download that did not land.
@@ -359,7 +415,7 @@ impl Executor<'_> {
         let mut playlists = Vec::new();
         for action in &actions {
             match action {
-                Action::Delete { track_id, path } => self.delete(*track_id, path),
+                Action::Delete { track_id, path } => self.delete(Owner::Track(*track_id), path),
                 Action::Move { track_id, from, to } => moves.push((*track_id, from, to)),
                 Action::Add { .. } | Action::Replace { .. } => writes.push(action),
                 Action::WritePlaylist { .. } | Action::DeletePlaylist { .. } => {
@@ -383,7 +439,7 @@ impl Executor<'_> {
             }
             match action {
                 Action::DeletePlaylist { playlist_id, path } => {
-                    self.delete_playlist(*playlist_id, path)
+                    self.delete(Owner::Playlist(*playlist_id), path)
                 }
                 Action::WritePlaylist {
                     playlist_id,
@@ -407,12 +463,21 @@ impl Executor<'_> {
         self.stop.lock().unwrap().get_or_insert(e);
     }
 
-    fn fail(&self, track_id: Uuid, path: &str, reason: impl fmt::Display) {
-        self.report.lock().unwrap().failed.push(TrackIssue {
-            track_id,
-            path: path.to_owned(),
-            reason: reason.to_string(),
-        });
+    fn fail(&self, owner: impl Into<Owner>, path: &str, reason: impl fmt::Display) {
+        let (path, reason) = (path.to_owned(), reason.to_string());
+        let mut report = self.report.lock().unwrap();
+        match owner.into() {
+            Owner::Track(track_id) => report.failed.push(TrackIssue {
+                track_id,
+                path,
+                reason,
+            }),
+            Owner::Playlist(playlist_id) => report.failed_playlists.push(PlaylistIssue {
+                playlist_id,
+                path,
+                reason,
+            }),
+        }
     }
 
     /// Change the manifest and save it at once.
@@ -424,27 +489,33 @@ impl Executor<'_> {
         }
     }
 
-    /// Whether another manifest entry than `track_id`'s names `path`.
-    fn claimed_by_other(&self, path: &str, track_id: Uuid) -> bool {
+    /// Who the manifest says holds `path`, if anyone.
+    fn holders(&self, path: &str) -> Vec<Owner> {
         let manifest = self.manifest.lock().unwrap();
-        manifest
+        let tracks = manifest
             .tracks
             .iter()
-            .any(|t| t.path == path && t.track_id != track_id)
-            || manifest.playlists.iter().any(|p| p.path == path)
+            .filter(|t| t.path == path)
+            .map(|t| Owner::Track(t.track_id));
+        let playlists = manifest
+            .playlists
+            .iter()
+            .filter(|p| p.path == path)
+            .map(|p| Owner::Playlist(p.playlist_id));
+        tracks.chain(playlists).collect()
     }
 
-    /// The tool may write at `path` for `track_id` only if nothing is there
-    /// or what is there is that track's own file.
-    fn may_write(&self, path: &str, track_id: Uuid) -> Result<PathBuf, String> {
+    /// Whether another manifest entry than `owner`'s names `path`.
+    fn claimed_by_other(&self, path: &str, owner: impl Into<Owner>) -> bool {
+        let owner = owner.into();
+        self.holders(path).iter().any(|h| *h != owner)
+    }
+
+    /// The tool may write at `path` for `owner` only if nothing is there or
+    /// what is there is `owner`'s own file.
+    fn may_write(&self, path: &str, owner: impl Into<Owner>) -> Result<PathBuf, String> {
         let target = self.card.path(path).map_err(|e| e.to_string())?;
-        let own = self
-            .manifest
-            .lock()
-            .unwrap()
-            .tracks
-            .iter()
-            .any(|t| t.path == path && t.track_id == track_id);
+        let own = self.holders(path).contains(&owner.into());
         if !own && fs::symlink_metadata(&target).is_ok() {
             return Err(format!(
                 "{path} already holds a file the tool did not write"
@@ -453,28 +524,39 @@ impl Executor<'_> {
         Ok(target)
     }
 
-    fn delete(&self, track_id: Uuid, path: &str) {
-        if !self.claimed_by_other(path, track_id) {
+    /// Remove `owner`'s file (unless another entry now holds the path) and
+    /// its manifest entry.
+    fn delete(&self, owner: Owner, path: &str) {
+        if !self.claimed_by_other(path, owner) {
             if let Err(e) = remove_file(self.card, path) {
-                return self.fail(track_id, path, e);
+                return self.fail(owner, path, e);
             }
         }
-        self.record(|m| m.tracks.retain(|t| t.track_id != track_id));
-        self.report.lock().unwrap().deleted += 1;
+        self.record(|m| match owner {
+            Owner::Track(id) => m.tracks.retain(|t| t.track_id != id),
+            Owner::Playlist(id) => m.playlists.retain(|p| p.playlist_id != id),
+        });
+        let mut report = self.report.lock().unwrap();
+        match owner {
+            Owner::Track(_) => report.deleted += 1,
+            Owner::Playlist(_) => report.playlists_deleted += 1,
+        }
     }
 
-    /// Two phases, so tracks can swap paths: every source goes into
-    /// `.amaterasu/tmp/` first, then each lands at its new path. A run cut
-    /// short in between loses the staged files to the next run's cleanup,
-    /// and the plan restores them.
+    /// Two phases, so tracks can swap paths: every source goes to its
+    /// [`staged_move_path`] first, then each lands at its new path. A run cut
+    /// short in between leaves the staged files for the next run, which
+    /// adopts them ([`adopt_staged_moves`]) and moves them on.
     fn moves(&self, moves: &[(Uuid, &String, &String)]) {
         let mut staged = Vec::new();
         for &(track_id, from, to) in moves {
-            let tmp = self
-                .card
-                .root()
-                .join(TMP_DIR)
-                .join(format!("{track_id}.move.part"));
+            let tmp = match self.card.path(&staged_move_path(track_id)) {
+                Ok(tmp) => tmp,
+                Err(e) => {
+                    self.fail(track_id, from, e);
+                    continue;
+                }
+            };
             match self.card.path(from).and_then(|src| fs::rename(src, &tmp)) {
                 Ok(()) => staged.push((track_id, from, to, tmp)),
                 Err(e) => self.fail(track_id, from, e),
@@ -519,7 +601,7 @@ impl Executor<'_> {
             done: AtomicUsize::new(0),
             bytes: AtomicU64::new(0),
             total,
-            bytes_total,
+            bytes_total: AtomicU64::new(bytes_total),
             callback: self.options.progress,
         };
         let next = AtomicUsize::new(0);
@@ -545,20 +627,20 @@ impl Executor<'_> {
     }
 
     fn write(&self, action: &Action, progress: &ProgressState) {
-        let (track_id, old_path, path, version) = match action {
+        let (track_id, old_path, path, version, estimated) = match action {
             Action::Add {
                 track_id,
                 path,
                 version,
-                ..
-            } => (*track_id, None, path, version),
+                estimated_bytes,
+            } => (*track_id, None, path, version, *estimated_bytes),
             Action::Replace {
                 track_id,
                 old_path,
                 path,
                 version,
-                ..
-            } => (*track_id, Some(old_path), path, version),
+                estimated_bytes,
+            } => (*track_id, Some(old_path), path, version, *estimated_bytes),
             _ => return,
         };
         let part = self
@@ -570,6 +652,7 @@ impl Executor<'_> {
             Ok(size) => size,
             Err(outcome) => {
                 let _ = fs::remove_file(&part);
+                progress.forget(estimated, 0);
                 return match outcome {
                     Outcome::Failed(reason) => self.fail(track_id, path, reason),
                     Outcome::Missing(reason) => {
@@ -588,6 +671,7 @@ impl Executor<'_> {
             .and_then(|target| place(&part, &target).map_err(|e| e.to_string()));
         if let Err(e) = landed {
             let _ = fs::remove_file(&part);
+            progress.forget(estimated, size);
             return self.fail(track_id, path, e);
         }
         if let Some(old) = old_path.filter(|old| *old != path) {
@@ -610,38 +694,6 @@ impl Executor<'_> {
             None => report.added += 1,
             Some(_) => report.replaced += 1,
         }
-    }
-
-    fn fail_playlist(&self, playlist_id: Uuid, path: &str, reason: impl fmt::Display) {
-        self.report
-            .lock()
-            .unwrap()
-            .failed_playlists
-            .push(PlaylistIssue {
-                playlist_id,
-                path: path.to_owned(),
-                reason: reason.to_string(),
-            });
-    }
-
-    /// Whether a track, or another playlist than `playlist_id`, owns `path`.
-    fn claimed_by_other_playlist(&self, path: &str, playlist_id: Uuid) -> bool {
-        let manifest = self.manifest.lock().unwrap();
-        manifest.tracks.iter().any(|t| t.path == path)
-            || manifest
-                .playlists
-                .iter()
-                .any(|p| p.path == path && p.playlist_id != playlist_id)
-    }
-
-    fn delete_playlist(&self, playlist_id: Uuid, path: &str) {
-        if !self.claimed_by_other_playlist(path, playlist_id) {
-            if let Err(e) = remove_file(self.card, path) {
-                return self.fail_playlist(playlist_id, path, e);
-            }
-        }
-        self.record(|m| m.playlists.retain(|p| p.playlist_id != playlist_id));
-        self.report.lock().unwrap().playlists_deleted += 1;
     }
 
     /// Write the playlist with the listed tracks now on the Card, in order,
@@ -690,26 +742,18 @@ impl Executor<'_> {
             (bytes, written)
         };
 
-        let target = match self.card.path(path) {
-            Ok(target) => target,
-            Err(e) => return self.fail_playlist(playlist_id, path, e),
+        let owner = Owner::Playlist(playlist_id);
+        let target = if self.claimed_by_other(path, owner) {
+            Err(format!(
+                "{path} already holds a file the tool did not write"
+            ))
+        } else {
+            self.may_write(path, owner)
         };
-        let own = self
-            .manifest
-            .lock()
-            .unwrap()
-            .playlists
-            .iter()
-            .any(|p| p.path == path && p.playlist_id == playlist_id);
-        if self.claimed_by_other_playlist(path, playlist_id)
-            || (!own && fs::symlink_metadata(&target).is_ok())
-        {
-            return self.fail_playlist(
-                playlist_id,
-                path,
-                format!("{path} already holds a file the tool did not write"),
-            );
-        }
+        let target = match target {
+            Ok(target) => target,
+            Err(e) => return self.fail(owner, path, e),
+        };
         let part = self
             .card
             .root()
@@ -723,7 +767,7 @@ impl Executor<'_> {
             .and_then(|()| place(&part, &target));
         if let Err(e) = landed {
             let _ = fs::remove_file(&part);
-            return self.fail_playlist(playlist_id, path, e);
+            return self.fail(owner, path, e);
         }
         self.record(|m| {
             m.playlists.retain(|p| p.playlist_id != playlist_id);
@@ -791,18 +835,29 @@ struct ProgressState<'a> {
     done: AtomicUsize,
     bytes: AtomicU64,
     total: usize,
-    bytes_total: u64,
+    bytes_total: AtomicU64,
     callback: Option<&'a (dyn Fn(&Progress) + Sync)>,
 }
 
 impl ProgressState<'_> {
+    /// Take a track that will not land out of the totals: its estimate,
+    /// and the bytes it had written.
+    fn forget(&self, estimated: u64, written: u64) {
+        let _ = self
+            .bytes_total
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |t| {
+                Some(t.saturating_sub(estimated))
+            });
+        self.bytes.fetch_sub(written, Ordering::SeqCst);
+    }
+
     fn report(&self) {
         if let Some(callback) = self.callback {
             callback(&Progress {
                 done: self.done.load(Ordering::SeqCst),
                 total: self.total,
                 bytes_written: self.bytes.load(Ordering::SeqCst),
-                bytes_total: self.bytes_total,
+                bytes_total: self.bytes_total.load(Ordering::SeqCst),
                 elapsed: self.started.elapsed(),
             });
         }
@@ -860,8 +915,11 @@ fn remove_file(card: &Card, path: &str) -> io::Result<()> {
 }
 
 /// Remove `path`'s folders, innermost first, while they are empty. Never
-/// the Card root.
+/// the Card root, and never the tool's own `.amaterasu/` folders.
 fn prune_empty_parents(card: &Card, path: &str) -> io::Result<()> {
+    if Path::new(path).starts_with(STATE_DIR) {
+        return Ok(());
+    }
     let mut dir = Path::new(path).parent();
     while let Some(d) = dir.filter(|d| !d.as_os_str().is_empty()) {
         if fs::remove_dir(card.root().join(d)).is_err() {

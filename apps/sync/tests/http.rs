@@ -9,8 +9,9 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use amaterasu_sync::api::{ApiErrorKind, ListingRequest, ServerApi, ServerIdentity};
-use amaterasu_sync::card::{SelectionEntry, SelectionKind};
+use amaterasu_sync::card::{Profile, SelectionEntry, SelectionKind};
 use amaterasu_sync::http::HttpServer;
+use amaterasu_sync::model::ModelName;
 use amaterasu_sync::session::Session;
 use uuid::Uuid;
 
@@ -120,8 +121,8 @@ fn read_request(stream: &mut std::net::TcpStream) -> Option<Seen> {
 
 fn request() -> ListingRequest {
     ListingRequest {
-        profile: "mp3-320".to_owned(),
-        model: "echo-nano".to_owned(),
+        profile: Profile::Mp3_320,
+        model: ModelName::EchoNano,
         selection: vec![
             SelectionEntry {
                 kind: SelectionKind::Collection,
@@ -167,6 +168,7 @@ fn card_listing_reads_the_endpoints_response() {
 
     let listing = api.card_listing(&request()).unwrap();
 
+    assert!(!api.session_expired());
     assert_eq!(listing.instance_id, "7d1f6a52-3c1e-4f0b-9a57-2b8e4c0d9e11");
     assert_eq!(listing.tracks.len(), 2);
     assert_eq!(listing.tracks[0].artist.as_deref(), Some("Artist"));
@@ -213,7 +215,7 @@ fn download_streams_the_profile_into_the_writer() {
     let api = HttpServer::signed_in(&server.session()).unwrap();
     let mut out = Vec::new();
 
-    api.download(Uuid::from_u128(1), "mp3-320", &mut out)
+    api.download(Uuid::from_u128(1), Profile::Mp3_320, &mut out)
         .unwrap();
 
     assert_eq!(out, b"ID3 bytes");
@@ -228,7 +230,7 @@ fn download_streams_the_profile_into_the_writer() {
 fn download_error(status: u16) -> amaterasu_sync::api::ApiError {
     let server = StandIn::start(move |_| json(status, r#"{"error":"nope"}"#));
     let api = HttpServer::signed_in(&server.session()).unwrap();
-    api.download(Uuid::from_u128(1), "mp3-320", &mut Vec::new())
+    api.download(Uuid::from_u128(1), Profile::Mp3_320, &mut Vec::new())
         .unwrap_err()
 }
 
@@ -250,6 +252,7 @@ fn an_expired_session_asks_to_sign_in_again() {
     let err = api.card_listing(&request()).unwrap_err();
 
     assert_eq!(err.kind, ApiErrorKind::Unauthorized);
+    assert!(api.session_expired());
     assert!(
         err.message.contains("sign in again"),
         "message: {}",

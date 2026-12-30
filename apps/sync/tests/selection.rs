@@ -201,6 +201,6 @@ fn an_over_budget_refusal_names_the_largest_entries() {
         text,
         "Largest selection entries:\n  \
          collection \"Echo Nano\": 2 tracks, 11.0 MB (9.0 MB only from it)\n  \
-         favorites: 1 tracks, 2.0 MB (0 B only from it)"
+         favourites: 1 tracks, 2.0 MB (0 B only from it)"
     );
 }

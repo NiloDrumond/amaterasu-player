@@ -3,10 +3,11 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use clap::{Args, Parser, Subcommand};
 use uuid::Uuid;
 
-use crate::card::SelectionKind;
+use crate::card::{Profile, SelectionKind};
+use crate::model::ModelName;
 
 /// Keep a portable player's Card in step with part of an Amaterasu library.
 #[derive(Debug, Clone, PartialEq, Eq, Parser)]
@@ -49,10 +50,10 @@ pub enum Command {
     Init {
         /// The Player model whose rules the Card follows.
         #[arg(long, value_enum)]
-        model: ModelArg,
+        model: ModelName,
         /// The download profile the Card's tracks are fetched in.
-        #[arg(long, value_enum, default_value_t = ProfileArg::Mp3_320)]
-        profile: ProfileArg,
+        #[arg(long, value_enum, default_value_t = Profile::Mp3_320)]
+        profile: Profile,
         /// Which signed-in Server to bind to (address or instance id), when
         /// there is more than one. Defaults to the last one signed in to.
         #[arg(long)]
@@ -74,7 +75,7 @@ pub enum Command {
         adopt: bool,
         /// Switch the Card to another download profile from now on.
         #[arg(long, value_enum)]
-        profile: Option<ProfileArg>,
+        profile: Option<Profile>,
     },
     /// Show the Card's binding, selection and contents.
     Status,
@@ -83,17 +84,17 @@ pub enum Command {
 #[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 pub enum SelectCommand {
     /// Add an entry to the Card Selection.
-    Add(Target),
+    Add(EntryArg),
     /// Remove an entry from the Card Selection.
-    Remove(Target),
+    Remove(EntryArg),
     /// List the entries with their track counts and estimated sizes.
     List,
 }
 
 /// A Card Selection entry as typed: a kind, and a name or an id.
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
-pub struct Target {
-    /// collection, playlist, favorites, album or artist.
+pub struct EntryArg {
+    /// collection, playlist, favourites, album or artist.
     #[arg(value_parser = parse_kind)]
     pub kind: SelectionKind,
     /// The collection, playlist, album or artist name (case-insensitive).
@@ -104,78 +105,20 @@ pub struct Target {
     pub id: Option<Uuid>,
 }
 
-impl Target {
+impl EntryArg {
     /// Favourites take neither a name nor an id; every other kind needs one.
     pub fn validate(&self) -> Result<(), String> {
         let named = self.name.is_some() || self.id.is_some();
         match (self.kind, named) {
             (SelectionKind::Favorites, true) => {
-                Err("favorites takes no name or id: it is your own favourites".to_owned())
+                Err("favourites takes no name or id: they are your own".to_owned())
             }
             (SelectionKind::Favorites, false) | (_, true) => Ok(()),
-            (kind, false) => Err(format!("{} needs a name or --id", kind_name(kind))),
+            (kind, false) => Err(format!("{} needs a name or --id", kind.word())),
         }
-    }
-}
-
-/// The word for a kind, as typed and printed.
-pub fn kind_name(kind: SelectionKind) -> &'static str {
-    match kind {
-        SelectionKind::Collection => "collection",
-        SelectionKind::Playlist => "playlist",
-        SelectionKind::Favorites => "favorites",
-        SelectionKind::Album => "album",
-        SelectionKind::Artist => "artist",
     }
 }
 
 fn parse_kind(s: &str) -> Result<SelectionKind, String> {
-    match s.to_ascii_lowercase().as_str() {
-        "collection" => Ok(SelectionKind::Collection),
-        "playlist" => Ok(SelectionKind::Playlist),
-        "favorites" | "favourites" => Ok(SelectionKind::Favorites),
-        "album" => Ok(SelectionKind::Album),
-        "artist" => Ok(SelectionKind::Artist),
-        _ => Err("expected collection, playlist, favorites, album or artist".to_owned()),
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum ModelArg {
-    /// Snowsky Echo Nano.
-    #[value(name = "echo-nano")]
-    EchoNano,
-}
-
-impl ModelArg {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            ModelArg::EchoNano => "echo-nano",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum ProfileArg {
-    /// MP3 at 320 kbps, fully tagged.
-    #[value(name = "mp3-320")]
-    Mp3_320,
-    /// The original files, bit for bit.
-    #[value(name = "original")]
-    Original,
-}
-
-impl ProfileArg {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            ProfileArg::Mp3_320 => "mp3-320",
-            ProfileArg::Original => "original",
-        }
-    }
-}
-
-impl std::fmt::Display for ProfileArg {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.as_str())
-    }
+    SelectionKind::from_word(s).ok_or_else(|| format!("expected {}", SelectionKind::words()))
 }
