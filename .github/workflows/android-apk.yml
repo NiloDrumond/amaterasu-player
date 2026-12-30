@@ -207,7 +207,9 @@ jobs:
               gh api --method POST "repos/$GH_REPO/git/refs" \
                 -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" > /dev/null
             fi
-            gh release edit "$TAG" --prerelease --latest=false \
+            # --draft=false: GitHub turns a release into a draft when its tag is
+            # deleted, and nothing else would publish it again.
+            gh release edit "$TAG" --draft=false --prerelease --latest=false \
               --title "Nightly $VERSION_NAME" --notes "$notes"
           else
             # A leftover tag without a release would make `create` reuse its
