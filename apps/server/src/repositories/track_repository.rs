@@ -741,8 +741,7 @@ WHERE id = $1
              JOIN albums ON albums.id = tracks.album_id \
              WHERE tracks.deleted_at IS NULL AND ",
         );
-        compile_albums_filter(&mut qb, filter)
-            .map_err(|e| crate::error::AppError::BadRequest(e.to_string()))?;
+        compile_albums_filter(&mut qb, filter).map_err(|e| AppError::BadRequest(e.to_string()))?;
         qb.push(
             " ORDER BY albums.sort_title, albums.id, tracks.disc NULLS LAST, \
              tracks.track_no NULLS LAST, tracks.title",
@@ -830,7 +829,7 @@ WHERE id = $1
         if let Some(filter) = filter {
             qb.push(" AND ");
             compile_tracks_filter(&mut qb, filter, user_id.unwrap_or(Uuid::nil()))
-                .map_err(|e| crate::error::AppError::BadRequest(e.to_string()))?;
+                .map_err(|e| AppError::BadRequest(e.to_string()))?;
         }
         let d = dir.unwrap_or(SortDir::Asc).as_sql();
         match sort {
@@ -893,7 +892,7 @@ WHERE id = $1
         if let Some(filter) = filter {
             qb.push(" AND ");
             compile_tracks_filter(&mut qb, filter, user_id)
-                .map_err(|e| crate::error::AppError::BadRequest(e.to_string()))?;
+                .map_err(|e| AppError::BadRequest(e.to_string()))?;
         }
         let row: (i64,) = qb.build_query_as().fetch_one(pool).await?;
         Ok(row.0)

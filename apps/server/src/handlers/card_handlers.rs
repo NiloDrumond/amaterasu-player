@@ -69,24 +69,16 @@ async fn resolve_entry(
     entry: SelectionEntry,
 ) -> AppResult<ResolvedEntry> {
     let db = &state.db;
-    let id = match (entry.kind, entry.id) {
-        (SelectionKind::Favorites, _) => {
-            return Ok(ResolvedEntry::Tracks(
-                TrackFavoriteRepository::list_track_ids(db, user_id).await?,
-            ))
-        }
-        (_, Some(id)) => id,
-        (kind, None) => {
-            return Err(AppError::BadRequest(format!(
-                "selection entry of kind {kind:?} needs an id"
-            )))
-        }
-    };
     let missing = Ok(ResolvedEntry::Missing(entry));
 
-    match entry.kind {
-        SelectionKind::Favorites => unreachable!("handled above"),
-        SelectionKind::Collection => {
+    match (entry.kind, entry.id) {
+        (SelectionKind::Favorites, _) => Ok(ResolvedEntry::Tracks(
+            TrackFavoriteRepository::list_track_ids(db, user_id).await?,
+        )),
+        (kind, None) => Err(AppError::BadRequest(format!(
+            "selection entry of kind {kind:?} needs an id"
+        ))),
+        (SelectionKind::Collection, Some(id)) => {
             let Some(collection) =
                 AlbumCollectionRepository::find_by_id_and_user(db, id, user_id).await?
             else {
@@ -97,26 +89,20 @@ async fn resolve_entry(
                     .await?;
             Ok(ResolvedEntry::Tracks(ids))
         }
-        SelectionKind::Playlist => {
+        (SelectionKind::Playlist, Some(id)) => {
             let Some(stats) = PlaylistRepository::find_by_id_and_user(db, id, user_id).await?
             else {
                 return missing;
             };
             let playlist = stats.playlist;
-            let rows = match &playlist.filter_definition {
-                Some(filter) if playlist.playlist_type == "dynamic" => {
-                    PlaylistRepository::list_dynamic_tracks(db, playlist.id, filter, user_id)
-                        .await?
-                }
-                _ => PlaylistRepository::list_tracks(db, playlist.id, user_id).await?,
-            };
+            let rows = PlaylistRepository::list_playlist_tracks(db, &playlist, user_id).await?;
             Ok(ResolvedEntry::Playlist {
                 id: playlist.id,
                 name: playlist.name,
                 track_ids: rows.into_iter().map(|r| r.track_id).collect(),
             })
         }
-        SelectionKind::Album => {
+        (SelectionKind::Album, Some(id)) => {
             if AlbumRepository::find_by_ids(db, &[id]).await?.is_empty() {
                 return missing;
             }
@@ -125,7 +111,7 @@ async fn resolve_entry(
                 tracks.into_iter().map(|t| t.id).collect(),
             ))
         }
-        SelectionKind::Artist => {
+        (SelectionKind::Artist, Some(id)) => {
             if ArtistRepository::find_by_id(db, id).await?.is_none() {
                 return missing;
             }

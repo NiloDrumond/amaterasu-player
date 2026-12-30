@@ -436,6 +436,23 @@ impl PlaylistRepository {
         Ok(playlist)
     }
 
+    /// The tracks of `playlist` in order: a dynamic playlist's filter
+    /// results (none if it has no filter yet), or a manual playlist's
+    /// entries.
+    pub async fn list_playlist_tracks(
+        pool: &PgPool,
+        playlist: &Playlist,
+        user_id: Uuid,
+    ) -> AppResult<Vec<PlaylistTrackRow>> {
+        if playlist.playlist_type != "dynamic" {
+            return Self::list_tracks(pool, playlist.id, user_id).await;
+        }
+        match &playlist.filter_definition {
+            Some(filter) => Self::list_dynamic_tracks(pool, playlist.id, filter, user_id).await,
+            None => Ok(Vec::new()),
+        }
+    }
+
     /// Resolves a dynamic playlist's filter to a list of `PlaylistTrackRow`s.
     /// Position is the row index, playlist_track_id is the synthetic UUID nil
     /// (dynamic playlists have no real `playlist_tracks` rows).
