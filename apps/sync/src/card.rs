@@ -1,6 +1,14 @@
 //! What the tool keeps on the Card under `.amaterasu/`: the Card binding, the
 //! Card Selection and the Card Manifest. All JSON, with a schema version.
+//!
+//! [`Card`] is the filesystem boundary: a directory root plus a
+//! [`FreeSpace`] source, so tests can simulate a full Card.
 
+use std::fs;
+use std::io::{self, Write};
+use std::path::{Component, Path, PathBuf};
+
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -111,5 +119,183 @@ impl CardSelection {
             schema_version: SCHEMA_VERSION,
             ..Default::default()
         }
+    }
+}
+
+impl CardBinding {
+    pub fn new(instance_id: &str, account_id: Uuid, model: &str, profile: &str) -> Self {
+        CardBinding {
+            schema_version: SCHEMA_VERSION,
+            instance_id: instance_id.to_owned(),
+            account_id,
+            model: model.to_owned(),
+            profile: profile.to_owned(),
+        }
+    }
+}
+
+/// Where the Card's free space comes from.
+pub trait FreeSpace: Send + Sync {
+    fn free_bytes(&self, root: &Path) -> io::Result<u64>;
+}
+
+/// The filesystem's own answer (what a user may still write).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DiskFreeSpace;
+
+impl FreeSpace for DiskFreeSpace {
+    fn free_bytes(&self, root: &Path) -> io::Result<u64> {
+        fs4::available_space(root)
+    }
+}
+
+/// A fixed number of free bytes, whatever the disk says.
+#[derive(Debug, Clone, Copy)]
+pub struct FixedFreeSpace(pub u64);
+
+impl FreeSpace for FixedFreeSpace {
+    fn free_bytes(&self, _root: &Path) -> io::Result<u64> {
+        Ok(self.0)
+    }
+}
+
+/// A Card mounted at a directory root.
+pub struct Card {
+    root: PathBuf,
+    space: Box<dyn FreeSpace>,
+}
+
+impl Card {
+    /// The Card at `root`, with free space from the filesystem.
+    pub fn open(root: impl Into<PathBuf>) -> Self {
+        Self::with_free_space(root, DiskFreeSpace)
+    }
+
+    pub fn with_free_space(root: impl Into<PathBuf>, space: impl FreeSpace + 'static) -> Self {
+        Card {
+            root: root.into(),
+            space: Box::new(space),
+        }
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub fn free_space(&self) -> io::Result<u64> {
+        self.space.free_bytes(&self.root)
+    }
+
+    /// Make a blank directory a Card: binding, empty Card Selection, empty
+    /// Card Manifest. Refuses a directory that is already a Card.
+    pub fn init(&self, binding: &CardBinding) -> io::Result<()> {
+        if self.binding()?.is_some() {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!("{} is already a Card", self.root.display()),
+            ));
+        }
+        self.write_binding(binding)?;
+        self.write_selection(&CardSelection::new())?;
+        self.write_manifest(&CardManifest::new())
+    }
+
+    /// The binding, or `None` when this directory is not a Card.
+    pub fn binding(&self) -> io::Result<Option<CardBinding>> {
+        self.read_json(BINDING_FILE)
+    }
+
+    pub fn write_binding(&self, binding: &CardBinding) -> io::Result<()> {
+        self.write_json(BINDING_FILE, binding)
+    }
+
+    /// The Card Selection (empty if none was saved).
+    pub fn selection(&self) -> io::Result<CardSelection> {
+        Ok(self
+            .read_json(SELECTION_FILE)?
+            .unwrap_or_else(CardSelection::new))
+    }
+
+    pub fn write_selection(&self, selection: &CardSelection) -> io::Result<()> {
+        self.write_json(SELECTION_FILE, selection)
+    }
+
+    /// Add an entry; returns `false` if it was already selected.
+    pub fn add_to_selection(&self, entry: SelectionEntry) -> io::Result<bool> {
+        let mut selection = self.selection()?;
+        if selection.entries.contains(&entry) {
+            return Ok(false);
+        }
+        selection.entries.push(entry);
+        self.write_selection(&selection).map(|()| true)
+    }
+
+    /// Remove an entry; returns `false` if it was not selected.
+    pub fn remove_from_selection(&self, entry: &SelectionEntry) -> io::Result<bool> {
+        let mut selection = self.selection()?;
+        let before = selection.entries.len();
+        selection.entries.retain(|e| e != entry);
+        if selection.entries.len() == before {
+            return Ok(false);
+        }
+        self.write_selection(&selection).map(|()| true)
+    }
+
+    /// The Card Manifest (empty if none was saved).
+    pub fn manifest(&self) -> io::Result<CardManifest> {
+        Ok(self
+            .read_json(MANIFEST_FILE)?
+            .unwrap_or_else(CardManifest::new))
+    }
+
+    /// Save the Card Manifest atomically.
+    pub fn write_manifest(&self, manifest: &CardManifest) -> io::Result<()> {
+        self.write_json(MANIFEST_FILE, manifest)
+    }
+
+    /// Absolute path of a Card-relative, `/`-separated path. Refuses paths
+    /// that could leave the Card (absolute, `..`, empty).
+    pub fn path(&self, relative: &str) -> io::Result<PathBuf> {
+        let rel = Path::new(relative);
+        let normal =
+            !relative.is_empty() && rel.components().all(|c| matches!(c, Component::Normal(_)));
+        if !normal {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("not a Card-relative path: {relative:?}"),
+            ));
+        }
+        Ok(self.root.join(rel))
+    }
+
+    /// Size of a file on the Card, or `None` if there is no file there.
+    pub fn file_size(&self, relative: &str) -> Option<u64> {
+        let meta = fs::metadata(self.path(relative).ok()?).ok()?;
+        meta.is_file().then_some(meta.len())
+    }
+
+    fn read_json<T: DeserializeOwned>(&self, relative: &str) -> io::Result<Option<T>> {
+        match fs::read(self.root.join(relative)) {
+            Ok(bytes) => serde_json::from_slice(&bytes).map(Some).map_err(|e| {
+                io::Error::new(io::ErrorKind::InvalidData, format!("{relative}: {e}"))
+            }),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Write to a sibling temp file, flush it to disk, rename over the target.
+    fn write_json<T: Serialize>(&self, relative: &str, value: &T) -> io::Result<()> {
+        let target = self.root.join(relative);
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let tmp = target.with_extension("json.tmp");
+        let bytes = serde_json::to_vec_pretty(value)?;
+        let mut file = fs::File::create(&tmp)?;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&tmp, &target)
     }
 }
