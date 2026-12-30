@@ -6,7 +6,9 @@ use std::time::Duration;
 
 use tokio::sync::{Mutex, Semaphore};
 
-use crate::transcoding::cache::{cache_key, cache_path, metadata_fingerprint, TrackTags};
+#[cfg(test)]
+use crate::transcoding::cache::{cache_key, metadata_fingerprint};
+use crate::transcoding::cache::{cache_path, encoded_key, TrackTags};
 #[cfg(test)]
 use crate::transcoding::encoder::EncodeFuture;
 use crate::transcoding::encoder::{EncodeRequest, Encoder};
@@ -82,7 +84,7 @@ impl TranscodeService {
             anyhow::bail!("source file not found: {}", src.display());
         }
 
-        let key = cache_key(audio_hash, &metadata_fingerprint(tags), profile);
+        let key = encoded_key(audio_hash, tags, profile);
         let dst = cache_path(&self.root, &key, profile);
 
         if tokio::fs::try_exists(&dst).await.unwrap_or(false) {

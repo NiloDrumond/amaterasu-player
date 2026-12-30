@@ -18,7 +18,7 @@ use crate::{
     repositories::TrackRepository,
     state::AppState,
     streaming::range_parser::{parse_range, RangeError},
-    transcoding::{TrackTags, TranscodeProfile},
+    transcoding::{version::passthrough_version, TrackTags, TranscodeProfile},
 };
 
 const HTTP_DATE_FMT: &str = "%a, %d %b %Y %H:%M:%S GMT";
@@ -277,22 +277,8 @@ fn etag_for(
 ) -> String {
     if profile.is_passthrough() {
         // Historical format, byte-for-byte: existing client caches stay valid
-        // across this upgrade.
-        return if track.audio_hash.len() >= 8 {
-            let hex: String = track
-                .audio_hash
-                .iter()
-                .take(8)
-                .map(|b| format!("{:02x}", b))
-                .collect();
-            format!("W/\"{hex}\"")
-        } else {
-            let mtime = track
-                .file_modified_at
-                .map(|t| t.timestamp())
-                .unwrap_or_default();
-            format!("W/\"{mtime}-{total}\"")
-        };
+        // across this upgrade. It is also the Card's content version.
+        return format!("W/\"{}\"", passthrough_version(track, total));
     }
 
     // `source` is the cache file `resolve_source` already produced, and its
