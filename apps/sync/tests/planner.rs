@@ -16,11 +16,11 @@ fn track(n: u128, path: &str, version: &str, bytes: u64) -> ListedTrack {
     ListedTrack {
         track_id: id(n),
         path: path.to_owned(),
-        artist: None,
-        title: String::new(),
         version: version.to_owned(),
         duration_ms: 200_000,
         estimated_bytes: bytes,
+        artist: None,
+        title: None,
         entries: vec![],
     }
 }
@@ -449,6 +449,7 @@ fn written_playlist(n: u128, path: &str, track_ids: &[u128]) -> ManifestPlaylist
         track_ids: track_ids.iter().copied().map(id).collect(),
         size: 120,
         written_at_ms: 1,
+        style: Some(PlayerModel::echo_nano().playlist_style),
     }
 }
 

@@ -26,15 +26,16 @@ pub struct ListedTrack {
     pub track_id: Uuid,
     /// Card-relative path with `/` separators, e.g. `Music/A/B (2001)/01-01 - T.mp3`.
     pub path: String,
-    /// The artist and title tags the file carries, for `#EXTINF` lines.
-    #[serde(default)]
-    pub artist: Option<String>,
-    #[serde(default)]
-    pub title: String,
     /// Content version: changes exactly when the downloaded bytes would.
     pub version: String,
     pub duration_ms: u64,
     pub estimated_bytes: u64,
+    /// Track artist, for playlist `#EXTINF` lines.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artist: Option<String>,
+    /// Track title, for playlist `#EXTINF` lines.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     /// Indices into the request's selection of the entries that resolved
     /// this track, ascending.
     #[serde(default)]

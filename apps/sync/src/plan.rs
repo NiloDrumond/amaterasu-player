@@ -188,10 +188,23 @@ pub fn plan(input: &PlanInput) -> Plan {
         }
     }
 
+    // A playlist names its tracks' paths and tags: when one of them moves
+    // or is rewritten, the playlist is too.
+    let touched: BTreeSet<Uuid> = moves
+        .iter()
+        .chain(&writes)
+        .filter_map(|a| match a {
+            Action::Move { track_id, .. }
+            | Action::Add { track_id, .. }
+            | Action::Replace { track_id, .. } => Some(*track_id),
+            _ => None,
+        })
+        .collect();
+
     let mut actions = deletes;
     actions.extend(moves);
     actions.extend(writes);
-    actions.extend(plan_playlists(input));
+    actions.extend(plan_playlists(input, &touched));
 
     let mut final_track_count = listed.len() as u64;
     if input.model.playlists_count_toward_limit {
@@ -212,9 +225,11 @@ pub fn plan(input: &PlanInput) -> Plan {
 }
 
 /// Playlist deletes, then playlist writes. A playlist is rewritten when it is
-/// new, its file moved or is not intact, or its tracks or their order differ
-/// from what was last written. Playlist bytes are too small to budget.
-fn plan_playlists(input: &PlanInput) -> Vec<Action> {
+/// new, its file moved or is not intact, its tracks or their order differ
+/// from what was last written, one of its tracks is `touched` (moved, added
+/// or replaced), or it was written in another playlist style. Playlist bytes
+/// are too small to budget.
+fn plan_playlists(input: &PlanInput, touched: &BTreeSet<Uuid>) -> Vec<Action> {
     let style = &input.model.playlist_style;
     let wanted: BTreeMap<Uuid, (String, &ListedPlaylist)> = input
         .listing
@@ -246,9 +261,11 @@ fn plan_playlists(input: &PlanInput) -> Vec<Action> {
         if !seen.insert(p.playlist_id) {
             continue;
         }
-        let up_to_date = current
-            .get(&p.playlist_id)
-            .is_some_and(|entry| entry.track_ids == p.track_ids);
+        let up_to_date = current.get(&p.playlist_id).is_some_and(|entry| {
+            entry.track_ids == p.track_ids
+                && entry.style.as_ref() == Some(style)
+                && !entry.track_ids.iter().any(|id| touched.contains(id))
+        });
         if !up_to_date {
             writes.push(Action::WritePlaylist {
                 playlist_id: p.playlist_id,

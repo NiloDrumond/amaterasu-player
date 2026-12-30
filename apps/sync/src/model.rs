@@ -35,6 +35,34 @@ pub struct PlaylistStyle {
     pub entry_limit: Option<u32>,
 }
 
+/// Changes to a model's [`PlaylistStyle`], kept in the Card binding
+/// (`.amaterasu/card.json`, key `playlistStyle`) so the format can follow
+/// the device without a new release. Every field is optional; absent fields
+/// keep the model's value. Example:
+///
+/// ```json
+/// "playlistStyle": { "location": "Playlists", "extension": "m3u8",
+///                    "separator": "\\", "relativeBase": "playlistFolder",
+///                    "bom": true, "entryLimit": 1000 }
+/// ```
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PlaylistStyleOverride {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extension: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub separator: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relative_base: Option<RelativeBase>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bom: Option<bool>,
+    /// `0` means no limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry_limit: Option<u32>,
+}
+
 /// What playlist entries are relative to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -76,6 +104,23 @@ impl PlayerModel {
 }
 
 impl PlaylistStyle {
+    /// This style with `changes` applied.
+    pub fn with(&self, changes: &PlaylistStyleOverride) -> Self {
+        let c = changes.clone();
+        PlaylistStyle {
+            location: c.location.unwrap_or_else(|| self.location.clone()),
+            extension: c.extension.unwrap_or_else(|| self.extension.clone()),
+            separator: c.separator.unwrap_or_else(|| self.separator.clone()),
+            relative_base: c.relative_base.unwrap_or(self.relative_base),
+            bom: c.bom.unwrap_or(self.bom),
+            entry_limit: match c.entry_limit {
+                Some(0) => None,
+                Some(n) => Some(n),
+                None => self.entry_limit,
+            },
+        }
+    }
+
     /// Card-relative path of a playlist file for a listing `file_name` stem.
     pub fn file_path(&self, file_name: &str) -> String {
         let location = self.location.trim_matches('/');
