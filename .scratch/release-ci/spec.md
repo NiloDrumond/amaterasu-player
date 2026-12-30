@@ -1,6 +1,6 @@
 # Release CI (P6c)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 Builds the P6c section of `docs/android-app-design.md`. Depends on P6b (`.scratch/capacitor-shell/spec.md`), whose Android project, mise tasks and Gradle release guard it builds on.
 

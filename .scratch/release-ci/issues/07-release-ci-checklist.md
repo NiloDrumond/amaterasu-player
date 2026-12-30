@@ -4,8 +4,12 @@
 
 **Blocked by:** 01, 05, 06
 
-**Status:** ready-for-human
+**Status:** resolved
 
 - [x] The checklist exists and covers every listed item, with the prerequisites first
-- [ ] Walked by a human, results recorded (human)
-- [ ] P6b's ticket 08 and its app-update row are updated once walked (human)
+- [x] Walked by a human, results recorded (human)
+- [x] P6b's ticket 08 and its app-update row are updated once walked (human)
+
+## Comments
+
+**2026-12-18, walk:** walked by the maintainer, results in `docs/release-ci-checklist.md`. Accepted gaps, as the app has one user for now: "A second nightly upgrades the first" was skipped, and the upgrade over `v0.2.0` used a locally built signed APK rather than a `v0.2.1` release. P6b's ticket 08 is resolved and its "App update" row is ticked.

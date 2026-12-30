@@ -223,16 +223,19 @@ starts in a launch; refusing must not stop playback.
 The "Wi-Fi only" checkbox is on the Downloads page, in the app only, on by
 default.
 
-- [ ] **Waiting on cellular:** with Wi-Fi off and mobile data on, start a
+- [x] **Waiting on cellular:** with Wi-Fi off and mobile data on, start a
       download. Nothing is fetched; the track rows show "Waiting for Wi-Fi",
       and so does the Downloads page.
-- [ ] **Resuming on Wi-Fi:** turn Wi-Fi on. The waiting tracks start in queue
+- [x] **Resuming on Wi-Fi:** turn Wi-Fi on. The waiting tracks start in queue
       order.
-- [ ] **Turning the setting off** on cellular starts them too.
-- [ ] **A track aborted when Wi-Fi drops:** start a large album on Wi-Fi,
+- [x] **Turning the setting off** on cellular starts them too.
+- [x] **A track aborted when Wi-Fi drops:** start a large album on Wi-Fi,
       turn Wi-Fi off mid-track (mobile data on). The running track is
       aborted, shows "Waiting for Wi-Fi", stores nothing, and restarts from
       the beginning when Wi-Fi comes back, with no retry used.
+      *Walked 2026-12-18 with the signed `v0.2.0` release build against the
+      deployed Server over mobile data, not a `mise run mobile:apk` debug
+      build on the LAN; see `docs/release-ci-checklist.md`.*
 
 ## Cancel and failures (ticket 07)
 
@@ -277,10 +280,13 @@ default.
 
 ## App update
 
-- [ ] Change something visible in the web bundle (or build from a newer
+- [x] Change something visible in the web bundle (or build from a newer
       commit), `mise run mobile:apk`, `adb install -r` over the installed app.
       The app shows the **new** bundle at once, with the address, session
       and Downloads kept.
+      *Walked 2026-12-18 with a locally built signed APK installed over the
+      `v0.2.0` release, not a `mise run mobile:apk` debug build; see
+      `docs/release-ci-checklist.md`.*
 
 ## Client logs (ticket 05)
 

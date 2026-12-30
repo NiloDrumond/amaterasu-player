@@ -6,14 +6,12 @@ The queue takes a network-kind source as an injected dependency, like `Connectiv
 
 **Blocked by:** 02, 06
 
-**Status:** ready-for-human (only the phone walk is left: it needs a Server reachable off the LAN)
+**Status:** resolved
 
 - [x] `downloads.test.ts`: each Wi-Fi only case under "Download queue (web, unit)" in the spec's Testing Decisions
 - [x] The setting shows on the Downloads page in the app only
 - [x] `mise run check` is at 0 errors and 0 warnings, the web tests pass, and the debug APK still builds
-- [ ] On a phone (human, ticket 10's checklist): waiting on cellular, resuming on Wi-Fi, abort when Wi-Fi drops
-
-**Note:** every box but the phone one is done; Status stays `ready-for-agent` until that one is walked.
+- [x] On a phone (human, ticket 10's checklist): waiting on cellular, resuming on Wi-Fi, abort when Wi-Fi drops
 
 **Done:**
 - `$lib/state/network-kind.ts`: `NetworkKindSource` (`current()`, `subscribe()`). In the app it reads `connectionType` from the injected `Network` plugin, `unknown` until `getStatus()` answers; in the browser it is always `unknown`, so nothing is held.
@@ -25,3 +23,5 @@ The queue takes a network-kind source as an injected dependency, like `Connectiv
 ## Comments
 
 **2026-12-15, phone walk:** not testable yet, because the only reachable Server is on local Wi-Fi. Check it against the production Server once it runs P6b. The listener considers it low priority.
+
+**2026-12-18, phone walk:** all four Wi-Fi only rows passed with the signed `v0.2.0` release build against the deployed Server over mobile data (waiting on cellular, resuming on Wi-Fi, turning the setting off, a track aborted when Wi-Fi drops). Walked as part of `docs/release-ci-checklist.md`.

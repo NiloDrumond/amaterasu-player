@@ -44,14 +44,14 @@ the bug goes in a new ticket.
 
 Fill in before starting:
 
-- **Date:**
-- **Walked by:**
-- **Merge commit on `main`:** `…`
-- **`v0.2.0` commit:** `…`, and the later release tag used: `v…` at `…`
-- **Phone:** model, Android version
-- **Deployed Server:** address, and the version `GET /api/server` reports
-- **Account:**
-- **Key fingerprint (SHA-256)** shown by the wizard: `…`
+- **Date:** 2026-12-18
+- **Walked by:** Nilo Drumond (maintainer)
+- **Merge commit on `main`:** `9bb57d9` ("Mobile (#3)", a squash merge of `mobile` at `c9e5110`)
+- **`v0.2.0` commit:** `9bb57d9`, and the later release tag used: none. The upgrade over `v0.2.0` was walked with a locally built signed APK instead of a `v0.2.1` release.
+- **Phone:** not recorded
+- **Deployed Server:** not recorded; it reports `0.2.0` from `GET /api/server` (the image from the `v0.2.0` tag)
+- **Account:** not recorded
+- **Key fingerprint (SHA-256)** shown by the wizard: `f21c1d4cd9c5ced722669821121192c37e36f48ac9de1742a02276168236c3f3` (read by `apksigner` from `amaterasu-0.2.0.apk`, signer `CN=Amaterasu`)
 
 ## Tools
 
@@ -143,11 +143,11 @@ no-warning and the Wi-Fi only rows need it.
 
 On the pull request from prerequisite 1.
 
-- [ ] The pull request's `Android APK` run is green and its `Build APK` job
+- [x] The pull request's `Android APK` run is green and its `Build APK` job
       ran **Assemble debug APK**, not the signed step. The run's summary
       lists an artifact named `amaterasu-<versionName>-debug`, where
       `versionName` is `<base>-nightly.<run>+g<hash>`.
-- [ ] The artifact's `app-debug.apk` installs on a phone
+- [x] The artifact's `app-debug.apk` installs on a phone
       (`gh run download <run-id>`, then `adb install -r`), shows
       **"Amaterasu"** in the launcher, and opens on onboarding. `aapt2` shows
       package `dev.amaterasu.player` and the run number as `versionCode`.
@@ -156,17 +156,17 @@ On the pull request from prerequisite 1.
 
 ## Release key wizard
 
-- [ ] The wizard creates the keystore at the chosen path, shows the key's
+- [x] The wizard creates the keystore at the chosen path, shows the key's
       SHA-256 fingerprint (copy it into the walk record), and will not go on
       to the secrets until "Have you backed up the keystore, its password and
       the alias?" is answered yes.
-- [ ] The backup exists outside GitHub: the keystore file, its password and
+- [x] The backup exists outside GitHub: the keystore file, its password and
       the alias (for example a password manager entry with the file attached,
       plus an offline copy). Record where, not the values.
-- [ ] `gh secret list` shows the four signing secrets.
-- [ ] `git status` shows no keystore in the repository (`*.jks` and
+- [x] `gh secret list` shows the four signing secrets.
+- [x] `git status` shows no keystore in the repository (`*.jks` and
       `*.keystore` are git-ignored).
-- [ ] **Refusing to overwrite:** run the wizard again. Stage 1 warns that the
+- [x] **Refusing to overwrite:** run the wizard again. Stage 1 warns that the
       four secrets already exist and stops on "Replace them with the key this
       wizard sets?" Answer no: it stops with "nothing was changed". (Do not
       answer yes: that would replace the release key.)
@@ -175,18 +175,18 @@ On the pull request from prerequisite 1.
 
 After prerequisite 2, with the re-run (or a new push to `main`) green.
 
-- [ ] The run's `Publish nightly` job is green. The repository's releases
+- [x] The run's `Publish nightly` job is green. The repository's releases
       show one **pre-release** named "Nightly `<versionName>`", tag
       `nightly`, pointing at the built commit, with exactly one asset,
       `amaterasu-nightly.apk`. It is not marked "Latest".
-- [ ] `aapt2` on `amaterasu-nightly.apk`: package
+- [x] `aapt2` on `amaterasu-nightly.apk`: package
       `dev.amaterasu.player.nightly`, label "Amaterasu Nightly",
       `versionCode` the run number, `versionName`
       `0.2.0-nightly.<run>+g<hash>` (the hash of the built commit).
       `apksigner` shows the wizard's SHA-256 fingerprint.
-- [ ] No `Publish Docker image` run and no `Android APK` release build was
+- [x] No `Publish Docker image` run and no `Android APK` release build was
       started by the `nightly` tag (`gh run list` shows none for it).
-- [ ] **Workflow-touching commits:** this is the first nightly built from a
+- [x] **Workflow-touching commits:** this is the first nightly built from a
       commit that changes `.github/workflows/` (the merge brings in
       `android-apk.yml`). GitHub may refuse to move or create the `nightly`
       tag with `GITHUB_TOKEN` there, because the token lacks the `workflows`
@@ -198,24 +198,24 @@ After prerequisite 2, with the re-run (or a new push to `main`) green.
 
 After prerequisite 3.
 
-- [ ] The tag's `Android APK` run is green, with `Publish release` run and
+- [x] The tag's `Android APK` run is green, with `Publish release` run and
       `Publish nightly` skipped. The `v0.2.0` GitHub Release exists (titled
       "Amaterasu 0.2.0" unless one was made by hand first) with the asset
       `amaterasu-0.2.0.apk`.
-- [ ] `aapt2` on `amaterasu-0.2.0.apk`: package `dev.amaterasu.player`, label
+- [x] `aapt2` on `amaterasu-0.2.0.apk`: package `dev.amaterasu.player`, label
       "Amaterasu", `versionCode` `2000`, `versionName` `0.2.0`. `apksigner`
       shows the wizard's fingerprint, the same as the nightly's.
-- [ ] The tag's `Publish Docker image` run is green and the image is on
+- [x] The tag's `Publish Docker image` run is green and the image is on
       Docker Hub as `nilodrumond/amaterasu-player:0.2.0` (and `0.2`).
       A container from it reports `0.2.0` at `GET /api/server` (prerequisite
       4 shows this on the deployed Server).
 
 ## Release app on a phone
 
-- [ ] `amaterasu-0.2.0.apk`, downloaded **in the phone's browser** from the
+- [x] `amaterasu-0.2.0.apk`, downloaded **in the phone's browser** from the
       release page, installs. The launcher shows **"Amaterasu"**; Settings →
       Apps → Amaterasu shows version `0.2.0`.
-- [ ] **No too-old warning:** onboarding with the deployed `0.2.0` Server's
+- [x] **No too-old warning:** onboarding with the deployed `0.2.0` Server's
       `https://` address goes straight to sign-in, with no "older than the
       minimum" warning. Sign in, browse, and stream a track with sound.
 
@@ -223,17 +223,20 @@ After prerequisite 3.
 
 With the release app installed and signed in from the rows above.
 
-- [ ] `amaterasu-nightly.apk` installs **next to** the release app:
+- [x] `amaterasu-nightly.apk` installs **next to** the release app:
       `adb shell pm list packages | grep amaterasu` lists both
       `dev.amaterasu.player` and `dev.amaterasu.player.nightly`, and the
       launcher shows both "Amaterasu" and "Amaterasu Nightly".
-- [ ] **Its own data:** the nightly opens on onboarding (no stored address,
+- [x] **Its own data:** the nightly opens on onboarding (no stored address,
       no session), and its Downloads page is empty while the release app
       keeps its own. Onboard the nightly against the same Server: no too-old
       warning (its base version is `0.2.0`). Download a track in one app: it
       does not appear in the other.
 
 ## A second nightly upgrades the first
+
+*Not walked: skipped by the maintainer for now (2026-12-18). Only the
+maintainer uses the nightly so far.*
 
 - [ ] Start another nightly: push any commit to `main` (ticking this file is
       enough) or `gh workflow run android-apk.yml --ref main`. The `nightly`
@@ -256,11 +259,14 @@ Docker image, which is fine.
 Before installing, in the `v0.2.0` release app: stay signed in, Download an
 album, and note the Downloads page's count and size.
 
-- [ ] `amaterasu-0.2.1.apk` (from the `v0.2.1` release) installs **over**
+*Walked with a locally built signed APK in place of a `v0.2.1` release;
+no `v0.2.1` tag was made.*
+
+- [x] `amaterasu-0.2.1.apk` (from the `v0.2.1` release) installs **over**
       `v0.2.0` without an uninstall and without Android calling it a
       downgrade or a conflicting app. Settings → Apps → Amaterasu shows
       `0.2.1`; `dumpsys` shows `versionCode` `2001`.
-- [ ] On the first launch after the update, the app shows the **new** bundle
+- [x] On the first launch after the update, the app shows the **new** bundle
       at once (the visible change is there, no second launch needed), with
       the Server address, the session and the Downloads (same count and
       size, and they play offline) kept. This is the "App update" row of
@@ -273,13 +279,13 @@ Server, which is reachable over mobile data. The "Wi-Fi only" checkbox is on
 the Downloads page, on by default. These are the four rows of "Wi-Fi only
 (ticket 08)" in `docs/capacitor-shell-checklist.md`.
 
-- [ ] **Waiting on cellular:** with Wi-Fi off and mobile data on, start a
+- [x] **Waiting on cellular:** with Wi-Fi off and mobile data on, start a
       download. Nothing is fetched; the track rows show "Waiting for Wi-Fi",
       and so does the Downloads page.
-- [ ] **Resuming on Wi-Fi:** turn Wi-Fi on. The waiting tracks start in queue
+- [x] **Resuming on Wi-Fi:** turn Wi-Fi on. The waiting tracks start in queue
       order.
-- [ ] **Turning the setting off** on cellular starts them too.
-- [ ] **A track aborted when Wi-Fi drops:** start a large album on Wi-Fi,
+- [x] **Turning the setting off** on cellular starts them too.
+- [x] **A track aborted when Wi-Fi drops:** start a large album on Wi-Fi,
       turn Wi-Fi off mid-track (mobile data on). The running track is
       aborted, shows "Waiting for Wi-Fi", stores nothing, and restarts from
       the beginning when Wi-Fi comes back, with no retry used.
@@ -300,10 +306,11 @@ Once walked:
 
 Record here:
 
-- Did the first push to `main` fail on the missing secrets as expected? **…**
+- Did the first push to `main` fail on the missing secrets as expected? **Yes.** Re-runs kept failing until the wizard was run with `gh` signed in as the repository owner; a work token in `GITHUB_TOKEN` had kept the secrets from being set.
 - Did GitHub refuse to move the `nightly` tag to the workflow-touching
-  commit (missing `workflows` permission)? **…**
-- Key fingerprint matches across nightly and release APKs? **…**
-- Ticket 08 closed? **…**
-- P6b's app-update row closed? **…**
+  commit (missing `workflows` permission)? **No.** `Publish nightly` was green.
+- Key fingerprint matches across nightly and release APKs? **Yes.**
+- Ticket 08 closed? **Yes**, all four Wi-Fi only rows passed.
+- P6b's app-update row closed? **Yes**, walked with a locally built signed APK over `v0.2.0`.
+- **Incident:** on 2026-12-18 the Codeberg push mirror synced over GitHub. It reset `main` to `be810e0`, deleted `mobile`, `nightly` and `v0.2.0`, and turned both releases into drafts. The refs were pushed back, both releases were published again by hand, and the mirror was removed. The workflow never clears a release's draft flag.
 - New tickets opened: **…**

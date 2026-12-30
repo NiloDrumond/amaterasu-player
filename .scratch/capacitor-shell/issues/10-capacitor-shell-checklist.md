@@ -4,7 +4,7 @@
 
 **Blocked by:** 06, 07, 08, 09
 
-**Status:** ready-for-human (rows left: Wi-Fi only, app update, storage persistence and orphan reconciliation)
+**Status:** ready-for-human (rows left: storage persistence and orphan reconciliation)
 
 - [x] The checklist exists and covers every listed item (`docs/capacitor-shell-checklist.md`)
 - [ ] Walked on a phone, results recorded (human)
