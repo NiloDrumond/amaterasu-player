@@ -14,7 +14,8 @@
 //!   user's config directory.
 //! - [`kind`]: the Card Selection kinds, their words and library lookups.
 //! - [`cli`], [`app`], [`selection`]: the command line, its commands, and the
-//!   pure parts of `select` (name matching, per-entry totals).
+//!   pure parts of `select` (name matching, per-entry totals); `output`
+//!   prints plans, summaries and progress for them.
 
 pub mod api;
 pub mod app;
@@ -27,6 +28,7 @@ pub mod kind;
 pub mod listing;
 pub mod m3u;
 pub mod model;
+mod output;
 pub mod plan;
 pub mod selection;
 pub mod session;
