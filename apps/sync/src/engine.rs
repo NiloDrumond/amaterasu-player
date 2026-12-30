@@ -393,6 +393,20 @@ struct Executor<'a> {
     stop: Mutex<Option<SyncError>>,
 }
 
+/// What a manifest entry, and so a file on the Card, belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Owner {
+    Track(Uuid),
+    Playlist(Uuid),
+}
+
+/// Tracks are the common case: a bare id is a track's.
+impl From<Uuid> for Owner {
+    fn from(track_id: Uuid) -> Self {
+        Owner::Track(track_id)
+    }
+}
+
 /// A download that did not land.
 enum Outcome {
     Failed(String),
@@ -408,7 +422,7 @@ impl Executor<'_> {
         let mut playlists = Vec::new();
         for action in &actions {
             match action {
-                Action::Delete { track_id, path } => self.delete(*track_id, path),
+                Action::Delete { track_id, path } => self.delete(Owner::Track(*track_id), path),
                 Action::Move { track_id, from, to } => moves.push((*track_id, from, to)),
                 Action::Add { .. } | Action::Replace { .. } => writes.push(action),
                 Action::WritePlaylist { .. } | Action::DeletePlaylist { .. } => {
@@ -432,7 +446,7 @@ impl Executor<'_> {
             }
             match action {
                 Action::DeletePlaylist { playlist_id, path } => {
-                    self.delete_playlist(*playlist_id, path)
+                    self.delete(Owner::Playlist(*playlist_id), path)
                 }
                 Action::WritePlaylist {
                     playlist_id,
@@ -456,12 +470,21 @@ impl Executor<'_> {
         self.stop.lock().unwrap().get_or_insert(e);
     }
 
-    fn fail(&self, track_id: Uuid, path: &str, reason: impl fmt::Display) {
-        self.report.lock().unwrap().failed.push(TrackIssue {
-            track_id,
-            path: path.to_owned(),
-            reason: reason.to_string(),
-        });
+    fn fail(&self, owner: impl Into<Owner>, path: &str, reason: impl fmt::Display) {
+        let (path, reason) = (path.to_owned(), reason.to_string());
+        let mut report = self.report.lock().unwrap();
+        match owner.into() {
+            Owner::Track(track_id) => report.failed.push(TrackIssue {
+                track_id,
+                path,
+                reason,
+            }),
+            Owner::Playlist(playlist_id) => report.failed_playlists.push(PlaylistIssue {
+                playlist_id,
+                path,
+                reason,
+            }),
+        }
     }
 
     /// Change the manifest and save it at once.
@@ -473,27 +496,33 @@ impl Executor<'_> {
         }
     }
 
-    /// Whether another manifest entry than `track_id`'s names `path`.
-    fn claimed_by_other(&self, path: &str, track_id: Uuid) -> bool {
+    /// Who the manifest says holds `path`, if anyone.
+    fn holders(&self, path: &str) -> Vec<Owner> {
         let manifest = self.manifest.lock().unwrap();
-        manifest
+        let tracks = manifest
             .tracks
             .iter()
-            .any(|t| t.path == path && t.track_id != track_id)
-            || manifest.playlists.iter().any(|p| p.path == path)
+            .filter(|t| t.path == path)
+            .map(|t| Owner::Track(t.track_id));
+        let playlists = manifest
+            .playlists
+            .iter()
+            .filter(|p| p.path == path)
+            .map(|p| Owner::Playlist(p.playlist_id));
+        tracks.chain(playlists).collect()
     }
 
-    /// The tool may write at `path` for `track_id` only if nothing is there
-    /// or what is there is that track's own file.
-    fn may_write(&self, path: &str, track_id: Uuid) -> Result<PathBuf, String> {
+    /// Whether another manifest entry than `owner`'s names `path`.
+    fn claimed_by_other(&self, path: &str, owner: impl Into<Owner>) -> bool {
+        let owner = owner.into();
+        self.holders(path).iter().any(|h| *h != owner)
+    }
+
+    /// The tool may write at `path` for `owner` only if nothing is there or
+    /// what is there is `owner`'s own file.
+    fn may_write(&self, path: &str, owner: impl Into<Owner>) -> Result<PathBuf, String> {
         let target = self.card.path(path).map_err(|e| e.to_string())?;
-        let own = self
-            .manifest
-            .lock()
-            .unwrap()
-            .tracks
-            .iter()
-            .any(|t| t.path == path && t.track_id == track_id);
+        let own = self.holders(path).contains(&owner.into());
         if !own && fs::symlink_metadata(&target).is_ok() {
             return Err(format!(
                 "{path} already holds a file the tool did not write"
@@ -502,14 +531,23 @@ impl Executor<'_> {
         Ok(target)
     }
 
-    fn delete(&self, track_id: Uuid, path: &str) {
-        if !self.claimed_by_other(path, track_id) {
+    /// Remove `owner`'s file (unless another entry now holds the path) and
+    /// its manifest entry.
+    fn delete(&self, owner: Owner, path: &str) {
+        if !self.claimed_by_other(path, owner) {
             if let Err(e) = remove_file(self.card, path) {
-                return self.fail(track_id, path, e);
+                return self.fail(owner, path, e);
             }
         }
-        self.record(|m| m.tracks.retain(|t| t.track_id != track_id));
-        self.report.lock().unwrap().deleted += 1;
+        self.record(|m| match owner {
+            Owner::Track(id) => m.tracks.retain(|t| t.track_id != id),
+            Owner::Playlist(id) => m.playlists.retain(|p| p.playlist_id != id),
+        });
+        let mut report = self.report.lock().unwrap();
+        match owner {
+            Owner::Track(_) => report.deleted += 1,
+            Owner::Playlist(_) => report.playlists_deleted += 1,
+        }
     }
 
     /// Two phases, so tracks can swap paths: every source goes to its
@@ -665,38 +703,6 @@ impl Executor<'_> {
         }
     }
 
-    fn fail_playlist(&self, playlist_id: Uuid, path: &str, reason: impl fmt::Display) {
-        self.report
-            .lock()
-            .unwrap()
-            .failed_playlists
-            .push(PlaylistIssue {
-                playlist_id,
-                path: path.to_owned(),
-                reason: reason.to_string(),
-            });
-    }
-
-    /// Whether a track, or another playlist than `playlist_id`, owns `path`.
-    fn claimed_by_other_playlist(&self, path: &str, playlist_id: Uuid) -> bool {
-        let manifest = self.manifest.lock().unwrap();
-        manifest.tracks.iter().any(|t| t.path == path)
-            || manifest
-                .playlists
-                .iter()
-                .any(|p| p.path == path && p.playlist_id != playlist_id)
-    }
-
-    fn delete_playlist(&self, playlist_id: Uuid, path: &str) {
-        if !self.claimed_by_other_playlist(path, playlist_id) {
-            if let Err(e) = remove_file(self.card, path) {
-                return self.fail_playlist(playlist_id, path, e);
-            }
-        }
-        self.record(|m| m.playlists.retain(|p| p.playlist_id != playlist_id));
-        self.report.lock().unwrap().playlists_deleted += 1;
-    }
-
     /// Write the playlist with the listed tracks now on the Card, in order,
     /// pointing at the files the manifest records.
     fn write_playlist(&self, playlist_id: Uuid, path: &str, track_ids: &[Uuid]) {
@@ -743,26 +749,18 @@ impl Executor<'_> {
             (bytes, written)
         };
 
-        let target = match self.card.path(path) {
-            Ok(target) => target,
-            Err(e) => return self.fail_playlist(playlist_id, path, e),
+        let owner = Owner::Playlist(playlist_id);
+        let target = if self.claimed_by_other(path, owner) {
+            Err(format!(
+                "{path} already holds a file the tool did not write"
+            ))
+        } else {
+            self.may_write(path, owner)
         };
-        let own = self
-            .manifest
-            .lock()
-            .unwrap()
-            .playlists
-            .iter()
-            .any(|p| p.path == path && p.playlist_id == playlist_id);
-        if self.claimed_by_other_playlist(path, playlist_id)
-            || (!own && fs::symlink_metadata(&target).is_ok())
-        {
-            return self.fail_playlist(
-                playlist_id,
-                path,
-                format!("{path} already holds a file the tool did not write"),
-            );
-        }
+        let target = match target {
+            Ok(target) => target,
+            Err(e) => return self.fail(owner, path, e),
+        };
         let part = self
             .card
             .root()
@@ -776,7 +774,7 @@ impl Executor<'_> {
             .and_then(|()| place(&part, &target));
         if let Err(e) = landed {
             let _ = fs::remove_file(&part);
-            return self.fail_playlist(playlist_id, path, e);
+            return self.fail(owner, path, e);
         }
         self.record(|m| {
             m.playlists.retain(|p| p.playlist_id != playlist_id);
