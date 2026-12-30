@@ -37,8 +37,8 @@ step P1 of this plan and blocks most of the rest.
   No full library mirror, no sync engine.
 - **A transcode profile table with two entries** (`Mp3_320` default,
   `Opus_128` space-saver), applied to both downloads and streaming.
-- **Builds on GitHub Actions**, attached to GitHub Releases on the existing
-  push mirror, using the same `v*.*.*` tag trigger as `docker-publish.yml`.
+- **Builds on GitHub Actions**, attached to GitHub Releases on the GitHub
+  repository, using the same `v*.*.*` tag trigger as `docker-publish.yml`.
 
 ### Out of scope
 
@@ -591,7 +591,7 @@ a second origin before any Android work.
 
 ## P6c — Release CI
 
-`.github/workflows/android-release.yml`, on the GitHub push mirror alongside
+`.github/workflows/android-release.yml`, on the GitHub repository alongside
 the existing Docker workflow:
 
 - Pull requests build an unsigned debug APK, so packaging breakage surfaces on

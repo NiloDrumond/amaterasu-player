@@ -144,9 +144,9 @@ The installable and offline features (service worker, install prompt) need a sec
 Add Loki + Grafana for structured logging and prebuilt dashboards. The overlay is self-contained — download it plus the two dashboard JSON files into the same folder as your `docker-compose.yml`:
 
 ```bash
-curl -O https://codeberg.org/NiloDrumond/amaterasu-player/raw/branch/main/docker-compose.monitoring.yml
-curl -O https://codeberg.org/NiloDrumond/amaterasu-player/raw/branch/main/infra/grafana/dashboards/amaterasu-server-logs.json
-curl -O https://codeberg.org/NiloDrumond/amaterasu-player/raw/branch/main/infra/grafana/dashboards/amaterasu-web-logs.json
+curl -O https://raw.githubusercontent.com/NiloDrumond/amaterasu-player/main/docker-compose.monitoring.yml
+curl -O https://raw.githubusercontent.com/NiloDrumond/amaterasu-player/main/infra/grafana/dashboards/amaterasu-server-logs.json
+curl -O https://raw.githubusercontent.com/NiloDrumond/amaterasu-player/main/infra/grafana/dashboards/amaterasu-web-logs.json
 docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d
 ```
 

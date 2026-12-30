@@ -70,12 +70,11 @@ The `amaterasu` container runs three processes managed by an entrypoint script:
 ## Releasing
 
 Images are built and published to Docker Hub (`nilodrumond/amaterasu-player`) by GitHub
-Actions (`.github/workflows/docker-publish.yml`). The source lives on Codeberg and is
-push-mirrored to GitHub, which is what triggers the workflow.
+Actions (`.github/workflows/docker-publish.yml`), on the GitHub repository
+(`NiloDrumond/amaterasu-player`), where the source lives.
 
 - **Latest:** every push to `main` builds and pushes `:latest` (multi-arch: amd64 + arm64).
-- **Versioned release:** create and push a semver tag — the mirror forwards it to GitHub and
-  the workflow publishes `:1.0.0`, `:1.0`, `:1`, and `:latest`:
+- **Versioned release:** create and push a semver tag, and the workflow publishes `:1.0.0`, `:1.0`, `:1`, and `:latest`:
   ```bash
   git tag v1.0.0
   git push origin v1.0.0
@@ -89,9 +88,8 @@ locally without `--build-arg AMATERASU_VERSION=…` reports the Cargo version.
 
 One-time setup:
 
-- Create a **public** GitHub repo and configure a **Push Mirror** on Codeberg
-  (Settings → Repository → Push Mirror) targeting it with a GitHub PAT. A public repo gives
-  free GitHub-hosted arm64 runners (`ubuntu-24.04-arm`); without them the workflow would fall
-  back to slow QEMU emulation for arm64.
+- Keep the GitHub repo **public**. A public repo gives free GitHub-hosted arm64 runners
+  (`ubuntu-24.04-arm`); without them the workflow would fall back to slow QEMU emulation
+  for arm64.
 - Add repo secrets on GitHub: `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` (a Docker Hub access
   token, not the account password).
