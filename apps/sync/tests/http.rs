@@ -167,6 +167,7 @@ fn card_listing_reads_the_endpoints_response() {
 
     let listing = api.card_listing(&request()).unwrap();
 
+    assert!(!api.session_expired());
     assert_eq!(listing.instance_id, "7d1f6a52-3c1e-4f0b-9a57-2b8e4c0d9e11");
     assert_eq!(listing.tracks.len(), 2);
     assert_eq!(listing.tracks[0].artist.as_deref(), Some("Artist"));
@@ -250,6 +251,7 @@ fn an_expired_session_asks_to_sign_in_again() {
     let err = api.card_listing(&request()).unwrap_err();
 
     assert_eq!(err.kind, ApiErrorKind::Unauthorized);
+    assert!(api.session_expired());
     assert!(
         err.message.contains("sign in again"),
         "message: {}",

@@ -59,12 +59,11 @@ fn dispatch(cli: Cli, out: &mut dyn Write) -> Result<i32, Failure> {
         }
         Command::Select(command) => {
             let (binding, session) = bound(&card, &store, false)?;
-            let api = HttpServer::signed_in(&session).map_err(api_failure)?;
-            match command {
-                SelectCommand::Add(target) => select_add(&card, &api, &target, out),
-                SelectCommand::Remove(target) => select_remove(&card, &api, &target, out),
-                SelectCommand::List => select_list(&card, &binding, &api, out),
-            }
+            signed_in(&store, session, |api| match &command {
+                SelectCommand::Add(target) => select_add(&card, api, target, out),
+                SelectCommand::Remove(target) => select_remove(&card, api, target, out),
+                SelectCommand::List => select_list(&card, &binding, api, out),
+            })
         }
         Command::Sync {
             dry_run,
@@ -73,7 +72,6 @@ fn dispatch(cli: Cli, out: &mut dyn Write) -> Result<i32, Failure> {
             profile,
         } => {
             let (_, session) = bound(&card, &store, adopt)?;
-            let api = HttpServer::signed_in(&session).map_err(api_failure)?;
             let options = SyncOptions {
                 dry_run,
                 concurrency: usize::from(concurrency),
@@ -81,7 +79,9 @@ fn dispatch(cli: Cli, out: &mut dyn Write) -> Result<i32, Failure> {
                 adopt,
                 ..SyncOptions::default()
             };
-            run_sync(&card, &api, options, out)
+            signed_in(&store, session, |api| {
+                run_sync(&card, api, options.clone(), out)
+            })
         }
         Command::Status => status(&card, &store, out),
     }
@@ -97,6 +97,78 @@ fn api_failure(e: ApiError) -> Failure {
 
 fn write_failure(e: io::Error) -> Failure {
     format!("could not print: {e}")
+}
+
+/// Run `command` against the Server with `session`, offering to sign in
+/// again on an interactive terminal if the session turns out expired.
+fn signed_in<T>(
+    store: &SessionStore,
+    session: Session,
+    command: impl FnMut(&HttpServer) -> Result<T, Failure>,
+) -> Result<T, Failure> {
+    let interactive = io::stdin().is_terminal() && io::stderr().is_terminal();
+    let mut again = |old: &Session| sign_in_again(store, old);
+    with_session(
+        session,
+        |s| HttpServer::signed_in(s).map_err(api_failure),
+        HttpServer::session_expired,
+        interactive.then_some(&mut again as SignInAgain),
+        command,
+    )
+}
+
+/// Asks for a fresh session in place of an expired one; `Ok(None)` when the
+/// user declines.
+pub type SignInAgain<'a> = &'a mut dyn FnMut(&Session) -> Result<Option<Session>, Failure>;
+
+/// Run `command` connected with `session`. If it fails because the Server
+/// refused the session (`expired`) and `sign_in_again` is given (an
+/// interactive terminal), that is asked for a new session, and `command`
+/// runs once more with it. Declining (`Ok(None)`) keeps the first error.
+pub fn with_session<A, T>(
+    session: Session,
+    connect: impl Fn(&Session) -> Result<A, Failure>,
+    expired: impl Fn(&A) -> bool,
+    sign_in_again: Option<SignInAgain>,
+    mut command: impl FnMut(&A) -> Result<T, Failure>,
+) -> Result<T, Failure> {
+    let api = connect(&session)?;
+    let error = match command(&api) {
+        Ok(done) => return Ok(done),
+        Err(error) => error,
+    };
+    let Some(sign_in_again) = sign_in_again.filter(|_| expired(&api)) else {
+        return Err(error);
+    };
+    match sign_in_again(&session)? {
+        Some(fresh) => command(&connect(&fresh)?),
+        None => Err(error),
+    }
+}
+
+/// Ask on the terminal to sign in to `old`'s Server again as the same
+/// Account; keep the new session.
+fn sign_in_again(store: &SessionStore, old: &Session) -> Result<Option<Session>, Failure> {
+    eprint!(
+        "The session for {} has expired or was revoked. Sign in again as {}? [Y/n] ",
+        old.server, old.email
+    );
+    let mut answer = String::new();
+    io::stdin()
+        .lock()
+        .read_line(&mut answer)
+        .map_err(io_failure)?;
+    if !matches!(
+        answer.trim().to_ascii_lowercase().as_str(),
+        "" | "y" | "yes"
+    ) {
+        return Ok(None);
+    }
+    let password = rpassword::prompt_password("Password: ").map_err(|e| e.to_string())?;
+    let fresh = HttpServer::sign_in(&old.server, &old.email, &password).map_err(api_failure)?;
+    store.save(fresh.clone()).map_err(io_failure)?;
+    eprintln!("Signed in again as {}.", fresh.email);
+    Ok(Some(fresh))
 }
 
 /// The Card's binding and the stored session for its Server. With `adopt`,

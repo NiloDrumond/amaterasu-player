@@ -2,6 +2,7 @@
 //! (ADR 0002), plus sign-in and the library lookups `select` needs.
 
 use std::io::Write;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use reqwest::blocking::{Client, RequestBuilder, Response};
@@ -27,6 +28,8 @@ pub struct HttpServer {
     client: Client,
     base: String,
     session: Option<Session>,
+    /// Set once the Server refused the session as expired or revoked.
+    expired: AtomicBool,
 }
 
 /// Something in the library a selection entry can name.
@@ -51,6 +54,7 @@ impl HttpServer {
             client,
             base: normalize_address(address),
             session: None,
+            expired: AtomicBool::new(false),
         })
     }
 
@@ -115,6 +119,12 @@ impl HttpServer {
             email: me.email.unwrap_or_else(|| email.to_owned()),
             session_id: signed.session_id,
         })
+    }
+
+    /// Whether the Server has refused this client's session as expired or
+    /// revoked, so signing in again could help.
+    pub fn session_expired(&self) -> bool {
+        self.expired.load(Ordering::SeqCst)
     }
 
     /// End the session on the Server.
@@ -233,6 +243,7 @@ impl HttpServer {
         }
         let kind = classify(status);
         let message = if kind == ApiErrorKind::Unauthorized && self.session.is_some() {
+            self.expired.store(true, Ordering::SeqCst);
             format!(
                 "the session for {0} has expired or was revoked: sign in again with `amaterasu-sync login {0}`",
                 self.base
