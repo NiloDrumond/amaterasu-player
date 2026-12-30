@@ -6,6 +6,7 @@
 //! - [`listing`]: the Card Listing, as the Server sends it.
 //! - [`card`]: the [`card::Card`] boundary and what lives in `.amaterasu/`
 //!   (binding, Card Selection, Card Manifest).
+//! - [`m3u`]: the M3U writer, driven by the model's playlist style.
 //! - [`model`]: Player models and their rules.
 //! - [`plan`]: the planner, a pure function from those to a [`plan::Plan`].
 
@@ -14,5 +15,6 @@ pub mod card;
 pub mod engine;
 pub mod fake;
 pub mod listing;
+pub mod m3u;
 pub mod model;
 pub mod plan;

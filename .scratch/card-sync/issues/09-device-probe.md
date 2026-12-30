@@ -10,3 +10,5 @@
 - [ ] The `echo-nano` playlist style defaults and entry limit match the findings
 
 ## Comments
+
+- To try a variant without a code change, set `"playlistStyle"` in the Card's `.amaterasu/card.json` (for example `{ "location": "Playlists", "extension": "m3u8", "separator": "\\", "relativeBase": "playlistFolder", "bom": true }`) and re-run the sync: it moves or rewrites every playlist. The defaults live in `PlayerModel::echo_nano()` (`apps/sync/src/model.rs`).

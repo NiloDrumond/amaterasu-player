@@ -3,8 +3,10 @@
 //!
 //! Order: check the binding, clean stale `.part` files, fetch the Card
 //! Listing, plan, check the budget, then execute: deletes, moves, adds and
-//! replaces (concurrently), saving the Card Manifest after every file.
+//! replaces (concurrently), then playlists, saving the Card Manifest after
+//! every file.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
 use std::io::{self, Write};
@@ -16,8 +18,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 use crate::api::{ApiError, ApiErrorKind, ListingRequest, ServerApi, ServerIdentity};
-use crate::card::{Card, CardManifest, ManifestTrack, SelectionEntry, TMP_DIR};
-use crate::listing::CardListing;
+use crate::card::{Card, CardManifest, ManifestPlaylist, ManifestTrack, SelectionEntry, TMP_DIR};
+use crate::listing::{CardListing, ListedTrack};
+use crate::m3u::{self, M3uEntry};
 use crate::model::PlayerModel;
 use crate::plan::{plan, Action, ObservedFiles, Overage, Plan, PlanInput};
 
@@ -99,13 +102,50 @@ pub struct Report {
     /// Selection entries that no longer exist on the Server.
     pub missing_entries: Vec<SelectionEntry>,
     pub bytes_written: u64,
+    pub playlists_written: usize,
+    pub playlists_deleted: usize,
+    /// Playlist entries left out because their track is not on the Card.
+    pub omitted: Vec<OmittedEntry>,
+    /// Playlists that could not be written or deleted.
+    pub failed_playlists: Vec<PlaylistIssue>,
+    /// Listed playlists longer than the Player model's entry limit.
+    pub long_playlists: Vec<LongPlaylist>,
 }
 
 impl Report {
     /// Whether anything failed: the command line exits non-zero.
     pub fn has_failures(&self) -> bool {
-        !self.failed.is_empty()
+        !self.failed.is_empty() || !self.failed_playlists.is_empty()
     }
+}
+
+/// A playlist entry that was not written: its track is not on the Card
+/// (it failed, was skipped, or is not listed). The next sync adds it back
+/// once the track lands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OmittedEntry {
+    pub playlist_id: Uuid,
+    /// Card-relative path of the playlist file.
+    pub playlist_path: String,
+    pub track_id: Uuid,
+}
+
+/// One playlist the sync could not handle, and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlaylistIssue {
+    pub playlist_id: Uuid,
+    pub path: String,
+    pub reason: String,
+}
+
+/// A playlist with more entries than the player reads: it gets cut off on
+/// the device.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LongPlaylist {
+    pub playlist_id: Uuid,
+    pub name: String,
+    pub entries: usize,
+    pub limit: u32,
 }
 
 /// One track the sync could not handle, and why.
@@ -183,7 +223,8 @@ pub fn sync(api: &dyn ServerApi, card: &Card, options: &SyncOptions) -> Result<R
             server,
         });
     }
-    let model = PlayerModel::by_name(&binding.model)
+    let model = binding
+        .player_model()
         .ok_or_else(|| SyncError::UnknownModel(binding.model.clone()))?;
     let profile = options
         .profile
@@ -215,8 +256,30 @@ pub fn sync(api: &dyn ServerApi, card: &Card, options: &SyncOptions) -> Result<R
         free_space: card.free_space()?,
     });
 
+    let long_playlists = model
+        .playlist_style
+        .entry_limit
+        .map(|limit| {
+            listing
+                .playlists
+                .iter()
+                .filter(|p| p.track_ids.len() > limit as usize)
+                .map(|p| LongPlaylist {
+                    playlist_id: p.playlist_id,
+                    name: p.name.clone(),
+                    entries: p.track_ids.len(),
+                    limit,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     let report = Report {
         dry_run: options.dry_run,
+        playlists_written: 0,
+        playlists_deleted: 0,
+        omitted: Vec::new(),
+        failed_playlists: Vec::new(),
+        long_playlists,
         missing_entries: listing.missing_entries.clone(),
         plan,
         listing,
@@ -244,6 +307,7 @@ pub fn sync(api: &dyn ServerApi, card: &Card, options: &SyncOptions) -> Result<R
         api,
         card,
         profile: &profile,
+        model: &model,
         options,
         manifest: Mutex::new(manifest),
         report: Mutex::new(report),
@@ -271,6 +335,7 @@ struct Executor<'a> {
     api: &'a dyn ServerApi,
     card: &'a Card,
     profile: &'a str,
+    model: &'a PlayerModel,
     options: &'a SyncOptions<'a>,
     manifest: Mutex<CardManifest>,
     report: Mutex<Report>,
@@ -291,13 +356,15 @@ impl Executor<'_> {
         let actions = self.report.lock().unwrap().plan.actions.clone();
         let mut moves = Vec::new();
         let mut writes = Vec::new();
+        let mut playlists = Vec::new();
         for action in &actions {
             match action {
                 Action::Delete { track_id, path } => self.delete(*track_id, path),
                 Action::Move { track_id, from, to } => moves.push((*track_id, from, to)),
                 Action::Add { .. } | Action::Replace { .. } => writes.push(action),
-                // Playlists: ticket 07's M3U writer.
-                Action::WritePlaylist { .. } | Action::DeletePlaylist { .. } => {}
+                Action::WritePlaylist { .. } | Action::DeletePlaylist { .. } => {
+                    playlists.push(action)
+                }
             }
             if self.stopped() {
                 break;
@@ -308,6 +375,23 @@ impl Executor<'_> {
         }
         if !self.stopped() {
             self.writes(&writes);
+        }
+        // Last, so a playlist never points at a file that is not there yet.
+        for action in playlists {
+            if self.stopped() {
+                break;
+            }
+            match action {
+                Action::DeletePlaylist { playlist_id, path } => {
+                    self.delete_playlist(*playlist_id, path)
+                }
+                Action::WritePlaylist {
+                    playlist_id,
+                    path,
+                    track_ids,
+                } => self.write_playlist(*playlist_id, path, track_ids),
+                _ => {}
+            }
         }
         match self.stop.lock().unwrap().take() {
             Some(e) => Err(e),
@@ -526,6 +610,133 @@ impl Executor<'_> {
             None => report.added += 1,
             Some(_) => report.replaced += 1,
         }
+    }
+
+    fn fail_playlist(&self, playlist_id: Uuid, path: &str, reason: impl fmt::Display) {
+        self.report
+            .lock()
+            .unwrap()
+            .failed_playlists
+            .push(PlaylistIssue {
+                playlist_id,
+                path: path.to_owned(),
+                reason: reason.to_string(),
+            });
+    }
+
+    /// Whether a track, or another playlist than `playlist_id`, owns `path`.
+    fn claimed_by_other_playlist(&self, path: &str, playlist_id: Uuid) -> bool {
+        let manifest = self.manifest.lock().unwrap();
+        manifest.tracks.iter().any(|t| t.path == path)
+            || manifest
+                .playlists
+                .iter()
+                .any(|p| p.path == path && p.playlist_id != playlist_id)
+    }
+
+    fn delete_playlist(&self, playlist_id: Uuid, path: &str) {
+        if !self.claimed_by_other_playlist(path, playlist_id) {
+            if let Err(e) = remove_file(self.card, path) {
+                return self.fail_playlist(playlist_id, path, e);
+            }
+        }
+        self.record(|m| m.playlists.retain(|p| p.playlist_id != playlist_id));
+        self.report.lock().unwrap().playlists_deleted += 1;
+    }
+
+    /// Write the playlist with the listed tracks now on the Card, in order,
+    /// pointing at the files the manifest records.
+    fn write_playlist(&self, playlist_id: Uuid, path: &str, track_ids: &[Uuid]) {
+        let on_card: BTreeMap<Uuid, String> = self
+            .manifest
+            .lock()
+            .unwrap()
+            .tracks
+            .iter()
+            .map(|t| (t.track_id, t.path.clone()))
+            .collect();
+        let (bytes, written) = {
+            let mut report = self.report.lock().unwrap();
+            let listed: BTreeMap<Uuid, &ListedTrack> = report
+                .listing
+                .tracks
+                .iter()
+                .map(|t| (t.track_id, t))
+                .collect();
+            let mut written = Vec::new();
+            let mut entries = Vec::new();
+            let mut omitted = Vec::new();
+            for id in track_ids {
+                match on_card.get(id) {
+                    Some(track_path) => {
+                        let listed = listed.get(id);
+                        written.push(*id);
+                        entries.push(M3uEntry {
+                            path: track_path,
+                            duration_ms: listed.map_or(0, |t| t.duration_ms),
+                            artist: listed.and_then(|t| t.artist.as_deref()),
+                            title: listed.and_then(|t| t.title.as_deref()),
+                        });
+                    }
+                    None => omitted.push(OmittedEntry {
+                        playlist_id,
+                        playlist_path: path.to_owned(),
+                        track_id: *id,
+                    }),
+                }
+            }
+            let bytes = m3u::render(&self.model.playlist_style, path, &entries);
+            report.omitted.extend(omitted);
+            (bytes, written)
+        };
+
+        let target = match self.card.path(path) {
+            Ok(target) => target,
+            Err(e) => return self.fail_playlist(playlist_id, path, e),
+        };
+        let own = self
+            .manifest
+            .lock()
+            .unwrap()
+            .playlists
+            .iter()
+            .any(|p| p.path == path && p.playlist_id == playlist_id);
+        if self.claimed_by_other_playlist(path, playlist_id)
+            || (!own && fs::symlink_metadata(&target).is_ok())
+        {
+            return self.fail_playlist(
+                playlist_id,
+                path,
+                format!("{path} already holds a file the tool did not write"),
+            );
+        }
+        let part = self
+            .card
+            .root()
+            .join(TMP_DIR)
+            .join(format!("{playlist_id}.playlist.part"));
+        let landed = fs::File::create(&part)
+            .and_then(|mut file| {
+                file.write_all(&bytes)?;
+                file.sync_all()
+            })
+            .and_then(|()| place(&part, &target));
+        if let Err(e) = landed {
+            let _ = fs::remove_file(&part);
+            return self.fail_playlist(playlist_id, path, e);
+        }
+        self.record(|m| {
+            m.playlists.retain(|p| p.playlist_id != playlist_id);
+            m.playlists.push(ManifestPlaylist {
+                playlist_id,
+                path: path.to_owned(),
+                track_ids: written,
+                size: bytes.len() as u64,
+                written_at_ms: now_ms(),
+                style: Some(self.model.playlist_style.clone()),
+            });
+        });
+        self.report.lock().unwrap().playlists_written += 1;
     }
 
     /// Download into `part`, retrying transient errors. Returns the size.

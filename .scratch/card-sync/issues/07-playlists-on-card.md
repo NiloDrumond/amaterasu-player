@@ -4,10 +4,15 @@
 
 **Blocked by:** 06
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] The playlist scenarios in the spec's Seam 1 list are tests (in order, rewritten on reorder, deleted on removal, omitting failed tracks)
-- [ ] Changing the style setting changes location, extension, separator and BOM, without code changes
-- [ ] `mise run check` is at 0 errors and 0 warnings
+- [x] The playlist scenarios in the spec's Seam 1 list are tests (in order, rewritten on reorder, deleted on removal, omitting failed tracks)
+- [x] Changing the style setting changes location, extension, separator and BOM, without code changes
+- [x] `mise run check` is at 0 errors and 0 warnings
 
 ## Comments
+
+- M3U writer in `apps/sync/src/m3u.rs`; the engine writes and deletes playlists last (atomic via `.amaterasu/tmp/`), lists only tracks the manifest holds, and reports `omitted`, `failed_playlists` and `long_playlists` (entry limit, also on a dry run). Tests: `apps/sync/tests/playlists.rs`.
+- A playlist is also rewritten when one of its tracks moves or is replaced (its path or `#EXTINF` label changed), or when the style it was written in changes (the manifest records it).
+- Style is configuration: add `"playlistStyle"` to `.amaterasu/card.json` with any of `location`, `extension`, `separator`, `relativeBase` (`cardRoot`/`playlistFolder`), `bom`, `entryLimit` (`0` = none). Absent keys keep the model's value; the next sync moves or rewrites every playlist.
+- `#EXTINF` uses the listing's new optional `artist`/`title`, falling back to the file name. Lines end in `\n`; line endings are not part of the style yet.
