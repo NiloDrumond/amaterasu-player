@@ -722,6 +722,33 @@ fn progress_reports_done_total_and_bytes() {
 }
 
 #[test]
+fn progress_drops_failed_and_skipped_tracks_from_the_bytes_left() {
+    let server = server_with(4);
+    server.vanish(id(1));
+    server.fail_permanently(id(2));
+    let (_dir, card) = blank_card();
+    let seen = std::sync::Mutex::new(Vec::new());
+    let progress = |p: &amaterasu_sync::engine::Progress| seen.lock().unwrap().push(p.clone());
+
+    sync(
+        &server,
+        &card,
+        &SyncOptions {
+            progress: Some(&progress),
+            ..options()
+        },
+    )
+    .unwrap();
+
+    let seen = seen.into_inner().unwrap();
+    let last = seen.last().unwrap();
+    assert_eq!((last.done, last.total), (4, 4));
+    assert_eq!(last.bytes_total, 1_003 + 1_004);
+    assert_eq!(last.bytes_written, last.bytes_total);
+    assert_eq!(last.eta(), Some(std::time::Duration::ZERO));
+}
+
+#[test]
 fn a_profile_override_sticks_to_the_card() {
     let server = server_with(1);
     let (_dir, card) = blank_card();

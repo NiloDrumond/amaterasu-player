@@ -67,7 +67,8 @@ pub struct Progress {
     pub done: usize,
     pub total: usize,
     pub bytes_written: u64,
-    /// Estimated bytes of all adds and replaces.
+    /// Estimated bytes of the adds and replaces, less those that failed or
+    /// were skipped.
     pub bytes_total: u64,
     pub elapsed: Duration,
 }
@@ -556,7 +557,7 @@ impl Executor<'_> {
             done: AtomicUsize::new(0),
             bytes: AtomicU64::new(0),
             total,
-            bytes_total,
+            bytes_total: AtomicU64::new(bytes_total),
             callback: self.options.progress,
         };
         let next = AtomicUsize::new(0);
@@ -582,20 +583,20 @@ impl Executor<'_> {
     }
 
     fn write(&self, action: &Action, progress: &ProgressState) {
-        let (track_id, old_path, path, version) = match action {
+        let (track_id, old_path, path, version, estimated) = match action {
             Action::Add {
                 track_id,
                 path,
                 version,
-                ..
-            } => (*track_id, None, path, version),
+                estimated_bytes,
+            } => (*track_id, None, path, version, *estimated_bytes),
             Action::Replace {
                 track_id,
                 old_path,
                 path,
                 version,
-                ..
-            } => (*track_id, Some(old_path), path, version),
+                estimated_bytes,
+            } => (*track_id, Some(old_path), path, version, *estimated_bytes),
             _ => return,
         };
         let part = self
@@ -607,6 +608,7 @@ impl Executor<'_> {
             Ok(size) => size,
             Err(outcome) => {
                 let _ = fs::remove_file(&part);
+                progress.forget(estimated, 0);
                 return match outcome {
                     Outcome::Failed(reason) => self.fail(track_id, path, reason),
                     Outcome::Missing(reason) => {
@@ -625,6 +627,7 @@ impl Executor<'_> {
             .and_then(|target| place(&part, &target).map_err(|e| e.to_string()));
         if let Err(e) = landed {
             let _ = fs::remove_file(&part);
+            progress.forget(estimated, size);
             return self.fail(track_id, path, e);
         }
         if let Some(old) = old_path.filter(|old| *old != path) {
@@ -828,18 +831,29 @@ struct ProgressState<'a> {
     done: AtomicUsize,
     bytes: AtomicU64,
     total: usize,
-    bytes_total: u64,
+    bytes_total: AtomicU64,
     callback: Option<&'a (dyn Fn(&Progress) + Sync)>,
 }
 
 impl ProgressState<'_> {
+    /// Take a track that will not land out of the totals: its estimate,
+    /// and the bytes it had written.
+    fn forget(&self, estimated: u64, written: u64) {
+        let _ = self
+            .bytes_total
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |t| {
+                Some(t.saturating_sub(estimated))
+            });
+        self.bytes.fetch_sub(written, Ordering::SeqCst);
+    }
+
     fn report(&self) {
         if let Some(callback) = self.callback {
             callback(&Progress {
                 done: self.done.load(Ordering::SeqCst),
                 total: self.total,
                 bytes_written: self.bytes.load(Ordering::SeqCst),
-                bytes_total: self.bytes_total,
+                bytes_total: self.bytes_total.load(Ordering::SeqCst),
                 elapsed: self.started.elapsed(),
             });
         }
