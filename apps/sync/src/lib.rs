@@ -1,13 +1,18 @@
 //! `amaterasu-sync`: keeps a Card in step with part of one Account's library
 //! on one Server.
 //!
+//! - [`engine`]: [`engine::sync`], the one entry point.
+//! - [`api`]: the [`api::ServerApi`] seam; [`fake`] is an in-memory one.
 //! - [`listing`]: the Card Listing, as the Server sends it.
-//! - [`card`]: what lives in `.amaterasu/` on the Card (binding, Card
-//!   Selection, Card Manifest).
+//! - [`card`]: the [`card::Card`] boundary and what lives in `.amaterasu/`
+//!   (binding, Card Selection, Card Manifest).
 //! - [`model`]: Player models and their rules.
 //! - [`plan`]: the planner, a pure function from those to a [`plan::Plan`].
 
+pub mod api;
 pub mod card;
+pub mod engine;
+pub mod fake;
 pub mod listing;
 pub mod model;
 pub mod plan;

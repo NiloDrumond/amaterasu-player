@@ -4,11 +4,17 @@
 
 **Blocked by:** 05
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Every Seam 1 scenario in the spec that does not involve playlists is a test against the fake and a temp dir
-- [ ] An interruption after N downloads resumes on the next run and ends with a clean manifest
-- [ ] No partial file ever appears under `Music/`
-- [ ] `mise run check` is at 0 errors and 0 warnings
+- [x] Every Seam 1 scenario in the spec that does not involve playlists is a test against the fake and a temp dir
+- [x] An interruption after N downloads resumes on the next run and ends with a clean manifest
+- [x] No partial file ever appears under `Music/`
+- [x] `mise run check` is at 0 errors and 0 warnings
 
 ## Comments
+
+- Modules: `engine` (`sync`, `SyncOptions`, `Report`, `Progress`, `SyncError`), `api` (`ServerApi`, `ServerIdentity`, `ListingRequest`, `ApiError`), `fake` (`FakeServer`), and the `Card` boundary with `FreeSpace` in `card`. Tests: `apps/sync/tests/engine.rs`, 24 scenarios through `sync` only.
+- `ServerApi` is synchronous (`identity`, `card_listing`, `download` into a `Write`). Downloads run on scoped threads. `identity()` gives the Account id, so the binding check needs no Card Listing field for it.
+- Additions: moves go through `.amaterasu/tmp/` in two phases, so two tracks can swap paths. An add or move refuses to overwrite a file the tool did not write, and reports a failure instead. A profile override is saved into the binding. An `Unauthorized` error stops the sync with `SyncError::Api`.
+- Left for 07: the engine skips `WritePlaylist`/`DeletePlaylist`. The Card Listing has no artist or title for `#EXTINF`.
+- Not done: the overage message still does not name the largest selection entries (see 05).
