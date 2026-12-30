@@ -4,11 +4,14 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Unit tests cover forbidden characters, trailing dots/spaces, reserved names, length caps, missing tags and non-ASCII titles
-- [ ] Two tracks differing only by case get distinct paths, and the same input in another order gives the same paths
-- [ ] Playlist file names are cleaned and made unique the same way
-- [ ] `mise run check` is at 0 errors and 0 warnings
+- [x] Unit tests cover forbidden characters, trailing dots/spaces, reserved names, length caps, missing tags and non-ASCII titles
+- [x] Two tracks differing only by case get distinct paths, and the same input in another order gives the same paths
+- [x] Playlist file names are cleaned and made unique the same way
+- [x] `mise run check` is at 0 errors and 0 warnings
 
 ## Comments
+
+- Built as `apps/server/src/card/` (`paths.rs`, `player_model.rs`): `card_paths(&[TrackPathInput], &PathRules) -> HashMap<Uuid, String>` and `playlist_file_names(&[(Uuid, &str)], &PathRules, ext)`, with `PlayerModel::EchoNano.path_rules()` (root `Music`, 96-byte component cap, 240-byte path cap). Missing tags fall back to track artist, then `Unknown Artist` / `Unknown Album` / `Untitled`, disc 01, track 00. Folders that differ only by case take the lowest track id's spelling; colliding file names keep the lowest id bare and suffix the rest with ` ~<8 hex of the id>` (growing if needed). The module is `#[allow(dead_code, unused_imports)]` in `main.rs` until ticket 04 wires it up.
+- Local build note: the system FFmpeg (9.x) is newer than `ffmpeg-next` 8.1 supports, so a fresh `target/` fails to build; this worktree reused a copy of the main checkout's `target/debug`.
