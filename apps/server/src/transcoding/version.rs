@@ -159,7 +159,12 @@ mod tests {
     #[tokio::test]
     async fn encoded_version_is_the_cache_entry_the_download_serves() {
         let dir = tempfile::tempdir().unwrap();
-        let service = TranscodeService::new(dir.path().to_path_buf(), Arc::new(StubEncoder), 1);
+        let service = TranscodeService::new(
+            dir.path().to_path_buf(),
+            dir.path().join("covers"),
+            Arc::new(StubEncoder),
+            1,
+        );
         let src = dir.path().join("song.flac");
         std::fs::write(&src, b"source").unwrap();
         let mut t = track();

@@ -14,6 +14,9 @@ pub struct EncodeRequest {
     pub dst: PathBuf,
     pub profile: TranscodeProfile,
     pub tags: TrackTags,
+    /// The album's cover image on disk. Embedded instead of the source file's
+    /// own picture when the profile carries pictures.
+    pub cover: Option<PathBuf>,
 }
 
 pub type EncodeFuture<'a> = Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send + 'a>>;
@@ -81,6 +84,9 @@ impl Encoder for FfmpegEncoder {
 /// `-map_metadata -1` drops whatever the source carried so the tags we write
 /// are the only ones present; the library database, not the file, is the
 /// source of truth for metadata.
+///
+/// A profile that carries pictures embeds the album's cover when there is one
+/// (a second input), and otherwise the source file's own picture, if any.
 pub fn build_args(req: &EncodeRequest) -> Vec<String> {
     let mut args: Vec<String> = vec![
         "-nostdin".into(),
@@ -89,9 +95,22 @@ pub fn build_args(req: &EncodeRequest) -> Vec<String> {
         "error".into(),
         "-i".into(),
         req.src.to_string_lossy().into_owned(),
-        "-map_metadata".into(),
-        "-1".into(),
     ];
+
+    let picture = if !req.profile.carries_picture() {
+        None
+    } else if let Some(cover) = &req.cover {
+        args.push("-i".into());
+        args.push(cover.to_string_lossy().into_owned());
+        Some("1:v:0")
+    } else {
+        Some("0:v:0?")
+    };
+    args.extend(["-map".into(), "0:a:0".into()]);
+    if let Some(picture) = picture {
+        args.extend(["-map".into(), picture.into()]);
+    }
+    args.extend(["-map_metadata".into(), "-1".into()]);
 
     args.extend(req.profile.ffmpeg_args().iter().map(|s| s.to_string()));
 
@@ -153,7 +172,15 @@ mod tests {
                 genre: Some("Shoegaze".into()),
                 cover: Some("abc123.jpg".into()),
             },
+            cover: None,
         }
+    }
+
+    fn maps(args: &[String]) -> Vec<String> {
+        args.windows(2)
+            .filter(|w| w[0] == "-map")
+            .map(|w| w[1].clone())
+            .collect()
     }
 
     #[test]
@@ -215,6 +242,39 @@ mod tests {
     }
 
     #[test]
+    fn mp3_embeds_the_album_cover_when_there_is_one() {
+        let mut r = req(TranscodeProfile::Mp3_320);
+        r.cover = Some(PathBuf::from("/data/covers/abc123.jpg"));
+        let args = build_args(&r);
+
+        let inputs: Vec<&String> = args
+            .windows(2)
+            .filter(|w| w[0] == "-i")
+            .map(|w| &w[1])
+            .collect();
+        assert_eq!(inputs, ["/music/a.flac", "/data/covers/abc123.jpg"]);
+        assert_eq!(maps(&args), ["0:a:0", "1:v:0"]);
+        assert!(args.contains(&"attached_pic".to_string()));
+    }
+
+    #[test]
+    fn mp3_falls_back_to_the_source_picture_without_an_album_cover() {
+        let args = build_args(&req(TranscodeProfile::Mp3_320));
+        assert_eq!(args.iter().filter(|a| *a == "-i").count(), 1);
+        assert_eq!(maps(&args), ["0:a:0", "0:v:0?"]);
+    }
+
+    #[test]
+    fn opus_never_carries_a_picture() {
+        let mut r = req(TranscodeProfile::Opus_128);
+        r.cover = Some(PathBuf::from("/data/covers/abc123.jpg"));
+        let args = build_args(&r);
+        assert_eq!(args.iter().filter(|a| *a == "-i").count(), 1);
+        assert_eq!(maps(&args), ["0:a:0"]);
+        assert!(args.contains(&"-vn".to_string()));
+    }
+
+    #[test]
     fn args_clear_source_tags_before_writing_our_own() {
         let args = build_args(&req(TranscodeProfile::Mp3_320));
         let i = args.iter().position(|a| a == "-map_metadata").unwrap();
@@ -251,6 +311,7 @@ mod tests {
                 title: Some("Fixture".into()),
                 ..Default::default()
             },
+            cover: None,
         };
         encoder
             .encode(&request)
@@ -277,6 +338,7 @@ mod tests {
             dst,
             profile: TranscodeProfile::Mp3_320,
             tags: TrackTags::default(),
+            cover: None,
         };
         assert!(encoder.encode(&request).await.is_err());
     }
