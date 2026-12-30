@@ -48,7 +48,7 @@ pub async fn stream_track(
         .map_err(|e| AppError::Internal(anyhow::anyhow!(e)))?
         .len();
 
-    let etag = etag_for(&track, total, profile, &source);
+    let etag = etag_for(&track, profile, &source);
     // `file_modified_at` is the *source* file's mtime, set only by the
     // scanner. For passthrough it is a correct conditional-request
     // validator: a tag edit doesn't change the source bytes. For an encoded
@@ -130,7 +130,7 @@ pub async fn download_track(
         .map_err(|e| AppError::Internal(anyhow::anyhow!(e)))?
         .len();
 
-    let etag = etag_for(&track, total, profile, &source);
+    let etag = etag_for(&track, profile, &source);
     let last_modified = track.file_modified_at.map(format_http_date);
     let mime = mime_for_profile(&track.file_path, profile);
 
@@ -269,16 +269,11 @@ fn mime_for(path: &str) -> &'static str {
     }
 }
 
-fn etag_for(
-    track: &Track,
-    total: u64,
-    profile: TranscodeProfile,
-    source: &std::path::Path,
-) -> String {
+fn etag_for(track: &Track, profile: TranscodeProfile, source: &std::path::Path) -> String {
     if profile.is_passthrough() {
         // Historical format, byte-for-byte: existing client caches stay valid
         // across this upgrade. It is also the Card's content version.
-        return format!("W/\"{}\"", passthrough_version(track, total));
+        return format!("W/\"{}\"", passthrough_version(track));
     }
 
     // `source` is the cache file `resolve_source` already produced, and its
@@ -576,12 +571,7 @@ mod tests {
         let hash: Vec<u8> = (0u8..16).collect();
         let t = test_track(hash, None);
         assert_eq!(
-            etag_for(
-                &t,
-                999,
-                TranscodeProfile::Original,
-                std::path::Path::new("")
-            ),
+            etag_for(&t, TranscodeProfile::Original, std::path::Path::new("")),
             "W/\"0001020304050607\""
         );
     }
@@ -589,15 +579,33 @@ mod tests {
     #[test]
     fn etag_for_falls_back_to_mtime_when_hash_short() {
         let mtime = Utc.with_ymd_and_hms(2024, 6, 15, 10, 30, 0).unwrap();
-        let t = test_track(vec![1, 2, 3], Some(mtime));
+        let mut t = test_track(vec![1, 2, 3], Some(mtime));
+        t.file_size_bytes = Some(4096);
         assert_eq!(
-            etag_for(
-                &t,
-                4096,
-                TranscodeProfile::Original,
-                std::path::Path::new("")
-            ),
+            etag_for(&t, TranscodeProfile::Original, std::path::Path::new("")),
             format!("W/\"{}-4096\"", mtime.timestamp())
+        );
+    }
+
+    #[test]
+    fn short_hash_etag_uses_the_size_the_card_listing_uses() {
+        // The Card Listing's `Original` version must equal this ETag, so both
+        // take the size from the track row, not from a stat of the file.
+        let mtime = Utc.with_ymd_and_hms(2024, 6, 15, 10, 30, 0).unwrap();
+        let mut t = test_track(vec![1, 2, 3], Some(mtime));
+        t.file_size_bytes = Some(4096);
+        let etag = etag_for(&t, TranscodeProfile::Original, std::path::Path::new(""));
+        assert_eq!(etag, format!("W/\"{}-4096\"", mtime.timestamp()));
+        assert_eq!(
+            etag,
+            format!(
+                "W/\"{}\"",
+                crate::transcoding::version::content_version(
+                    &t,
+                    &TrackTags::default(),
+                    TranscodeProfile::Original,
+                )
+            )
         );
     }
 
@@ -723,12 +731,7 @@ mod tests {
         let t = test_track(hash, None);
         // Byte-identical to what clients already have cached.
         assert_eq!(
-            etag_for(
-                &t,
-                999,
-                TranscodeProfile::Original,
-                std::path::Path::new("")
-            ),
+            etag_for(&t, TranscodeProfile::Original, std::path::Path::new("")),
             "W/\"0001020304050607\""
         );
     }
@@ -746,14 +749,9 @@ mod tests {
         let opus_source =
             std::path::Path::new("/data/transcodes/00/0001020304050607-eeff0011-opus-128.opus");
 
-        let original = etag_for(
-            &t,
-            999,
-            TranscodeProfile::Original,
-            std::path::Path::new(""),
-        );
-        let mp3 = etag_for(&t, 999, TranscodeProfile::Mp3_320, mp3_source);
-        let opus = etag_for(&t, 999, TranscodeProfile::Opus_128, opus_source);
+        let original = etag_for(&t, TranscodeProfile::Original, std::path::Path::new(""));
+        let mp3 = etag_for(&t, TranscodeProfile::Mp3_320, mp3_source);
+        let opus = etag_for(&t, TranscodeProfile::Opus_128, opus_source);
 
         assert_ne!(original, mp3);
         assert_ne!(mp3, opus);
@@ -778,8 +776,8 @@ mod tests {
         let a = test_track(hash_a, None);
         let b = test_track(hash_b, None);
 
-        let etag_a = etag_for(&a, 999, TranscodeProfile::Mp3_320, std::path::Path::new(""));
-        let etag_b = etag_for(&b, 999, TranscodeProfile::Mp3_320, std::path::Path::new(""));
+        let etag_a = etag_for(&a, TranscodeProfile::Mp3_320, std::path::Path::new(""));
+        let etag_b = etag_for(&b, TranscodeProfile::Mp3_320, std::path::Path::new(""));
 
         // The bug this guards against: both would equal `W/"mp3-320"`.
         assert_ne!(etag_a, "W/\"mp3-320\"");

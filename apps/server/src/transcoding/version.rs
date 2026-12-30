@@ -16,26 +16,23 @@ use crate::transcoding::profile::TranscodeProfile;
 ///   fingerprint of `tags` + profile), which is also the cache file's stem and
 ///   the download's ETag.
 /// - `Original`: the passthrough ETag basis. `tags` are ignored, because the
-///   source file is served untouched. `file_size` is only used when the audio
-///   hash is too short, for the historical `{mtime}-{size}` form.
+///   source file is served untouched.
 ///
 /// `tags` must come from the same Account the download will use (genre is
 /// per-Account).
-pub fn content_version(
-    track: &Track,
-    tags: &TrackTags,
-    profile: TranscodeProfile,
-    file_size: u64,
-) -> String {
+pub fn content_version(track: &Track, tags: &TrackTags, profile: TranscodeProfile) -> String {
     if profile.is_passthrough() {
-        passthrough_version(track, file_size)
+        passthrough_version(track)
     } else {
         encoded_key(&track.audio_hash, tags, profile)
     }
 }
 
-/// The passthrough ETag basis (without the `W/"…"` wrapper).
-pub fn passthrough_version(track: &Track, file_size: u64) -> String {
+/// The passthrough ETag basis (without the `W/"…"` wrapper): the first 8
+/// bytes of the audio hash, or `{mtime}-{size}` when the hash is shorter.
+/// Both halves of the fallback come from the track row, so the download's
+/// ETag and the Card Listing's version cannot disagree.
+pub fn passthrough_version(track: &Track) -> String {
     if track.audio_hash.len() >= 8 {
         track
             .audio_hash
@@ -48,7 +45,8 @@ pub fn passthrough_version(track: &Track, file_size: u64) -> String {
             .file_modified_at
             .map(|t| t.timestamp())
             .unwrap_or_default();
-        format!("{mtime}-{file_size}")
+        let size = track.file_size_bytes.unwrap_or(0);
+        format!("{mtime}-{size}")
     }
 }
 
@@ -182,7 +180,7 @@ mod tests {
                 .await
                 .unwrap();
             let stem = served.file_stem().unwrap().to_str().unwrap();
-            assert_eq!(content_version(&t, &tags, profile, 0), stem);
+            assert_eq!(content_version(&t, &tags, profile), stem);
         }
     }
 
@@ -190,7 +188,7 @@ mod tests {
     fn original_version_is_the_audio_hash_prefix() {
         let t = track();
         assert_eq!(
-            content_version(&t, &tags(), TranscodeProfile::Original, 999),
+            content_version(&t, &tags(), TranscodeProfile::Original),
             "0001020304050607"
         );
     }
@@ -201,8 +199,9 @@ mod tests {
         t.audio_hash = vec![1, 2, 3];
         let mtime = Utc.with_ymd_and_hms(2024, 6, 15, 10, 30, 0).unwrap();
         t.file_modified_at = Some(mtime);
+        t.file_size_bytes = Some(4096);
         assert_eq!(
-            content_version(&t, &tags(), TranscodeProfile::Original, 4096),
+            content_version(&t, &tags(), TranscodeProfile::Original),
             format!("{}-4096", mtime.timestamp())
         );
     }
@@ -214,8 +213,8 @@ mod tests {
         other.audio_hash = (100u8..132).collect();
         for profile in TranscodeProfile::ALL {
             assert_ne!(
-                content_version(&base, &tags(), profile, 1),
-                content_version(&other, &tags(), profile, 1),
+                content_version(&base, &tags(), profile),
+                content_version(&other, &tags(), profile),
                 "{profile:?}"
             );
         }
@@ -237,13 +236,13 @@ mod tests {
             ("cover", |g| g.cover = Some("cover-def.jpg".into())),
         ];
         for profile in [TranscodeProfile::Mp3_320, TranscodeProfile::Opus_128] {
-            let before = content_version(&t, &base, profile, 1);
+            let before = content_version(&t, &base, profile);
             for (name, edit) in &edits {
                 let mut changed = base.clone();
                 edit(&mut changed);
                 assert_ne!(
                     before,
-                    content_version(&t, &changed, profile, 1),
+                    content_version(&t, &changed, profile),
                     "{profile:?} ignored {name}"
                 );
             }
@@ -255,7 +254,7 @@ mod tests {
         let t = track();
         let versions: std::collections::HashSet<String> = TranscodeProfile::ALL
             .into_iter()
-            .map(|p| content_version(&t, &tags(), p, 1))
+            .map(|p| content_version(&t, &tags(), p))
             .collect();
         assert_eq!(versions.len(), 3);
     }
@@ -267,8 +266,8 @@ mod tests {
         changed.title = Some("Other".into());
         changed.cover = None;
         assert_eq!(
-            content_version(&t, &tags(), TranscodeProfile::Original, 1),
-            content_version(&t, &changed, TranscodeProfile::Original, 1)
+            content_version(&t, &tags(), TranscodeProfile::Original),
+            content_version(&t, &changed, TranscodeProfile::Original)
         );
     }
 
@@ -283,8 +282,8 @@ mod tests {
         other.metadata_modified_at = Some(Utc::now());
         for profile in TranscodeProfile::ALL {
             assert_eq!(
-                content_version(&base, &tags(), profile, 1),
-                content_version(&other, &tags(), profile, 1),
+                content_version(&base, &tags(), profile),
+                content_version(&other, &tags(), profile),
                 "{profile:?}"
             );
         }
