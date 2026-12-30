@@ -89,6 +89,13 @@ pub fn cache_key(audio_hash: &[u8], fingerprint: &str, profile: TranscodeProfile
     )
 }
 
+/// The cache key for `tags` encoded in `profile`. The transcode cache names
+/// its entries by it, and it is the encoded content version, so the two
+/// cannot drift.
+pub fn encoded_key(audio_hash: &[u8], tags: &TrackTags, profile: TranscodeProfile) -> String {
+    cache_key(audio_hash, &metadata_fingerprint(tags), profile)
+}
+
 /// Sharded one level deep so a large library does not put a million entries in
 /// a single directory.
 pub fn cache_path(root: &Path, key: &str, profile: TranscodeProfile) -> PathBuf {
