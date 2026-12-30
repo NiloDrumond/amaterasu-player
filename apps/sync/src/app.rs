@@ -6,10 +6,11 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use crate::api::{ApiError, ListingRequest, ServerApi};
-use crate::card::{Card, CardBinding, SelectionEntry, SelectionKind};
+use crate::card::{Card, CardBinding, Profile, SelectionEntry, SelectionKind};
 use crate::cli::{Cli, Command, EntryArg, SelectCommand};
 use crate::engine::{sync, Progress, Report, SyncError, SyncOptions};
 use crate::http::{Candidate, HttpServer};
+use crate::model::ModelName;
 use crate::plan::{Action, Budget};
 use crate::selection::{entry_totals, format_bytes, label, largest_entries_text, pick};
 use crate::session::{Session, SessionStore};
@@ -55,7 +56,7 @@ fn dispatch(cli: Cli, out: &mut dyn Write) -> Result<i32, Failure> {
                     "not signed in: run `amaterasu-sync login <server address>` first".to_owned()
                 })?,
             };
-            init(&card, &session, model.as_str(), profile.as_str(), out)
+            init(&card, &session, model, profile, out)
         }
         Command::Select(command) => {
             let (binding, session) = bound(&card, &store, false)?;
@@ -75,7 +76,7 @@ fn dispatch(cli: Cli, out: &mut dyn Write) -> Result<i32, Failure> {
             let options = SyncOptions {
                 dry_run,
                 concurrency: usize::from(concurrency),
-                profile: profile.map(|p| p.as_str().to_owned()),
+                profile,
                 adopt,
                 ..SyncOptions::default()
             };
@@ -248,8 +249,8 @@ fn login(
 fn init(
     card: &Card,
     session: &Session,
-    model: &str,
-    profile: &str,
+    model: ModelName,
+    profile: Profile,
     out: &mut dyn Write,
 ) -> Result<i32, Failure> {
     if !card.root().is_dir() {
@@ -411,8 +412,8 @@ fn select_list(
     }
     let listing = api
         .card_listing(&ListingRequest {
-            profile: binding.profile.clone(),
-            model: binding.model.clone(),
+            profile: binding.profile,
+            model: binding.model,
             selection: entries.clone(),
         })
         .map_err(api_failure)?;
@@ -445,10 +446,8 @@ fn select_list(
     )?;
 
     let total_bytes: u64 = listing.tracks.iter().map(|t| t.estimated_bytes).sum();
-    let limit = binding
-        .player_model()
-        .map(|m| format!(" of {}'s {}", m.name, m.track_limit))
-        .unwrap_or_default();
+    let model = binding.player_model();
+    let limit = format!(" of {}'s {}", model.name, model.track_limit);
     writeln!(
         out,
         "\n{} distinct tracks{limit}, about {} in {}.",
@@ -556,7 +555,7 @@ fn largest_entry_lines(card: &Card, api: &HttpServer, options: &SyncOptions) -> 
     let entries = card.selection().map_err(drop)?.entries;
     let listing = api
         .card_listing(&ListingRequest {
-            profile: options.profile.clone().unwrap_or(binding.profile),
+            profile: options.profile.unwrap_or(binding.profile),
             model: binding.model,
             selection: entries.clone(),
         })
@@ -753,8 +752,8 @@ fn status(card: &Card, store: &SessionStore, out: &mut dyn Write) -> Result<i32,
         out,
         format!("Model:     {}  Profile: {}", binding.model, binding.profile),
     )?;
-    if let Some(model) = binding.player_model() {
-        let style = &model.playlist_style;
+    {
+        let style = &binding.player_model().playlist_style;
         w(
             out,
             format!(
@@ -785,10 +784,7 @@ fn status(card: &Card, store: &SessionStore, out: &mut dyn Write) -> Result<i32,
     )?;
     let manifest = card.manifest().map_err(io_failure)?;
     let bytes: u64 = manifest.tracks.iter().map(|t| t.size).sum();
-    let limit = binding
-        .player_model()
-        .map(|m| format!(" of {}", m.track_limit))
-        .unwrap_or_default();
+    let limit = format!(" of {}", binding.player_model().track_limit);
     w(
         out,
         format!(

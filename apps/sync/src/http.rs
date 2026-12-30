@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::api::{ApiError, ApiErrorKind, ListingRequest, ServerApi, ServerIdentity};
-use crate::card::{SelectionEntry, SelectionKind};
+use crate::card::{Profile, SelectionEntry, SelectionKind};
 use crate::kind::Search;
 use crate::listing::CardListing;
 use crate::session::{normalize_address, Session};
@@ -248,10 +248,16 @@ impl ServerApi for HttpServer {
         read_json(self.send(builder, JSON_TIMEOUT)?)
     }
 
-    fn download(&self, track_id: Uuid, profile: &str, out: &mut dyn Write) -> Result<(), ApiError> {
+    fn download(
+        &self,
+        track_id: Uuid,
+        profile: Profile,
+        out: &mut dyn Write,
+    ) -> Result<(), ApiError> {
         let mut url = reqwest::Url::parse(&self.url(&format!("/api/tracks/{track_id}/download")))
             .map_err(|e| ApiError::new(ApiErrorKind::Permanent, e.to_string()))?;
-        url.query_pairs_mut().append_pair("profile", profile);
+        url.query_pairs_mut()
+            .append_pair("profile", profile.as_str());
         let mut response = self.send(self.client.get(url), DOWNLOAD_TIMEOUT)?;
         response.copy_to(out).map(drop).map_err(|e| {
             ApiError::new(

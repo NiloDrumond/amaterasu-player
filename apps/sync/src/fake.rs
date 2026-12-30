@@ -9,7 +9,7 @@ use std::sync::Mutex;
 use uuid::Uuid;
 
 use crate::api::{ApiError, ApiErrorKind, ListingRequest, ServerApi, ServerIdentity};
-use crate::card::{SelectionEntry, SelectionKind};
+use crate::card::{Profile, SelectionEntry, SelectionKind};
 use crate::listing::{CardListing, ListedPlaylist, ListedTrack};
 
 /// The fake Server. Interior mutability, so a test can change the library
@@ -177,7 +177,7 @@ impl ServerApi for FakeServer {
                 .listed_as
                 .clone()
                 .unwrap_or_else(|| state.identity.instance_id.clone()),
-            profile: request.profile.clone(),
+            profile: request.profile.to_string(),
             tracks: Vec::new(),
             playlists: Vec::new(),
             missing_entries: Vec::new(),
@@ -223,7 +223,7 @@ impl ServerApi for FakeServer {
     fn download(
         &self,
         track_id: Uuid,
-        _profile: &str,
+        _profile: Profile,
         out: &mut dyn Write,
     ) -> Result<(), ApiError> {
         let (bytes, permanent) = {

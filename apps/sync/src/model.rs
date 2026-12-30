@@ -2,6 +2,37 @@
 
 use serde::{Deserialize, Serialize};
 
+/// The name of a Player model, as the Card binding, the Card Listing request
+/// and the command line spell it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, clap::ValueEnum)]
+pub enum ModelName {
+    /// Snowsky Echo Nano.
+    #[serde(rename = "echo-nano")]
+    #[value(name = "echo-nano")]
+    EchoNano,
+}
+
+impl ModelName {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ModelName::EchoNano => PlayerModel::ECHO_NANO,
+        }
+    }
+
+    /// The model's rules.
+    pub fn rules(self) -> PlayerModel {
+        match self {
+            ModelName::EchoNano => PlayerModel::echo_nano(),
+        }
+    }
+}
+
+impl std::fmt::Display for ModelName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// A Player model. New players are new values of this, not new code paths.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -91,14 +122,6 @@ impl PlayerModel {
                 bom: false,
                 entry_limit: None,
             },
-        }
-    }
-
-    /// Look a model up by name.
-    pub fn by_name(name: &str) -> Option<Self> {
-        match name {
-            Self::ECHO_NANO => Some(Self::echo_nano()),
-            _ => None,
         }
     }
 }

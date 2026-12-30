@@ -7,9 +7,12 @@ use std::fs;
 use std::path::Path;
 
 use amaterasu_sync::api::ServerIdentity;
-use amaterasu_sync::card::{Card, CardBinding, FixedFreeSpace, SelectionEntry, SelectionKind};
+use amaterasu_sync::card::{
+    Card, CardBinding, FixedFreeSpace, Profile, SelectionEntry, SelectionKind,
+};
 use amaterasu_sync::engine::{sync, SyncOptions};
 use amaterasu_sync::fake::FakeServer;
+use amaterasu_sync::model::ModelName;
 use tempfile::TempDir;
 use uuid::Uuid;
 
@@ -69,8 +72,8 @@ fn blank_card() -> (TempDir, Card) {
     card.init(&CardBinding::new(
         "server-1",
         account(),
-        "echo-nano",
-        "mp3-320",
+        ModelName::EchoNano,
+        Profile::Mp3_320,
     ))
     .unwrap();
     card.add_to_selection(playlist_entry(ROAD_TRIP)).unwrap();

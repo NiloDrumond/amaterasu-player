@@ -2,8 +2,10 @@
 
 use std::path::PathBuf;
 
+use amaterasu_sync::card::Profile;
 use amaterasu_sync::card::SelectionKind;
-use amaterasu_sync::cli::{Cli, Command, EntryArg, ModelArg, ProfileArg, SelectCommand};
+use amaterasu_sync::cli::{Cli, Command, EntryArg, SelectCommand};
+use amaterasu_sync::model::ModelName;
 use uuid::Uuid;
 
 fn parse(args: &[&str]) -> Cli {
@@ -49,16 +51,16 @@ fn init_needs_a_model_and_defaults_to_mp3_320() {
     assert_eq!(
         parse(&["init", "--model", "echo-nano"]).command,
         Command::Init {
-            model: ModelArg::EchoNano,
-            profile: ProfileArg::Mp3_320,
+            model: ModelName::EchoNano,
+            profile: Profile::Mp3_320,
             server: None,
         }
     );
     assert_eq!(
         parse(&["init", "--model", "echo-nano", "--profile", "original"]).command,
         Command::Init {
-            model: ModelArg::EchoNano,
-            profile: ProfileArg::Original,
+            model: ModelName::EchoNano,
+            profile: Profile::Original,
             server: None,
         }
     );
@@ -78,9 +80,9 @@ fn init_refuses_profiles_the_card_cannot_take() {
 
 #[test]
 fn profiles_and_models_have_their_wire_names() {
-    assert_eq!(ProfileArg::Mp3_320.as_str(), "mp3-320");
-    assert_eq!(ProfileArg::Original.as_str(), "original");
-    assert_eq!(ModelArg::EchoNano.as_str(), "echo-nano");
+    assert_eq!(Profile::Mp3_320.as_str(), "mp3-320");
+    assert_eq!(Profile::Original.as_str(), "original");
+    assert_eq!(ModelName::EchoNano.as_str(), "echo-nano");
 }
 
 #[test]
@@ -210,7 +212,7 @@ fn sync_takes_dry_run_concurrency_adopt_and_profile() {
             dry_run: true,
             concurrency: 4,
             adopt: true,
-            profile: Some(ProfileArg::Original),
+            profile: Some(Profile::Original),
         }
     );
 }

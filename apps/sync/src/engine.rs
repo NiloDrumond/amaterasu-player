@@ -20,7 +20,7 @@ use uuid::Uuid;
 
 use crate::api::{ApiError, ApiErrorKind, ListingRequest, ServerApi, ServerIdentity};
 use crate::card::{
-    staged_move_path, Card, CardManifest, ManifestPlaylist, ManifestTrack, SelectionEntry,
+    staged_move_path, Card, CardManifest, ManifestPlaylist, ManifestTrack, Profile, SelectionEntry,
     STATE_DIR, TMP_DIR,
 };
 use crate::listing::{CardListing, ListedTrack};
@@ -36,7 +36,7 @@ pub struct SyncOptions<'a> {
     /// Downloads in flight at once (at least 1).
     pub concurrency: usize,
     /// Download profile for this and later syncs, instead of the Card's.
-    pub profile: Option<String>,
+    pub profile: Option<Profile>,
     /// Take over a Card bound to another Server or Account.
     pub adopt: bool,
     /// Tries per download when errors are transient (at least 1).
@@ -171,7 +171,6 @@ pub enum SyncError {
         card: ServerIdentity,
         server: ServerIdentity,
     },
-    UnknownModel(String),
     /// Over the track limit or the free space: nothing was written.
     OverBudget(Overage),
     /// A Server call failed (including an expired session, kind
@@ -189,7 +188,6 @@ impl fmt::Display for SyncError {
                 "this Card belongs to Server {} / Account {}, not {} / {}",
                 card.instance_id, card.account_id, server.instance_id, server.account_id
             ),
-            SyncError::UnknownModel(name) => write!(f, "unknown Player model {name:?}"),
             SyncError::OverBudget(overage) => write!(f, "{overage}"),
             SyncError::Api(e) => write!(f, "{e}"),
             SyncError::Io(e) => write!(f, "{e}"),
@@ -227,17 +225,12 @@ pub fn sync(api: &dyn ServerApi, card: &Card, options: &SyncOptions) -> Result<R
             server,
         });
     }
-    let model = binding
-        .player_model()
-        .ok_or_else(|| SyncError::UnknownModel(binding.model.clone()))?;
-    let profile = options
-        .profile
-        .clone()
-        .unwrap_or_else(|| binding.profile.clone());
+    let model = binding.player_model();
+    let profile = options.profile.unwrap_or(binding.profile);
 
     let listing = api.card_listing(&ListingRequest {
-        profile: profile.clone(),
-        model: model.name.clone(),
+        profile,
+        model: binding.model,
         selection: card.selection()?.entries,
     })?;
     // The Server that answered, which is not always the one the session was
@@ -320,14 +313,14 @@ pub fn sync(api: &dyn ServerApi, card: &Card, options: &SyncOptions) -> Result<R
     if server != bound || binding.profile != profile {
         binding.instance_id = server.instance_id;
         binding.account_id = server.account_id;
-        binding.profile = profile.clone();
+        binding.profile = profile;
         card.write_binding(&binding)?;
     }
 
     let exec = Executor {
         api,
         card,
-        profile: &profile,
+        profile,
         model: &model,
         options,
         manifest: Mutex::new(manifest),
@@ -383,7 +376,7 @@ fn clean_tmp(card: &Card, manifest: &CardManifest) -> io::Result<()> {
 struct Executor<'a> {
     api: &'a dyn ServerApi,
     card: &'a Card,
-    profile: &'a str,
+    profile: Profile,
     model: &'a PlayerModel,
     options: &'a SyncOptions<'a>,
     manifest: Mutex<CardManifest>,

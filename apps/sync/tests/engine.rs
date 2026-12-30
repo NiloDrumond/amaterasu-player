@@ -8,10 +8,11 @@ use std::path::Path;
 
 use amaterasu_sync::api::ServerIdentity;
 use amaterasu_sync::card::{
-    staged_move_path, Card, CardBinding, FixedFreeSpace, SelectionEntry, SelectionKind,
+    staged_move_path, Card, CardBinding, FixedFreeSpace, Profile, SelectionEntry, SelectionKind,
 };
 use amaterasu_sync::engine::{sync, SyncError, SyncOptions};
 use amaterasu_sync::fake::FakeServer;
+use amaterasu_sync::model::ModelName;
 use amaterasu_sync::plan::Action;
 use tempfile::TempDir;
 use uuid::Uuid;
@@ -72,8 +73,8 @@ fn blank_card() -> (TempDir, Card) {
     card.init(&CardBinding::new(
         "server-1",
         account(),
-        "echo-nano",
-        "mp3-320",
+        ModelName::EchoNano,
+        Profile::Mp3_320,
     ))
     .unwrap();
     card.add_to_selection(collection()).unwrap();
@@ -301,8 +302,8 @@ fn a_card_from_another_account_is_refused_unless_adopted() {
     card.init(&CardBinding::new(
         "server-1",
         id(0xB0B),
-        "echo-nano",
-        "mp3-320",
+        ModelName::EchoNano,
+        Profile::Mp3_320,
     ))
     .unwrap();
     card.add_to_selection(collection()).unwrap();
@@ -334,8 +335,8 @@ fn a_card_from_another_server_is_refused() {
     card.init(&CardBinding::new(
         "server-2",
         account(),
-        "echo-nano",
-        "mp3-320",
+        ModelName::EchoNano,
+        Profile::Mp3_320,
     ))
     .unwrap();
 
@@ -416,8 +417,8 @@ fn over_the_free_space_refuses_without_writing() {
     card.init(&CardBinding::new(
         "server-1",
         account(),
-        "echo-nano",
-        "mp3-320",
+        ModelName::EchoNano,
+        Profile::Mp3_320,
     ))
     .unwrap();
     card.add_to_selection(collection()).unwrap();
@@ -708,8 +709,8 @@ fn no_partial_file_ever_appears_under_music() {
     card.init(&CardBinding::new(
         "server-1",
         account(),
-        "echo-nano",
-        "mp3-320",
+        ModelName::EchoNano,
+        Profile::Mp3_320,
     ))
     .unwrap();
     card.add_to_selection(collection()).unwrap();
@@ -791,11 +792,11 @@ fn a_profile_override_sticks_to_the_card() {
         &server,
         &card,
         &SyncOptions {
-            profile: Some("original".to_owned()),
+            profile: Some(Profile::Original),
             ..options()
         },
     )
     .unwrap();
 
-    assert_eq!(card.binding().unwrap().unwrap().profile, "original");
+    assert_eq!(card.binding().unwrap().unwrap().profile, Profile::Original);
 }
