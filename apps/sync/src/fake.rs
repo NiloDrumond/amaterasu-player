@@ -169,7 +169,7 @@ impl ServerApi for FakeServer {
             playlists: Vec::new(),
             missing_entries: Vec::new(),
         };
-        for entry in &request.selection {
+        for (index, entry) in request.selection.iter().enumerate() {
             let Some((_, ids)) = state.entries.iter().find(|(e, _)| e == entry) else {
                 listing.missing_entries.push(entry.clone());
                 continue;
@@ -190,6 +190,7 @@ impl ServerApi for FakeServer {
                     estimated_bytes: t.bytes.len() as u64,
                     artist: t.artist.clone(),
                     title: t.title.clone(),
+                    entries: vec![index as u32],
                 }
             }));
             if entry.kind == SelectionKind::Playlist {

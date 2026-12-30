@@ -8,7 +8,7 @@ use uuid::Uuid;
 use crate::db::entities::Track;
 use crate::dto::request::SortDir;
 use crate::error::{AppError, AppResult};
-use crate::filters::{compile_tracks_filter, FilterNode};
+use crate::filters::{compile_albums_filter, compile_tracks_filter, FilterNode};
 
 pub struct TrackRepository;
 
@@ -705,6 +705,50 @@ WHERE id = $1
         .await?;
 
         Ok(tracks)
+    }
+
+    /// Live tracks of an artist: those they perform and those on their albums,
+    /// album by album in disc and track order.
+    pub async fn find_ids_by_artist_or_album_artist(
+        executor: impl PgExecutor<'_>,
+        artist_id: Uuid,
+    ) -> AppResult<Vec<Uuid>> {
+        let rows = sqlx::query!(
+            r#"
+            SELECT t.id
+            FROM tracks t
+            LEFT JOIN albums al ON al.id = t.album_id
+            WHERE t.deleted_at IS NULL
+              AND (t.artist_id = $1 OR al.artist_id = $1)
+            ORDER BY al.date NULLS LAST, al.sort_title NULLS LAST, t.album_id,
+                     t.disc NULLS LAST, t.track_no NULLS LAST, t.title
+            "#,
+            artist_id
+        )
+        .fetch_all(executor)
+        .await?;
+        Ok(rows.into_iter().map(|r| r.id).collect())
+    }
+
+    /// Live tracks of every album matching an album-collection filter, album
+    /// by album in disc and track order.
+    pub async fn find_ids_by_album_filter(
+        pool: &PgPool,
+        filter: &FilterNode,
+    ) -> AppResult<Vec<Uuid>> {
+        let mut qb: QueryBuilder<Postgres> = QueryBuilder::new(
+            "SELECT tracks.id FROM tracks \
+             JOIN albums ON albums.id = tracks.album_id \
+             WHERE tracks.deleted_at IS NULL AND ",
+        );
+        compile_albums_filter(&mut qb, filter)
+            .map_err(|e| crate::error::AppError::BadRequest(e.to_string()))?;
+        qb.push(
+            " ORDER BY albums.sort_title, albums.id, tracks.disc NULLS LAST, \
+             tracks.track_no NULLS LAST, tracks.title",
+        );
+        let ids: Vec<(Uuid,)> = qb.build_query_as().fetch_all(pool).await?;
+        Ok(ids.into_iter().map(|(id,)| id).collect())
     }
 
     pub async fn find_deleted(executor: impl PgExecutor<'_>) -> AppResult<Vec<Track>> {

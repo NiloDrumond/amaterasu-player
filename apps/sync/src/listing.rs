@@ -36,6 +36,10 @@ pub struct ListedTrack {
     /// Track title, for playlist `#EXTINF` lines.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    /// Indices into the request's selection of the entries that resolved
+    /// this track, ascending.
+    #[serde(default)]
+    pub entries: Vec<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -21,6 +21,7 @@ fn track(n: u128, path: &str, version: &str, bytes: u64) -> ListedTrack {
         estimated_bytes: bytes,
         artist: None,
         title: None,
+        entries: vec![],
     }
 }
 

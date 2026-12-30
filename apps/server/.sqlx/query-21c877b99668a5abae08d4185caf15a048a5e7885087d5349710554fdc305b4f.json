@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT track_id\n            FROM track_favorites\n            WHERE user_id = $1\n            ORDER BY created_at, track_id\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "track_id",
+        "type_info": "Uuid"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "21c877b99668a5abae08d4185caf15a048a5e7885087d5349710554fdc305b4f"
+}
