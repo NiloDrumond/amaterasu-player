@@ -118,6 +118,14 @@ pub fn build_args(req: &EncodeRequest) -> Vec<String> {
     if let Some(v) = req.tags.disc {
         meta("disc", v.to_string());
     }
+    // ffmpeg maps `album_artist` to ID3 TPE2 and to the Vorbis ALBUMARTIST
+    // comment, the field players group albums by.
+    if let Some(v) = req.tags.album_artist.as_deref() {
+        meta("album_artist", v.to_string());
+    }
+    if let Some(v) = req.tags.genre.as_deref() {
+        meta("genre", v.to_string());
+    }
 
     args.push(req.dst.to_string_lossy().into_owned());
     args
@@ -141,6 +149,9 @@ mod tests {
                 track_no: Some(2),
                 disc: Some(1),
                 date: Some("1999".into()),
+                album_artist: Some("Various Artists".into()),
+                genre: Some("Shoegaze".into()),
+                cover: Some("abc123.jpg".into()),
             },
         }
     }
@@ -182,6 +193,25 @@ mod tests {
         assert!(joined.contains("track=2"));
         assert!(joined.contains("disc=1"));
         assert!(joined.contains("date=1999"));
+        assert!(joined.contains("album_artist=Various Artists"));
+        assert!(joined.contains("genre=Shoegaze"));
+    }
+
+    #[test]
+    fn args_omit_album_artist_and_genre_when_absent() {
+        let mut r = req(TranscodeProfile::Opus_128);
+        r.tags.album_artist = None;
+        r.tags.genre = None;
+        let joined = build_args(&r).join(" ");
+        assert!(!joined.contains("album_artist="));
+        assert!(!joined.contains("genre="));
+    }
+
+    #[test]
+    fn args_never_write_the_cover_identity_as_a_tag() {
+        // The cover identity only keys the cache; it is not a text tag.
+        let joined = build_args(&req(TranscodeProfile::Mp3_320)).join(" ");
+        assert!(!joined.contains("abc123.jpg"));
     }
 
     #[test]

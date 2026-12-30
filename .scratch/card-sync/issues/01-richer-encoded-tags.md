@@ -4,11 +4,17 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] The encoder args carry `album_artist` and `genre` when present (extend `args_carry_tags_as_metadata_pairs`-style tests)
-- [ ] The fingerprint changes when album artist, genre or cover identity changes, and is stable otherwise
-- [ ] The tag context query returns album artist and genre, without an N+1
-- [ ] `mise run check` is at 0 errors and 0 warnings
+- [x] The encoder args carry `album_artist` and `genre` when present (extend `args_carry_tags_as_metadata_pairs`-style tests)
+- [x] The fingerprint changes when album artist, genre or cover identity changes, and is stable otherwise
+- [x] The tag context query returns album artist and genre, without an N+1
+- [x] `mise run check` is at 0 errors and 0 warnings
 
 ## Comments
+
+- `album_artist`, `genre` and `cover` joined `TrackTags`; the first two are written by `build_args`, all three feed `metadata_fingerprint`.
+- Cover: the album's cover identity was not in the cache key. `audio_hash` covers only audio packets, and `albums.cover_path` (a content-addressed filename) never reached the transcoder. `cover_path` is now a fingerprint input. Note that the encoder still embeds the source file's own picture (MP3) or none (Opus), not the album cover, so a cover change gives a new key even where the bytes stay the same. That errs on the safe side for content versions.
+- Genre: tags belong to an Account, so `find_tag_context` now takes the `user_id` (the handlers pass the signed-in Account) and the transcode cache key is per-Account wherever genres differ. The genre category is any category named `Genre`/`Genres` (case-insensitive). The track's genre tags win over the album's, and several are joined with `; ` in name order.
+- `TrackRepository::find_tag_contexts(ids, user_id)` resolves many tracks in one query; `find_tag_context` delegates to it. The repo has no DB test harness, so I checked the query by hand against a migrated throwaway Postgres (track-over-album precedence, another Account's tags and a non-genre category excluded). The `.sqlx` cache is regenerated.
+
