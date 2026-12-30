@@ -18,7 +18,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 use crate::api::{ApiError, ApiErrorKind, ListingRequest, ServerApi, ServerIdentity};
-use crate::card::{Card, CardManifest, ManifestPlaylist, ManifestTrack, SelectionEntry, TMP_DIR};
+use crate::card::{
+    staged_move_path, Card, CardManifest, ManifestPlaylist, ManifestTrack, SelectionEntry,
+    STATE_DIR, TMP_DIR,
+};
 use crate::listing::{CardListing, ListedTrack};
 use crate::m3u::{self, M3uEntry};
 use crate::model::PlayerModel;
@@ -231,8 +234,13 @@ pub fn sync(api: &dyn ServerApi, card: &Card, options: &SyncOptions) -> Result<R
         .clone()
         .unwrap_or_else(|| binding.profile.clone());
 
+    let mut manifest = card.manifest()?;
+    let adopted = adopt_staged_moves(card, &mut manifest);
     if !options.dry_run {
-        clean_tmp(card)?;
+        if adopted {
+            card.write_manifest(&manifest)?;
+        }
+        clean_tmp(card, &manifest)?;
     }
 
     let listing = api.card_listing(&ListingRequest {
@@ -240,7 +248,6 @@ pub fn sync(api: &dyn ServerApi, card: &Card, options: &SyncOptions) -> Result<R
         model: model.name.clone(),
         selection: card.selection()?.entries,
     })?;
-    let manifest = card.manifest()?;
     let observed: ObservedFiles = manifest
         .tracks
         .iter()
@@ -318,13 +325,41 @@ pub fn sync(api: &dyn ServerApi, card: &Card, options: &SyncOptions) -> Result<R
     Ok(report)
 }
 
-/// Remove `.part` files an interrupted run left behind.
-fn clean_tmp(card: &Card) -> io::Result<()> {
+/// A run cut between the two phases of its moves leaves files staged in
+/// `.amaterasu/tmp/` while the manifest still names their old, now empty,
+/// paths. Point those entries at the staged files, so the plan moves them
+/// on instead of downloading them again. Returns whether anything changed.
+fn adopt_staged_moves(card: &Card, manifest: &mut CardManifest) -> bool {
+    let mut changed = false;
+    for track in &mut manifest.tracks {
+        let staged = staged_move_path(track.track_id);
+        if track.path != staged
+            && card.file_size(&track.path).is_none()
+            && card.file_size(&staged).is_some()
+        {
+            track.path = staged;
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Remove what an interrupted run left in `.amaterasu/tmp/`: partial
+/// downloads, and staged moves the manifest does not hold.
+fn clean_tmp(card: &Card, manifest: &CardManifest) -> io::Result<()> {
     let tmp = card.root().join(TMP_DIR);
     fs::create_dir_all(&tmp)?;
     for entry in fs::read_dir(&tmp)? {
         let path = entry?.path();
-        if path.is_file() && path.extension().is_some_and(|e| e == "part") {
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let held = manifest
+            .tracks
+            .iter()
+            .any(|t| t.path == format!("{TMP_DIR}/{name}"));
+        let leftover = name.ends_with(".part") || name.ends_with(".move");
+        if path.is_file() && leftover && !held {
             fs::remove_file(path)?;
         }
     }
@@ -463,18 +498,20 @@ impl Executor<'_> {
         self.report.lock().unwrap().deleted += 1;
     }
 
-    /// Two phases, so tracks can swap paths: every source goes into
-    /// `.amaterasu/tmp/` first, then each lands at its new path. A run cut
-    /// short in between loses the staged files to the next run's cleanup,
-    /// and the plan restores them.
+    /// Two phases, so tracks can swap paths: every source goes to its
+    /// [`staged_move_path`] first, then each lands at its new path. A run cut
+    /// short in between leaves the staged files for the next run, which
+    /// adopts them ([`adopt_staged_moves`]) and moves them on.
     fn moves(&self, moves: &[(Uuid, &String, &String)]) {
         let mut staged = Vec::new();
         for &(track_id, from, to) in moves {
-            let tmp = self
-                .card
-                .root()
-                .join(TMP_DIR)
-                .join(format!("{track_id}.move.part"));
+            let tmp = match self.card.path(&staged_move_path(track_id)) {
+                Ok(tmp) => tmp,
+                Err(e) => {
+                    self.fail(track_id, from, e);
+                    continue;
+                }
+            };
             match self.card.path(from).and_then(|src| fs::rename(src, &tmp)) {
                 Ok(()) => staged.push((track_id, from, to, tmp)),
                 Err(e) => self.fail(track_id, from, e),
@@ -860,8 +897,11 @@ fn remove_file(card: &Card, path: &str) -> io::Result<()> {
 }
 
 /// Remove `path`'s folders, innermost first, while they are empty. Never
-/// the Card root.
+/// the Card root, and never the tool's own `.amaterasu/` folders.
 fn prune_empty_parents(card: &Card, path: &str) -> io::Result<()> {
+    if Path::new(path).starts_with(STATE_DIR) {
+        return Ok(());
+    }
     let mut dir = Path::new(path).parent();
     while let Some(d) = dir.filter(|d| !d.as_os_str().is_empty()) {
         if fs::remove_dir(card.root().join(d)).is_err() {

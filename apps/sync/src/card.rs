@@ -28,6 +28,12 @@ pub const MANIFEST_FILE: &str = ".amaterasu/manifest.json";
 /// Folder for `.part` files, relative to the Card root.
 pub const TMP_DIR: &str = ".amaterasu/tmp";
 
+/// Where a move parks a track's file between its two phases (so tracks can
+/// swap paths). A run cut in between leaves it here; the next run finds it.
+pub fn staged_move_path(track_id: Uuid) -> String {
+    format!("{TMP_DIR}/{track_id}.move")
+}
+
 /// Which Server and Account a Card belongs to, and the rules it follows.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

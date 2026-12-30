@@ -7,9 +7,12 @@ use std::fs;
 use std::path::Path;
 
 use amaterasu_sync::api::ServerIdentity;
-use amaterasu_sync::card::{Card, CardBinding, FixedFreeSpace, SelectionEntry, SelectionKind};
+use amaterasu_sync::card::{
+    staged_move_path, Card, CardBinding, FixedFreeSpace, SelectionEntry, SelectionKind,
+};
 use amaterasu_sync::engine::{sync, SyncError, SyncOptions};
 use amaterasu_sync::fake::FakeServer;
+use amaterasu_sync::plan::Action;
 use tempfile::TempDir;
 use uuid::Uuid;
 
@@ -463,6 +466,74 @@ fn an_interrupted_sync_resumes_and_ends_with_a_clean_manifest() {
             .count(),
         0
     );
+}
+
+#[test]
+fn a_run_cut_between_staging_and_placing_moves_loses_nothing() {
+    let server = server_with(2);
+    let (dir, card) = blank_card();
+    sync(&server, &card, &options()).unwrap();
+    let downloads = server.downloads();
+
+    // The two tracks swap paths, and the run dies once both files are staged:
+    // the manifest still names the old paths, which are now empty.
+    server.put_track(id(1), &album_path(2), "v1", audio(1, "v1", 1_001));
+    server.put_track(id(2), &album_path(1), "v1", audio(2, "v1", 1_002));
+    for n in [1, 2] {
+        fs::rename(
+            dir.path().join(album_path(n)),
+            dir.path().join(staged_move_path(id(n))),
+        )
+        .unwrap();
+    }
+
+    let preview = sync(
+        &server,
+        &card,
+        &SyncOptions {
+            dry_run: true,
+            ..options()
+        },
+    )
+    .unwrap();
+    assert!(preview
+        .plan
+        .actions
+        .iter()
+        .all(|a| matches!(a, Action::Move { .. })));
+
+    let report = sync(&server, &card, &options()).unwrap();
+
+    assert_eq!(server.downloads(), downloads, "nothing is downloaded again");
+    assert_eq!(report.moved, 2);
+    assert!(!report.has_failures());
+    let expected: BTreeMap<String, Vec<u8>> = [
+        (album_path(2), audio(1, "v1", 1_001)),
+        (album_path(1), audio(2, "v1", 1_002)),
+    ]
+    .into();
+    assert_eq!(files(dir.path()), expected);
+    assert_eq!(
+        fs::read_dir(dir.path().join(".amaterasu/tmp"))
+            .unwrap()
+            .count(),
+        0
+    );
+    let again = sync(&server, &card, &options()).unwrap();
+    assert!(again.plan.actions.is_empty());
+}
+
+#[test]
+fn a_staged_move_whose_track_left_the_card_is_cleaned_up() {
+    let server = server_with(1);
+    let (dir, card) = blank_card();
+    let stray = dir.path().join(staged_move_path(id(9)));
+    fs::create_dir_all(stray.parent().unwrap()).unwrap();
+    fs::write(&stray, vec![0; 4096]).unwrap();
+
+    sync(&server, &card, &options()).unwrap();
+
+    assert!(!stray.exists());
 }
 
 #[test]
