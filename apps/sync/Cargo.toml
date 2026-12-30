@@ -1,0 +1,19 @@
+[package]
+name = "amaterasu-sync"
+version = "0.1.0"
+edition = "2021"
+description = "Keeps a portable player's Card in step with part of an Amaterasu library"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "amaterasu-sync"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+uuid = { version = "1", features = ["serde"] }
+
+[dev-dependencies]
+serde_json = "1"

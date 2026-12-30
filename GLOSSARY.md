@@ -1,6 +1,6 @@
 # Amaterasu Player
 
-A self-hosted music player. This glossary covers the language of listening without a connection, where the device holds its own copy of part of the library.
+A self-hosted music player. This glossary covers the language of listening without a connection, where the device (or a Card) holds its own copy of part of the library.
 
 ## Language
 
@@ -65,3 +65,25 @@ _Avoid_: Local library, library cache
 **Outbox**:
 The plays and favourite changes waiting on the device until the server can be reached. Each entry belongs to the account that made it, and only that account can send it.
 _Avoid_: Sync queue, pending queue, offline queue
+
+### Card sync
+
+**Card**:
+A storage medium for a portable player with no network, such as the Echo Nano's microSD card, that `amaterasu-sync` keeps in step with part of one Account's library on one Server. It is not a device in the app's sense: it has no session, no Outbox and no Downloads.
+_Avoid_: Device, SD card, target
+
+**Player model**:
+The named set of rules a Card follows. `echo-nano` is the first: an 8,192-track limit, FAT32/exFAT path rules, and its M3U style. New players are new models, not new code paths.
+_Avoid_: Device type, player profile
+
+**Card Selection**:
+The list of sources whose tracks belong on the Card. Each entry is an album collection, a playlist, favourites, an album or an artist. It is saved on the Card.
+_Avoid_: Sync list, card contents
+
+**Card Listing**:
+The Server's answer for a Card Selection: every resolved track with its card path, content version and estimated size, plus every selected playlist as an ordered list of track ids.
+_Avoid_: Card plan, resolved selection
+
+**Card Manifest**:
+The tool's record, on the Card, of every file it wrote, with that file's track id, card path, content version, size and write time. Files absent from the Card Manifest are not the tool's and are never touched.
+_Avoid_: Index, database, card state

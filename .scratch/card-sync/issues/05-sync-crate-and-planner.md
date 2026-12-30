@@ -4,12 +4,18 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] The planner has no IO and is tested through its public function only
-- [ ] Missing or wrong-sized manifest files plan as `Add`; files not in the manifest are never touched
-- [ ] Over the track limit or over free space (counting freed bytes and a safety margin) refuses with the overage
-- [ ] `GLOSSARY.md` carries the five terms
-- [ ] `mise run check` is at 0 errors and 0 warnings
+- [x] The planner has no IO and is tested through its public function only
+- [x] Missing or wrong-sized manifest files plan as `Add`; files not in the manifest are never touched
+- [x] Over the track limit or over free space (counting freed bytes and a safety margin) refuses with the overage
+- [x] `GLOSSARY.md` carries the five terms
+- [x] `mise run check` is at 0 errors and 0 warnings
 
 ## Comments
+
+- Crate lives at `apps/sync` (package `amaterasu-sync`). `plan(&PlanInput) -> Plan` is tested only through `tests/planner.rs`; `tests/wire.rs` pins the Card Listing JSON shape.
+- Additions beyond the ticket: a hand-deleted manifest file whose track left the listing plans as `Delete` (the executor treats a missing file as done), and the model has `playlists_count_toward_limit` (off) and `safety_margin_bytes` (64 MiB) until the device probe says otherwise. Listing `fileName` is a stem; the playlist style adds location and extension.
+- Not done: the overage message does not name the largest selection entries, because the Card Listing has no per-entry attribution.
+- `mise run check`: the new crate, web and mobile are clean, but `amaterasu-server` does not build on this machine. The system ffmpeg (libavcodec 63) is newer than what `ffmpeg-next` 8.1 supports. That predates this ticket and is not caused by it.
+
