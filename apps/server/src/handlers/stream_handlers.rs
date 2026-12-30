@@ -25,7 +25,7 @@ const HTTP_DATE_FMT: &str = "%a, %d %b %Y %H:%M:%S GMT";
 
 pub async fn stream_track(
     State(state): State<AppState>,
-    _auth: AuthUser,
+    auth: AuthUser,
     Path(id): Path<Uuid>,
     Query(query): Query<ProfileQuery>,
     headers: HeaderMap,
@@ -36,7 +36,7 @@ pub async fn stream_track(
         .await?
         .ok_or(AppError::NotFound)?;
 
-    let source = resolve_source(&state, &track, profile).await?;
+    let source = resolve_source(&state, &track, auth.user.id, profile).await?;
 
     let mut file = tokio::fs::File::open(&source)
         .await
@@ -108,7 +108,7 @@ pub async fn stream_track(
 /// them inline.
 pub async fn download_track(
     State(state): State<AppState>,
-    _auth: AuthUser,
+    auth: AuthUser,
     Path(id): Path<Uuid>,
     Query(query): Query<ProfileQuery>,
     headers: HeaderMap,
@@ -119,7 +119,7 @@ pub async fn download_track(
         .await?
         .ok_or(AppError::NotFound)?;
 
-    let source = resolve_source(&state, &track, profile).await?;
+    let source = resolve_source(&state, &track, auth.user.id, profile).await?;
 
     let mut file = tokio::fs::File::open(&source)
         .await
@@ -137,7 +137,7 @@ pub async fn download_track(
     let ext = extension_for(profile, &track.file_path);
     // The same context that tagged the file also names it, so the download's
     // filename matches its embedded metadata.
-    let context = TrackRepository::find_tag_context(&state.db, track.id).await?;
+    let context = TrackRepository::find_tag_context(&state.db, track.id, auth.user.id).await?;
     let filename = content_disposition_filename(
         &track.title,
         context.artist_name.as_deref(),
@@ -461,17 +461,19 @@ fn is_not_modified(
 }
 
 /// Maps a track plus profile onto a readable path: the library file itself for
-/// passthrough, or a cache entry (encoding it first if absent).
+/// passthrough, or a cache entry (encoding it first if absent). `user_id`
+/// picks whose genre tags the encoded file carries.
 pub(crate) async fn resolve_source(
     state: &AppState,
     track: &Track,
+    user_id: Uuid,
     profile: TranscodeProfile,
 ) -> AppResult<std::path::PathBuf> {
     if profile.is_passthrough() {
         return Ok(std::path::PathBuf::from(&track.file_path));
     }
 
-    let context = TrackRepository::find_tag_context(&state.db, track.id).await?;
+    let context = TrackRepository::find_tag_context(&state.db, track.id, user_id).await?;
     let tags = tags_for(track, &context);
 
     state
@@ -496,6 +498,9 @@ pub(crate) fn tags_for(track: &Track, context: &TrackTagContext) -> TrackTags {
         track_no: track.track_no,
         disc: track.disc,
         date: track.date.map(|d| d.to_string()),
+        album_artist: context.album_artist_name.clone(),
+        genre: context.genre.clone(),
+        cover: context.cover_path.clone(),
     }
 }
 
@@ -504,6 +509,26 @@ mod tests {
     use super::*;
     use axum::http::HeaderValue;
     use chrono::TimeZone;
+
+    #[test]
+    fn tags_for_carries_album_artist_genre_and_cover_from_context() {
+        let mut track = test_track(vec![1; 32], None);
+        track.title = "Song".into();
+        let context = TrackTagContext {
+            artist_name: Some("Guest".into()),
+            album_title: Some("Compilation".into()),
+            album_artist_name: Some("Various Artists".into()),
+            genre: Some("Shoegaze".into()),
+            cover_path: Some("abc.jpg".into()),
+        };
+
+        let tags = tags_for(&track, &context);
+
+        assert_eq!(tags.artist.as_deref(), Some("Guest"));
+        assert_eq!(tags.album_artist.as_deref(), Some("Various Artists"));
+        assert_eq!(tags.genre.as_deref(), Some("Shoegaze"));
+        assert_eq!(tags.cover.as_deref(), Some("abc.jpg"));
+    }
 
     fn test_track(audio_hash: Vec<u8>, file_modified_at: Option<DateTime<Utc>>) -> Track {
         let now = Utc::now();

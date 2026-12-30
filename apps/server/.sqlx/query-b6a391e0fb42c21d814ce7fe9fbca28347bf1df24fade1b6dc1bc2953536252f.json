@@ -1,0 +1,53 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            WITH genre_tags AS (\n                SELECT tg.id, tg.name\n                FROM tags tg\n                JOIN tag_categories c ON c.id = tg.category_id\n                WHERE tg.user_id = $2\n                  AND c.user_id = $2\n                  AND lower(c.name) IN ('genre', 'genres')\n            )\n            SELECT\n                t.id,\n                ar.name AS \"artist_name?\",\n                al.title AS \"album_title?\",\n                aar.name AS \"album_artist_name?\",\n                al.cover_path AS \"cover_path?\",\n                COALESCE(\n                    (SELECT string_agg(g.name, '; ' ORDER BY g.name)\n                     FROM track_tags tt JOIN genre_tags g ON g.id = tt.tag_id\n                     WHERE tt.track_id = t.id),\n                    (SELECT string_agg(g.name, '; ' ORDER BY g.name)\n                     FROM album_tags at JOIN genre_tags g ON g.id = at.tag_id\n                     WHERE at.album_id = t.album_id)\n                ) AS \"genre?\"\n            FROM tracks t\n            LEFT JOIN artists ar ON ar.id = t.artist_id\n            LEFT JOIN albums al ON al.id = t.album_id\n            LEFT JOIN artists aar ON aar.id = al.artist_id\n            WHERE t.id = ANY($1)\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "artist_name?",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "album_title?",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "album_artist_name?",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "cover_path?",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 5,
+        "name": "genre?",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      true,
+      true,
+      null
+    ]
+  },
+  "hash": "b6a391e0fb42c21d814ce7fe9fbca28347bf1df24fade1b6dc1bc2953536252f"
+}

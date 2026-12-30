@@ -4,8 +4,9 @@ use sha2::{Digest, Sha256};
 
 use crate::transcoding::profile::TranscodeProfile;
 
-/// The tag fields embedded into a transcoded file. Kept separate from the
-/// `Track` entity so the cache layer stays testable without a database.
+/// The tag fields embedded into a transcoded file, plus the album's cover
+/// identity. Kept separate from the `Track` entity so the cache layer stays
+/// testable without a database.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TrackTags {
     pub title: Option<String>,
@@ -14,6 +15,12 @@ pub struct TrackTags {
     pub track_no: Option<i32>,
     pub disc: Option<i32>,
     pub date: Option<String>,
+    pub album_artist: Option<String>,
+    pub genre: Option<String>,
+    /// The album's stored cover (`albums.cover_path`, a content-addressed
+    /// filename). Never written as a tag: it only feeds the fingerprint, so a
+    /// cover change gives a new cache key and content version.
+    pub cover: Option<String>,
 }
 
 /// Short digest of everything that ends up written into the output file's tags.
@@ -54,6 +61,18 @@ pub fn metadata_fingerprint(tags: &TrackTags) -> String {
         &tags.track_no.unwrap_or(-1).to_le_bytes(),
     );
     feed_field(tags.disc.is_some(), &tags.disc.unwrap_or(-1).to_le_bytes());
+    feed_field(
+        tags.album_artist.is_some(),
+        tags.album_artist.as_deref().unwrap_or_default().as_bytes(),
+    );
+    feed_field(
+        tags.genre.is_some(),
+        tags.genre.as_deref().unwrap_or_default().as_bytes(),
+    );
+    feed_field(
+        tags.cover.is_some(),
+        tags.cover.as_deref().unwrap_or_default().as_bytes(),
+    );
 
     let digest = hasher.finalize();
     hex_prefix(&digest, 8)
@@ -101,6 +120,9 @@ mod tests {
             track_no: Some(3),
             disc: Some(1),
             date: Some("1983".into()),
+            album_artist: Some("New Order".into()),
+            genre: Some("Synth-pop".into()),
+            cover: Some("deadbeef.jpg".into()),
         }
     }
 
@@ -124,6 +146,45 @@ mod tests {
         let mut cleared = tags();
         cleared.album = None;
         assert_ne!(metadata_fingerprint(&cleared), base);
+    }
+
+    #[test]
+    fn fingerprint_changes_when_album_artist_genre_or_cover_changes() {
+        let base = metadata_fingerprint(&tags());
+
+        let mut compilation = tags();
+        compilation.album_artist = Some("Various Artists".into());
+        assert_ne!(metadata_fingerprint(&compilation), base);
+
+        let mut regenred = tags();
+        regenred.genre = Some("Post-punk".into());
+        assert_ne!(metadata_fingerprint(&regenred), base);
+
+        let mut no_genre = tags();
+        no_genre.genre = None;
+        assert_ne!(metadata_fingerprint(&no_genre), base);
+
+        let mut recovered = tags();
+        recovered.cover = Some("cafebabe.png".into());
+        assert_ne!(metadata_fingerprint(&recovered), base);
+
+        let mut uncovered = tags();
+        uncovered.cover = None;
+        assert_ne!(metadata_fingerprint(&uncovered), base);
+    }
+
+    #[test]
+    fn fingerprint_does_not_confuse_genre_with_album_artist() {
+        // Same string in a different field must not collide.
+        let mut left = tags();
+        left.album_artist = Some("Rock".into());
+        left.genre = None;
+
+        let mut right = tags();
+        right.album_artist = None;
+        right.genre = Some("Rock".into());
+
+        assert_ne!(metadata_fingerprint(&left), metadata_fingerprint(&right));
     }
 
     #[test]
