@@ -82,4 +82,23 @@ impl TrackFavoriteRepository {
         .await?;
         Ok(rows.into_iter().map(|r| r.track_id).collect())
     }
+
+    /// Every track the user has favorited, oldest favourite first.
+    pub async fn list_track_ids(
+        executor: impl PgExecutor<'_>,
+        user_id: Uuid,
+    ) -> AppResult<Vec<Uuid>> {
+        let rows = sqlx::query!(
+            r#"
+            SELECT track_id
+            FROM track_favorites
+            WHERE user_id = $1
+            ORDER BY created_at, track_id
+            "#,
+            user_id,
+        )
+        .fetch_all(executor)
+        .await?;
+        Ok(rows.into_iter().map(|r| r.track_id).collect())
+    }
 }

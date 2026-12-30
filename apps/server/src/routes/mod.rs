@@ -4,6 +4,7 @@ use crate::routes::admin_routes::admin_routes;
 use crate::routes::album_collection_routes::album_collection_routes;
 use crate::routes::album_routes::albums_routes;
 use crate::routes::artist_routes::artists_routes;
+use crate::routes::card_routes::card_routes;
 use crate::routes::client_log_routes::client_log_routes;
 use crate::routes::cover_routes::covers_routes;
 use crate::routes::home_routes::home_routes;
@@ -33,6 +34,7 @@ mod album_collection_routes;
 mod album_routes;
 mod artist_routes;
 mod auth_routes;
+mod card_routes;
 mod client_log_routes;
 mod cors;
 mod cover_routes;
@@ -61,6 +63,7 @@ pub fn create_api_router(
         .merge(albums_routes())
         .merge(album_collection_routes())
         .merge(artists_routes())
+        .merge(card_routes())
         .merge(tracks_routes())
         .merge(transcode_routes())
         .merge(covers_routes())

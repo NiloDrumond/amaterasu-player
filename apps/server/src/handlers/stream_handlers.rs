@@ -326,7 +326,7 @@ fn mime_for_profile(source_path: &str, profile: TranscodeProfile) -> &'static st
 /// `/music` volume — and it feeds the same `Content-Disposition` header as
 /// `content_disposition_filename`'s output, unquoted-string-terminator risk
 /// and all. `sanitize_extension` closes that.
-fn extension_for(profile: TranscodeProfile, file_path: &str) -> &str {
+pub(crate) fn extension_for(profile: TranscodeProfile, file_path: &str) -> &str {
     profile.extension().unwrap_or_else(|| {
         sanitize_extension(file_path.rsplit_once('.').map(|(_, e)| e).unwrap_or(""))
     })

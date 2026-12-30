@@ -16,9 +16,12 @@ fn track(n: u128, path: &str, version: &str, bytes: u64) -> ListedTrack {
     ListedTrack {
         track_id: id(n),
         path: path.to_owned(),
+        artist: None,
+        title: String::new(),
         version: version.to_owned(),
         duration_ms: 200_000,
         estimated_bytes: bytes,
+        entries: vec![],
     }
 }
 

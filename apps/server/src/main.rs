@@ -7,8 +7,6 @@ use tower_governor::key_extractor::SmartIpKeyExtractor;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 mod auth;
-// Wired up by the Card Listing endpoint (card-sync ticket 04).
-#[allow(dead_code, unused_imports)]
 mod card;
 mod config;
 mod db;

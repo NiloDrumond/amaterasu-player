@@ -26,10 +26,19 @@ pub struct ListedTrack {
     pub track_id: Uuid,
     /// Card-relative path with `/` separators, e.g. `Music/A/B (2001)/01-01 - T.mp3`.
     pub path: String,
+    /// The artist and title tags the file carries, for `#EXTINF` lines.
+    #[serde(default)]
+    pub artist: Option<String>,
+    #[serde(default)]
+    pub title: String,
     /// Content version: changes exactly when the downloaded bytes would.
     pub version: String,
     pub duration_ms: u64,
     pub estimated_bytes: u64,
+    /// Indices into the request's selection of the entries that resolved
+    /// this track, ascending.
+    #[serde(default)]
+    pub entries: Vec<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

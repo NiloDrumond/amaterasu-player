@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT t.id\n            FROM tracks t\n            LEFT JOIN albums al ON al.id = t.album_id\n            WHERE t.deleted_at IS NULL\n              AND (t.artist_id = $1 OR al.artist_id = $1)\n            ORDER BY al.date NULLS LAST, al.sort_title NULLS LAST, t.album_id,\n                     t.disc NULLS LAST, t.track_no NULLS LAST, t.title\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "d2ffdefb646ff8a7ae94256d0f3d2bc6e2b1161d937e8d9125c0e7237cc8bcd5"
+}

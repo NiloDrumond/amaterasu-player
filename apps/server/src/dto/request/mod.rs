@@ -1,6 +1,7 @@
 pub mod admin_request;
 pub mod album_collection_request;
 pub mod auth_request;
+pub mod card_request;
 pub mod common_request;
 pub mod cover_request;
 pub mod me_request;
@@ -13,6 +14,7 @@ pub mod transcode_request;
 pub use admin_request::*;
 pub use album_collection_request::*;
 pub use auth_request::*;
+pub use card_request::*;
 pub use common_request::*;
 pub use cover_request::*;
 pub use me_request::*;
