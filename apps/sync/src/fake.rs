@@ -37,6 +37,8 @@ struct FakeTrack {
     path: String,
     version: String,
     bytes: Vec<u8>,
+    artist: Option<String>,
+    title: Option<String>,
 }
 
 impl FakeServer {
@@ -78,8 +80,18 @@ impl FakeServer {
                 path: path.to_owned(),
                 version: version.to_owned(),
                 bytes,
+                artist: None,
+                title: None,
             },
         );
+    }
+
+    /// Give a track an artist and a title (listed for `#EXTINF` lines).
+    pub fn tag_track(&self, track_id: Uuid, artist: &str, title: &str) {
+        if let Some(t) = self.state().tracks.get_mut(&track_id) {
+            t.artist = Some(artist.to_owned());
+            t.title = Some(title.to_owned());
+        }
     }
 
     /// Delete a track on the Server: it leaves every listing.
@@ -176,6 +188,8 @@ impl ServerApi for FakeServer {
                     version: t.version.clone(),
                     duration_ms: 200_000,
                     estimated_bytes: t.bytes.len() as u64,
+                    artist: t.artist.clone(),
+                    title: t.title.clone(),
                 }
             }));
             if entry.kind == SelectionKind::Playlist {

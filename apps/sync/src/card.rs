@@ -12,6 +12,8 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::model::{PlayerModel, PlaylistStyle, PlaylistStyleOverride};
+
 /// Current schema version of the files in `.amaterasu/`.
 pub const SCHEMA_VERSION: u32 = 1;
 
@@ -38,6 +40,10 @@ pub struct CardBinding {
     pub model: String,
     /// Download profile, e.g. `mp3-320` or `original`.
     pub profile: String,
+    /// Changes to the model's playlist style for this Card, edited by hand
+    /// (see [`PlaylistStyleOverride`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub playlist_style: Option<PlaylistStyleOverride>,
 }
 
 /// The sources whose tracks belong on the Card.
@@ -102,6 +108,9 @@ pub struct ManifestPlaylist {
     pub track_ids: Vec<Uuid>,
     pub size: u64,
     pub written_at_ms: u64,
+    /// The playlist style the file was written in; another style rewrites it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<PlaylistStyle>,
 }
 
 impl CardManifest {
@@ -130,7 +139,17 @@ impl CardBinding {
             account_id,
             model: model.to_owned(),
             profile: profile.to_owned(),
+            playlist_style: None,
         }
+    }
+
+    /// The Card's Player model, with this binding's playlist style changes.
+    pub fn player_model(&self) -> Option<PlayerModel> {
+        let mut model = PlayerModel::by_name(&self.model)?;
+        if let Some(changes) = &self.playlist_style {
+            model.playlist_style = model.playlist_style.with(changes);
+        }
+        Some(model)
     }
 }
 
