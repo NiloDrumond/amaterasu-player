@@ -345,6 +345,40 @@ fn a_card_from_another_server_is_refused() {
 }
 
 #[test]
+fn a_listing_from_another_server_is_refused_unless_adopted() {
+    // The session says server-1, but the address now answers as server-2.
+    let server = server_with(1);
+    server.list_as("server-2");
+    let (dir, card) = blank_card();
+
+    let refused = sync(&server, &card, &options());
+
+    let Err(SyncError::ForeignCard {
+        card: bound,
+        server: answered,
+    }) = refused
+    else {
+        panic!("expected a refusal, got {refused:?}");
+    };
+    assert_eq!(bound.instance_id, "server-1");
+    assert_eq!(answered.instance_id, "server-2");
+    assert!(files(dir.path()).is_empty());
+    assert_eq!(server.downloads(), 0);
+
+    let adopted = sync(
+        &server,
+        &card,
+        &SyncOptions {
+            adopt: true,
+            ..options()
+        },
+    )
+    .unwrap();
+    assert_eq!(adopted.added, 1);
+    assert_eq!(card.binding().unwrap().unwrap().instance_id, "server-2");
+}
+
+#[test]
 fn a_directory_that_is_not_a_card_is_refused() {
     let server = server_with(1);
     let dir = TempDir::new().unwrap();

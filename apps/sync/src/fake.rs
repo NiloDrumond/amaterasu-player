@@ -21,6 +21,9 @@ pub struct FakeServer {
 
 struct State {
     identity: ServerIdentity,
+    /// The `instanceId` the Card Listing answers with, when it is not the
+    /// identity's.
+    listed_as: Option<String>,
     tracks: BTreeMap<Uuid, FakeTrack>,
     entries: Vec<(SelectionEntry, Vec<Uuid>)>,
     playlists: BTreeMap<Uuid, (String, String)>,
@@ -46,6 +49,7 @@ impl FakeServer {
         FakeServer {
             state: Mutex::new(State {
                 identity,
+                listed_as: None,
                 tracks: BTreeMap::new(),
                 entries: Vec::new(),
                 playlists: BTreeMap::new(),
@@ -70,6 +74,12 @@ impl FakeServer {
 
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap()
+    }
+
+    /// Answer the Card Listing as another Server (`instanceId`) than the
+    /// identity the session holds.
+    pub fn list_as(&self, instance_id: &str) {
+        self.state().listed_as = Some(instance_id.to_owned());
     }
 
     /// Add or change a track. Its estimated size is its real size.
@@ -163,7 +173,10 @@ impl ServerApi for FakeServer {
     fn card_listing(&self, request: &ListingRequest) -> Result<CardListing, ApiError> {
         let state = self.state();
         let mut listing = CardListing {
-            instance_id: state.identity.instance_id.clone(),
+            instance_id: state
+                .listed_as
+                .clone()
+                .unwrap_or_else(|| state.identity.instance_id.clone()),
             profile: request.profile.clone(),
             tracks: Vec::new(),
             playlists: Vec::new(),

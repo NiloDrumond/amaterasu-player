@@ -1,8 +1,9 @@
 //! The sync engine: [`sync`] makes a [`Card`] match its Card Selection on a
 //! Server, through the [`ServerApi`] seam.
 //!
-//! Order: check the binding, clean stale `.part` files, fetch the Card
-//! Listing, plan, check the budget, then execute: deletes, moves, adds and
+//! Order: check the binding, fetch the Card Listing and check the Server
+//! that answered, clean up what an interrupted run left, plan, check the
+//! budget, then execute: deletes, moves, adds and
 //! replaces (concurrently), then playlists, saving the Card Manifest after
 //! every file.
 
@@ -215,15 +216,14 @@ pub fn sync(api: &dyn ServerApi, card: &Card, options: &SyncOptions) -> Result<R
     let mut binding = card
         .binding()?
         .ok_or_else(|| SyncError::NotACard(card.root().to_owned()))?;
+    let bound = ServerIdentity {
+        instance_id: binding.instance_id.clone(),
+        account_id: binding.account_id,
+    };
     let server = api.identity()?;
-    let foreign =
-        binding.instance_id != server.instance_id || binding.account_id != server.account_id;
-    if foreign && !options.adopt {
+    if server != bound && !options.adopt {
         return Err(SyncError::ForeignCard {
-            card: ServerIdentity {
-                instance_id: binding.instance_id,
-                account_id: binding.account_id,
-            },
+            card: bound,
             server,
         });
     }
@@ -235,6 +235,24 @@ pub fn sync(api: &dyn ServerApi, card: &Card, options: &SyncOptions) -> Result<R
         .clone()
         .unwrap_or_else(|| binding.profile.clone());
 
+    let listing = api.card_listing(&ListingRequest {
+        profile: profile.clone(),
+        model: model.name.clone(),
+        selection: card.selection()?.entries,
+    })?;
+    // The Server that answered, which is not always the one the session was
+    // made on (the address may now reach another installation).
+    let server = ServerIdentity {
+        instance_id: listing.instance_id.clone(),
+        account_id: server.account_id,
+    };
+    if server != bound && !options.adopt {
+        return Err(SyncError::ForeignCard {
+            card: bound,
+            server,
+        });
+    }
+
     let mut manifest = card.manifest()?;
     let adopted = adopt_staged_moves(card, &mut manifest);
     if !options.dry_run {
@@ -244,11 +262,6 @@ pub fn sync(api: &dyn ServerApi, card: &Card, options: &SyncOptions) -> Result<R
         clean_tmp(card, &manifest)?;
     }
 
-    let listing = api.card_listing(&ListingRequest {
-        profile: profile.clone(),
-        model: model.name.clone(),
-        selection: card.selection()?.entries,
-    })?;
     let observed: ObservedFiles = manifest
         .tracks
         .iter()
@@ -304,7 +317,7 @@ pub fn sync(api: &dyn ServerApi, card: &Card, options: &SyncOptions) -> Result<R
     }
     report.plan.budget.check().map_err(SyncError::OverBudget)?;
 
-    if foreign || binding.profile != profile {
+    if server != bound || binding.profile != profile {
         binding.instance_id = server.instance_id;
         binding.account_id = server.account_id;
         binding.profile = profile.clone();
