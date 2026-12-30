@@ -1,4 +1,7 @@
+use amaterasu_sync::cli::Cli;
+use clap::Parser;
+
 fn main() {
-    eprintln!("amaterasu-sync: the command line is not built yet");
-    std::process::exit(2);
+    let cli = Cli::parse();
+    std::process::exit(amaterasu_sync::app::run(cli));
 }

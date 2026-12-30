@@ -50,3 +50,66 @@ pub struct ListedPlaylistResponse {
     /// In playlist order; only tracks that are in the listing.
     pub track_ids: Vec<Uuid>,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dto::request::SelectionKind;
+
+    /// `amaterasu-sync` tests its HTTP client against this fixture, so it has
+    /// to be exactly what the endpoint sends.
+    const SYNC_FIXTURE: &str = include_str!("../../../../sync/tests/fixtures/card-listing.json");
+
+    fn id(n: u128) -> Uuid {
+        Uuid::from_u128(n)
+    }
+
+    #[test]
+    fn serialises_as_the_sync_tools_fixture() {
+        let response = CardListingResponse {
+            instance_id: "7d1f6a52-3c1e-4f0b-9a57-2b8e4c0d9e11".parse().unwrap(),
+            profile: TranscodeProfile::Mp3_320,
+            tracks: vec![
+                ListedTrackResponse {
+                    track_id: id(1),
+                    path: "Music/Artist/Album (2001)/01-01 - One.mp3".into(),
+                    artist: Some("Artist".into()),
+                    title: "One".into(),
+                    version: "a1b2c3".into(),
+                    duration_ms: 200_000,
+                    estimated_bytes: 8_000_000,
+                    entries: vec![0, 1],
+                },
+                ListedTrackResponse {
+                    track_id: id(2),
+                    path: "Music/Unknown Artist/Unknown Album/01-02 - Two.mp3".into(),
+                    artist: None,
+                    title: "Two".into(),
+                    version: "d4e5f6".into(),
+                    duration_ms: 100_000,
+                    estimated_bytes: 4_000_000,
+                    entries: vec![1],
+                },
+            ],
+            playlists: vec![ListedPlaylistResponse {
+                playlist_id: id(7),
+                name: "Road Trip".into(),
+                file_name: "Road Trip".into(),
+                track_ids: vec![id(2), id(1)],
+            }],
+            missing_entries: vec![
+                SelectionEntry {
+                    kind: SelectionKind::Collection,
+                    id: Some(id(9)),
+                },
+                SelectionEntry {
+                    kind: SelectionKind::Favorites,
+                    id: None,
+                },
+            ],
+        };
+
+        let expected: serde_json::Value = serde_json::from_str(SYNC_FIXTURE).unwrap();
+        assert_eq!(serde_json::to_value(&response).unwrap(), expected);
+    }
+}
