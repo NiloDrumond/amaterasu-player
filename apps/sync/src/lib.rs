@@ -9,12 +9,22 @@
 //! - [`m3u`]: the M3U writer, driven by the model's playlist style.
 //! - [`model`]: Player models and their rules.
 //! - [`plan`]: the planner, a pure function from those to a [`plan::Plan`].
+//! - [`http`]: the real [`api::ServerApi`] over HTTP, plus sign-in and the
+//!   library lookups `select` needs; [`session`] keeps bearer sessions in the
+//!   user's config directory.
+//! - [`cli`], [`app`], [`selection`]: the command line, its commands, and the
+//!   pure parts of `select` (name matching, per-entry totals).
 
 pub mod api;
+pub mod app;
 pub mod card;
+pub mod cli;
 pub mod engine;
 pub mod fake;
+pub mod http;
 pub mod listing;
 pub mod m3u;
 pub mod model;
 pub mod plan;
+pub mod selection;
+pub mod session;
