@@ -83,17 +83,17 @@ pub enum Command {
 #[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 pub enum SelectCommand {
     /// Add an entry to the Card Selection.
-    Add(Target),
+    Add(EntryArg),
     /// Remove an entry from the Card Selection.
-    Remove(Target),
+    Remove(EntryArg),
     /// List the entries with their track counts and estimated sizes.
     List,
 }
 
 /// A Card Selection entry as typed: a kind, and a name or an id.
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
-pub struct Target {
-    /// collection, playlist, favorites, album or artist.
+pub struct EntryArg {
+    /// collection, playlist, favourites, album or artist.
     #[arg(value_parser = parse_kind)]
     pub kind: SelectionKind,
     /// The collection, playlist, album or artist name (case-insensitive).
@@ -104,40 +104,22 @@ pub struct Target {
     pub id: Option<Uuid>,
 }
 
-impl Target {
+impl EntryArg {
     /// Favourites take neither a name nor an id; every other kind needs one.
     pub fn validate(&self) -> Result<(), String> {
         let named = self.name.is_some() || self.id.is_some();
         match (self.kind, named) {
             (SelectionKind::Favorites, true) => {
-                Err("favorites takes no name or id: it is your own favourites".to_owned())
+                Err("favourites takes no name or id: they are your own".to_owned())
             }
             (SelectionKind::Favorites, false) | (_, true) => Ok(()),
-            (kind, false) => Err(format!("{} needs a name or --id", kind_name(kind))),
+            (kind, false) => Err(format!("{} needs a name or --id", kind.word())),
         }
     }
 }
 
-/// The word for a kind, as typed and printed.
-pub fn kind_name(kind: SelectionKind) -> &'static str {
-    match kind {
-        SelectionKind::Collection => "collection",
-        SelectionKind::Playlist => "playlist",
-        SelectionKind::Favorites => "favorites",
-        SelectionKind::Album => "album",
-        SelectionKind::Artist => "artist",
-    }
-}
-
 fn parse_kind(s: &str) -> Result<SelectionKind, String> {
-    match s.to_ascii_lowercase().as_str() {
-        "collection" => Ok(SelectionKind::Collection),
-        "playlist" => Ok(SelectionKind::Playlist),
-        "favorites" | "favourites" => Ok(SelectionKind::Favorites),
-        "album" => Ok(SelectionKind::Album),
-        "artist" => Ok(SelectionKind::Artist),
-        _ => Err("expected collection, playlist, favorites, album or artist".to_owned()),
-    }
+    SelectionKind::from_word(s).ok_or_else(|| format!("expected {}", SelectionKind::words()))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]

@@ -12,6 +12,7 @@
 //! - [`http`]: the real [`api::ServerApi`] over HTTP, plus sign-in and the
 //!   library lookups `select` needs; [`session`] keeps bearer sessions in the
 //!   user's config directory.
+//! - [`kind`]: the Card Selection kinds, their words and library lookups.
 //! - [`cli`], [`app`], [`selection`]: the command line, its commands, and the
 //!   pure parts of `select` (name matching, per-entry totals).
 
@@ -22,6 +23,7 @@ pub mod cli;
 pub mod engine;
 pub mod fake;
 pub mod http;
+pub mod kind;
 pub mod listing;
 pub mod m3u;
 pub mod model;

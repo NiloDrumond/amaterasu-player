@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use crate::api::{ApiError, ListingRequest, ServerApi};
 use crate::card::{Card, CardBinding, SelectionEntry, SelectionKind};
-use crate::cli::{kind_name, Cli, Command, SelectCommand, Target};
+use crate::cli::{Cli, Command, EntryArg, SelectCommand};
 use crate::engine::{sync, Progress, Report, SyncError, SyncOptions};
 use crate::http::{Candidate, HttpServer};
 use crate::plan::{Action, Budget};
@@ -60,8 +60,8 @@ fn dispatch(cli: Cli, out: &mut dyn Write) -> Result<i32, Failure> {
         Command::Select(command) => {
             let (binding, session) = bound(&card, &store, false)?;
             signed_in(&store, session, |api| match &command {
-                SelectCommand::Add(target) => select_add(&card, api, target, out),
-                SelectCommand::Remove(target) => select_remove(&card, api, target, out),
+                SelectCommand::Add(arg) => select_add(&card, api, arg, out),
+                SelectCommand::Remove(arg) => select_remove(&card, api, arg, out),
                 SelectCommand::List => select_list(&card, &binding, api, out),
             })
         }
@@ -268,10 +268,10 @@ fn init(
     Ok(0)
 }
 
-/// The selection entry a typed target means, resolved through the library.
-fn resolve(api: &HttpServer, target: &Target) -> Result<(SelectionEntry, String), Failure> {
-    target.validate()?;
-    if target.kind == SelectionKind::Favorites {
+/// The selection entry a typed entry means, resolved through the library.
+fn resolve(api: &HttpServer, arg: &EntryArg) -> Result<(SelectionEntry, String), Failure> {
+    arg.validate()?;
+    if arg.kind == SelectionKind::Favorites {
         return Ok((
             SelectionEntry {
                 kind: SelectionKind::Favorites,
@@ -280,26 +280,26 @@ fn resolve(api: &HttpServer, target: &Target) -> Result<(SelectionEntry, String)
             "your favourites".to_owned(),
         ));
     }
-    if let Some(id) = target.id {
+    if let Some(id) = arg.id {
         let entry = SelectionEntry {
-            kind: target.kind,
+            kind: arg.kind,
             id: Some(id),
         };
         let name = api
             .name_of(&entry)
             .map_err(api_failure)?
-            .ok_or_else(|| format!("no {} with id {id}", kind_name(target.kind)))?;
+            .ok_or_else(|| format!("no {} with id {id}", arg.kind.word()))?;
         return Ok((entry, name));
     }
-    let name = target.name.as_deref().unwrap_or_default();
+    let name = arg.name.as_deref().unwrap_or_default();
     let found = pick(
-        target.kind,
+        arg.kind,
         name,
-        api.candidates(target.kind, name).map_err(api_failure)?,
+        api.candidates(arg.kind, name).map_err(api_failure)?,
     )?;
     Ok((
         SelectionEntry {
-            kind: target.kind,
+            kind: arg.kind,
             id: Some(found.id),
         },
         label(&found),
@@ -308,7 +308,7 @@ fn resolve(api: &HttpServer, target: &Target) -> Result<(SelectionEntry, String)
 
 fn describe(entry: &SelectionEntry, name: &str) -> String {
     match entry.id {
-        Some(id) => format!("{} {name:?} ({id})", kind_name(entry.kind)),
+        Some(id) => format!("{} {name:?} ({id})", entry.kind.word()),
         None => name.to_owned(),
     }
 }
@@ -316,10 +316,10 @@ fn describe(entry: &SelectionEntry, name: &str) -> String {
 fn select_add(
     card: &Card,
     api: &HttpServer,
-    target: &Target,
+    arg: &EntryArg,
     out: &mut dyn Write,
 ) -> Result<i32, Failure> {
-    let (entry, name) = resolve(api, target)?;
+    let (entry, name) = resolve(api, arg)?;
     let added = card.add_to_selection(entry.clone()).map_err(io_failure)?;
     let what = describe(&entry, &name);
     if added {
@@ -334,11 +334,11 @@ fn select_add(
 fn select_remove(
     card: &Card,
     api: &HttpServer,
-    target: &Target,
+    arg: &EntryArg,
     out: &mut dyn Write,
 ) -> Result<i32, Failure> {
-    target.validate()?;
-    let entry = match (target.kind, target.id, target.name.as_deref()) {
+    arg.validate()?;
+    let entry = match (arg.kind, arg.id, arg.name.as_deref()) {
         (SelectionKind::Favorites, _, _) => SelectionEntry {
             kind: SelectionKind::Favorites,
             id: None,
@@ -389,8 +389,8 @@ fn select_remove(
 
 fn describe_bare(entry: &SelectionEntry) -> String {
     match entry.id {
-        Some(id) => format!("{} {id}", kind_name(entry.kind)),
-        None => "favorites".to_owned(),
+        Some(id) => format!("{} {id}", entry.kind.word()),
+        None => "favourites".to_owned(),
     }
 }
 
@@ -429,7 +429,7 @@ fn select_list(
                 .unwrap_or_else(|| "(gone from the Server)".to_owned())
         };
         rows.push([
-            kind_name(entry.kind).to_owned(),
+            entry.kind.word().to_owned(),
             name,
             total.tracks.to_string(),
             format_bytes(total.bytes),
@@ -504,7 +504,7 @@ fn warn_missing(out: &mut dyn Write, missing: &[SelectionEntry]) -> Result<(), F
             out,
             "warning: {} no longer exists on the Server (or is not yours); its tracks leave the Card. Remove it with `amaterasu-sync select remove {} --id {}`.",
             describe_bare(entry),
-            kind_name(entry.kind),
+            entry.kind.word(),
             entry.id.map(|id| id.to_string()).unwrap_or_default()
         )
         .map_err(write_failure)?;

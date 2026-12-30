@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 use crate::api::{ApiError, ApiErrorKind, ListingRequest, ServerApi, ServerIdentity};
 use crate::card::{SelectionEntry, SelectionKind};
+use crate::kind::Search;
 use crate::listing::CardListing;
 use crate::session::{normalize_address, Session};
 
@@ -136,6 +137,9 @@ impl HttpServer {
     /// Library items of `kind` whose name contains `query` (as the Server's
     /// own search sees it).
     pub fn candidates(&self, kind: SelectionKind, query: &str) -> Result<Vec<Candidate>, ApiError> {
+        let Some(lookup) = kind.info().lookup else {
+            return Ok(Vec::new());
+        };
         let q = |path: &str| {
             let mut url = reqwest::Url::parse(&self.url(path)).expect("valid base address");
             url.query_pairs_mut()
@@ -143,67 +147,29 @@ impl HttpServer {
                 .append_pair("limit", &LOOKUP_LIMIT.to_string());
             url
         };
-        let named = |id, name| Candidate {
-            id,
-            name,
-            detail: None,
-        };
-        Ok(match kind {
-            SelectionKind::Favorites => Vec::new(),
-            SelectionKind::Collection => {
-                // Collections are few and the endpoint has no query: match here.
-                let all: Vec<NamedItem> = self.get_json("/api/collections")?;
+        let items: Vec<LibraryItem> = match lookup.search {
+            Search::ListAll => {
+                // Few, and the endpoint takes no query: match here.
                 let needle = query.to_lowercase();
-                all.into_iter()
-                    .filter(|c| c.name.to_lowercase().contains(&needle))
-                    .map(|c| named(c.id, c.name))
-                    .collect()
-            }
-            SelectionKind::Playlist => {
-                let page: Page<NamedItem> = self.get_json_url(q("/api/playlists"))?;
-                page.data.into_iter().map(|p| named(p.id, p.name)).collect()
-            }
-            SelectionKind::Artist => {
-                let page: Page<NamedItem> = self.get_json_url(q("/api/artists"))?;
-                page.data.into_iter().map(|a| named(a.id, a.name)).collect()
-            }
-            SelectionKind::Album => {
-                let albums: Vec<AlbumItem> = self.get_json_url(q("/api/albums/search"))?;
-                albums
+                self.get_json::<Vec<LibraryItem>>(lookup.items)?
                     .into_iter()
-                    .map(|a| Candidate {
-                        id: a.id,
-                        name: a.title,
-                        detail: a.date.and_then(|d| d.get(..4).map(str::to_owned)),
-                    })
+                    .filter(|item| item.name().to_lowercase().contains(&needle))
                     .collect()
             }
-        })
+            Search::Page(path) => self.get_json_url::<Page<LibraryItem>>(q(path))?.data,
+            Search::List(path) => self.get_json_url(q(path))?,
+        };
+        Ok(items.into_iter().map(LibraryItem::into_candidate).collect())
     }
 
     /// The current name of what an entry selects, or `None` when it is gone
     /// (or another Account's). Favourites are always there.
     pub fn name_of(&self, entry: &SelectionEntry) -> Result<Option<String>, ApiError> {
-        let Some(id) = entry.id else {
-            return Ok(Some("favorites".to_owned()));
+        let (Some(lookup), Some(id)) = (entry.kind.info().lookup, entry.id) else {
+            return Ok(Some("favourites".to_owned()));
         };
-        let result = match entry.kind {
-            SelectionKind::Favorites => return Ok(Some("favorites".to_owned())),
-            SelectionKind::Collection => self
-                .get_json::<NamedItem>(&format!("/api/collections/{id}"))
-                .map(|c| c.name),
-            SelectionKind::Playlist => self
-                .get_json::<NamedItem>(&format!("/api/playlists/{id}"))
-                .map(|p| p.name),
-            SelectionKind::Artist => self
-                .get_json::<NamedItem>(&format!("/api/artists/{id}"))
-                .map(|a| a.name),
-            SelectionKind::Album => self
-                .get_json::<AlbumItem>(&format!("/api/albums/{id}"))
-                .map(|a| a.title),
-        };
-        match result {
-            Ok(name) => Ok(Some(name)),
+        match self.get_json::<LibraryItem>(&format!("{}/{id}", lookup.items)) {
+            Ok(item) => Ok(Some(item.into_candidate().name)),
             Err(e) if e.kind == ApiErrorKind::NotFound => Ok(None),
             Err(e) => Err(e),
         }
@@ -377,19 +343,34 @@ struct Page<T> {
     data: Vec<T>,
 }
 
-/// A collection, playlist or artist: all have an id and a name.
+/// A collection, playlist, artist (an id and a name) or album (an id, a
+/// title and a date).
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct NamedItem {
+struct LibraryItem {
     id: Uuid,
-    name: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct AlbumItem {
-    id: Uuid,
-    title: String,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    title: Option<String>,
     #[serde(default)]
     date: Option<String>,
+}
+
+impl LibraryItem {
+    fn name(&self) -> &str {
+        self.name
+            .as_deref()
+            .or(self.title.as_deref())
+            .unwrap_or_default()
+    }
+
+    /// An album's year tells same-named albums apart.
+    fn into_candidate(self) -> Candidate {
+        Candidate {
+            id: self.id,
+            name: self.name().to_owned(),
+            detail: self.date.and_then(|d| d.get(..4).map(str::to_owned)),
+        }
+    }
 }
