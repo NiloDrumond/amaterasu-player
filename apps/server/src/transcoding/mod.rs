@@ -3,6 +3,7 @@ pub mod encoder;
 pub mod eviction;
 pub mod profile;
 pub mod service;
+pub mod version;
 
 pub use cache::TrackTags;
 pub use encoder::FfmpegEncoder;

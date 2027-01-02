@@ -18,7 +18,7 @@ use crate::{
     repositories::TrackRepository,
     state::AppState,
     streaming::range_parser::{parse_range, RangeError},
-    transcoding::{TrackTags, TranscodeProfile},
+    transcoding::{version::passthrough_version, TrackTags, TranscodeProfile},
 };
 
 const HTTP_DATE_FMT: &str = "%a, %d %b %Y %H:%M:%S GMT";
@@ -48,7 +48,7 @@ pub async fn stream_track(
         .map_err(|e| AppError::Internal(anyhow::anyhow!(e)))?
         .len();
 
-    let etag = etag_for(&track, total, profile, &source);
+    let etag = etag_for(&track, profile, &source);
     // `file_modified_at` is the *source* file's mtime, set only by the
     // scanner. For passthrough it is a correct conditional-request
     // validator: a tag edit doesn't change the source bytes. For an encoded
@@ -130,7 +130,7 @@ pub async fn download_track(
         .map_err(|e| AppError::Internal(anyhow::anyhow!(e)))?
         .len();
 
-    let etag = etag_for(&track, total, profile, &source);
+    let etag = etag_for(&track, profile, &source);
     let last_modified = track.file_modified_at.map(format_http_date);
     let mime = mime_for_profile(&track.file_path, profile);
 
@@ -269,30 +269,11 @@ fn mime_for(path: &str) -> &'static str {
     }
 }
 
-fn etag_for(
-    track: &Track,
-    total: u64,
-    profile: TranscodeProfile,
-    source: &std::path::Path,
-) -> String {
+fn etag_for(track: &Track, profile: TranscodeProfile, source: &std::path::Path) -> String {
     if profile.is_passthrough() {
         // Historical format, byte-for-byte: existing client caches stay valid
-        // across this upgrade.
-        return if track.audio_hash.len() >= 8 {
-            let hex: String = track
-                .audio_hash
-                .iter()
-                .take(8)
-                .map(|b| format!("{:02x}", b))
-                .collect();
-            format!("W/\"{hex}\"")
-        } else {
-            let mtime = track
-                .file_modified_at
-                .map(|t| t.timestamp())
-                .unwrap_or_default();
-            format!("W/\"{mtime}-{total}\"")
-        };
+        // across this upgrade. It is also the Card's content version.
+        return format!("W/\"{}\"", passthrough_version(track));
     }
 
     // `source` is the cache file `resolve_source` already produced, and its
@@ -340,7 +321,7 @@ fn mime_for_profile(source_path: &str, profile: TranscodeProfile) -> &'static st
 /// `/music` volume — and it feeds the same `Content-Disposition` header as
 /// `content_disposition_filename`'s output, unquoted-string-terminator risk
 /// and all. `sanitize_extension` closes that.
-fn extension_for(profile: TranscodeProfile, file_path: &str) -> &str {
+pub(crate) fn extension_for(profile: TranscodeProfile, file_path: &str) -> &str {
     profile.extension().unwrap_or_else(|| {
         sanitize_extension(file_path.rsplit_once('.').map(|(_, e)| e).unwrap_or(""))
     })
@@ -496,6 +477,8 @@ pub(crate) fn tags_for(track: &Track, context: &TrackTagContext) -> TrackTags {
         track_no: track.track_no,
         disc: track.disc,
         date: track.date.map(|d| d.to_string()),
+        album_artist: context.album_artist_name.clone(),
+        cover: context.cover_path.clone(),
     }
 }
 
@@ -504,6 +487,24 @@ mod tests {
     use super::*;
     use axum::http::HeaderValue;
     use chrono::TimeZone;
+
+    #[test]
+    fn tags_for_carries_album_artist_and_cover_from_context() {
+        let mut track = test_track(vec![1; 32], None);
+        track.title = "Song".into();
+        let context = TrackTagContext {
+            artist_name: Some("Guest".into()),
+            album_title: Some("Compilation".into()),
+            album_artist_name: Some("Various Artists".into()),
+            cover_path: Some("abc.jpg".into()),
+        };
+
+        let tags = tags_for(&track, &context);
+
+        assert_eq!(tags.artist.as_deref(), Some("Guest"));
+        assert_eq!(tags.album_artist.as_deref(), Some("Various Artists"));
+        assert_eq!(tags.cover.as_deref(), Some("abc.jpg"));
+    }
 
     fn test_track(audio_hash: Vec<u8>, file_modified_at: Option<DateTime<Utc>>) -> Track {
         let now = Utc::now();
@@ -565,12 +566,7 @@ mod tests {
         let hash: Vec<u8> = (0u8..16).collect();
         let t = test_track(hash, None);
         assert_eq!(
-            etag_for(
-                &t,
-                999,
-                TranscodeProfile::Original,
-                std::path::Path::new("")
-            ),
+            etag_for(&t, TranscodeProfile::Original, std::path::Path::new("")),
             "W/\"0001020304050607\""
         );
     }
@@ -578,15 +574,33 @@ mod tests {
     #[test]
     fn etag_for_falls_back_to_mtime_when_hash_short() {
         let mtime = Utc.with_ymd_and_hms(2024, 6, 15, 10, 30, 0).unwrap();
-        let t = test_track(vec![1, 2, 3], Some(mtime));
+        let mut t = test_track(vec![1, 2, 3], Some(mtime));
+        t.file_size_bytes = Some(4096);
         assert_eq!(
-            etag_for(
-                &t,
-                4096,
-                TranscodeProfile::Original,
-                std::path::Path::new("")
-            ),
+            etag_for(&t, TranscodeProfile::Original, std::path::Path::new("")),
             format!("W/\"{}-4096\"", mtime.timestamp())
+        );
+    }
+
+    #[test]
+    fn short_hash_etag_uses_the_size_the_card_listing_uses() {
+        // The Card Listing's `Original` version must equal this ETag, so both
+        // take the size from the track row, not from a stat of the file.
+        let mtime = Utc.with_ymd_and_hms(2024, 6, 15, 10, 30, 0).unwrap();
+        let mut t = test_track(vec![1, 2, 3], Some(mtime));
+        t.file_size_bytes = Some(4096);
+        let etag = etag_for(&t, TranscodeProfile::Original, std::path::Path::new(""));
+        assert_eq!(etag, format!("W/\"{}-4096\"", mtime.timestamp()));
+        assert_eq!(
+            etag,
+            format!(
+                "W/\"{}\"",
+                crate::transcoding::version::content_version(
+                    &t,
+                    &TrackTags::default(),
+                    TranscodeProfile::Original,
+                )
+            )
         );
     }
 
@@ -712,12 +726,7 @@ mod tests {
         let t = test_track(hash, None);
         // Byte-identical to what clients already have cached.
         assert_eq!(
-            etag_for(
-                &t,
-                999,
-                TranscodeProfile::Original,
-                std::path::Path::new("")
-            ),
+            etag_for(&t, TranscodeProfile::Original, std::path::Path::new("")),
             "W/\"0001020304050607\""
         );
     }
@@ -735,14 +744,9 @@ mod tests {
         let opus_source =
             std::path::Path::new("/data/transcodes/00/0001020304050607-eeff0011-opus-128.opus");
 
-        let original = etag_for(
-            &t,
-            999,
-            TranscodeProfile::Original,
-            std::path::Path::new(""),
-        );
-        let mp3 = etag_for(&t, 999, TranscodeProfile::Mp3_320, mp3_source);
-        let opus = etag_for(&t, 999, TranscodeProfile::Opus_128, opus_source);
+        let original = etag_for(&t, TranscodeProfile::Original, std::path::Path::new(""));
+        let mp3 = etag_for(&t, TranscodeProfile::Mp3_320, mp3_source);
+        let opus = etag_for(&t, TranscodeProfile::Opus_128, opus_source);
 
         assert_ne!(original, mp3);
         assert_ne!(mp3, opus);
@@ -767,8 +771,8 @@ mod tests {
         let a = test_track(hash_a, None);
         let b = test_track(hash_b, None);
 
-        let etag_a = etag_for(&a, 999, TranscodeProfile::Mp3_320, std::path::Path::new(""));
-        let etag_b = etag_for(&b, 999, TranscodeProfile::Mp3_320, std::path::Path::new(""));
+        let etag_a = etag_for(&a, TranscodeProfile::Mp3_320, std::path::Path::new(""));
+        let etag_b = etag_for(&b, TranscodeProfile::Mp3_320, std::path::Path::new(""));
 
         // The bug this guards against: both would equal `W/"mp3-320"`.
         assert_ne!(etag_a, "W/\"mp3-320\"");

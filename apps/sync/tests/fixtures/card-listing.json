@@ -1,0 +1,41 @@
+{
+  "instanceId": "7d1f6a52-3c1e-4f0b-9a57-2b8e4c0d9e11",
+  "profile": "mp3-320",
+  "tracks": [
+    {
+      "trackId": "00000000-0000-0000-0000-000000000001",
+      "path": "Music/Artist/Album (2001)/01-01 - One.mp3",
+      "artist": "Artist",
+      "title": "One",
+      "version": "a1b2c3",
+      "durationMs": 200000,
+      "estimatedBytes": 8000000,
+      "entries": [0, 1]
+    },
+    {
+      "trackId": "00000000-0000-0000-0000-000000000002",
+      "path": "Music/Unknown Artist/Unknown Album/01-02 - Two.mp3",
+      "artist": null,
+      "title": "Two",
+      "version": "d4e5f6",
+      "durationMs": 100000,
+      "estimatedBytes": 4000000,
+      "entries": [1]
+    }
+  ],
+  "playlists": [
+    {
+      "playlistId": "00000000-0000-0000-0000-000000000007",
+      "name": "Road Trip",
+      "fileName": "Road Trip",
+      "trackIds": [
+        "00000000-0000-0000-0000-000000000002",
+        "00000000-0000-0000-0000-000000000001"
+      ]
+    }
+  ],
+  "missingEntries": [
+    { "kind": "collection", "id": "00000000-0000-0000-0000-000000000009" },
+    { "kind": "favorites", "id": null }
+  ]
+}

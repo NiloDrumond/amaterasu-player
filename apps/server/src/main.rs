@@ -7,6 +7,7 @@ use tower_governor::key_extractor::SmartIpKeyExtractor;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 mod auth;
+mod card;
 mod config;
 mod db;
 mod dto;
@@ -108,6 +109,7 @@ async fn main() -> anyhow::Result<()> {
 
     let transcoder = std::sync::Arc::new(build_transcoder(
         transcodes_dir,
+        covers_dir.clone(),
         config.transcode_concurrency,
     ));
 
@@ -292,9 +294,14 @@ async fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
-fn build_transcoder(root: std::path::PathBuf, concurrency: usize) -> transcoding::TranscodeService {
+fn build_transcoder(
+    root: std::path::PathBuf,
+    covers_dir: std::path::PathBuf,
+    concurrency: usize,
+) -> transcoding::TranscodeService {
     transcoding::TranscodeService::new(
         root,
+        covers_dir,
         std::sync::Arc::new(transcoding::FfmpegEncoder::new()),
         concurrency,
     )

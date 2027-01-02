@@ -4,8 +4,9 @@ use sha2::{Digest, Sha256};
 
 use crate::transcoding::profile::TranscodeProfile;
 
-/// The tag fields embedded into a transcoded file. Kept separate from the
-/// `Track` entity so the cache layer stays testable without a database.
+/// The tag fields embedded into a transcoded file, plus the album's cover
+/// identity. Kept separate from the `Track` entity so the cache layer stays
+/// testable without a database.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TrackTags {
     pub title: Option<String>,
@@ -14,6 +15,11 @@ pub struct TrackTags {
     pub track_no: Option<i32>,
     pub disc: Option<i32>,
     pub date: Option<String>,
+    pub album_artist: Option<String>,
+    /// The album's stored cover (`albums.cover_path`, a content-addressed
+    /// filename). Never written as a tag: it only feeds the fingerprint, so a
+    /// cover change gives a new cache key and content version.
+    pub cover: Option<String>,
 }
 
 /// Short digest of everything that ends up written into the output file's tags.
@@ -54,6 +60,14 @@ pub fn metadata_fingerprint(tags: &TrackTags) -> String {
         &tags.track_no.unwrap_or(-1).to_le_bytes(),
     );
     feed_field(tags.disc.is_some(), &tags.disc.unwrap_or(-1).to_le_bytes());
+    feed_field(
+        tags.album_artist.is_some(),
+        tags.album_artist.as_deref().unwrap_or_default().as_bytes(),
+    );
+    feed_field(
+        tags.cover.is_some(),
+        tags.cover.as_deref().unwrap_or_default().as_bytes(),
+    );
 
     let digest = hasher.finalize();
     hex_prefix(&digest, 8)
@@ -68,6 +82,13 @@ pub fn cache_key(audio_hash: &[u8], fingerprint: &str, profile: TranscodeProfile
         fingerprint,
         profile.slug()
     )
+}
+
+/// The cache key for `tags` encoded in `profile`. The transcode cache names
+/// its entries by it, and it is the encoded content version, so the two
+/// cannot drift.
+pub fn encoded_key(audio_hash: &[u8], tags: &TrackTags, profile: TranscodeProfile) -> String {
+    cache_key(audio_hash, &metadata_fingerprint(tags), profile)
 }
 
 /// Sharded one level deep so a large library does not put a million entries in
@@ -101,6 +122,8 @@ mod tests {
             track_no: Some(3),
             disc: Some(1),
             date: Some("1983".into()),
+            album_artist: Some("New Order".into()),
+            cover: Some("deadbeef.jpg".into()),
         }
     }
 
@@ -124,6 +147,37 @@ mod tests {
         let mut cleared = tags();
         cleared.album = None;
         assert_ne!(metadata_fingerprint(&cleared), base);
+    }
+
+    #[test]
+    fn fingerprint_changes_when_album_artist_or_cover_changes() {
+        let base = metadata_fingerprint(&tags());
+
+        let mut compilation = tags();
+        compilation.album_artist = Some("Various Artists".into());
+        assert_ne!(metadata_fingerprint(&compilation), base);
+
+        let mut recovered = tags();
+        recovered.cover = Some("cafebabe.png".into());
+        assert_ne!(metadata_fingerprint(&recovered), base);
+
+        let mut uncovered = tags();
+        uncovered.cover = None;
+        assert_ne!(metadata_fingerprint(&uncovered), base);
+    }
+
+    #[test]
+    fn fingerprint_does_not_confuse_album_artist_with_cover() {
+        // Same string in a different field must not collide.
+        let mut left = tags();
+        left.album_artist = Some("deadbeef.jpg".into());
+        left.cover = None;
+
+        let mut right = tags();
+        right.album_artist = None;
+        right.cover = Some("deadbeef.jpg".into());
+
+        assert_ne!(metadata_fingerprint(&left), metadata_fingerprint(&right));
     }
 
     #[test]

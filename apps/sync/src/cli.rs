@@ -1,0 +1,124 @@
+//! The command line: what the user typed, parsed. No IO here.
+
+use std::ffi::OsString;
+use std::path::PathBuf;
+
+use clap::{Args, Parser, Subcommand};
+use uuid::Uuid;
+
+use crate::card::{Profile, SelectionKind};
+use crate::model::ModelName;
+
+/// Keep a portable player's Card in step with part of an Amaterasu library.
+#[derive(Debug, Clone, PartialEq, Eq, Parser)]
+#[command(name = "amaterasu-sync", version)]
+pub struct Cli {
+    /// The Card: the directory the player's storage is mounted at.
+    #[arg(long, global = true, default_value = ".", value_name = "DIR")]
+    pub card: PathBuf,
+
+    #[command(subcommand)]
+    pub command: Command,
+}
+
+impl Cli {
+    /// Parse `args` (the first is the program name).
+    pub fn try_parse_args<I, T>(args: I) -> Result<Cli, clap::Error>
+    where
+        I: IntoIterator<Item = T>,
+        T: Into<OsString> + Clone,
+    {
+        Cli::try_parse_from(args)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
+pub enum Command {
+    /// Sign in to a Server and remember the session on this computer.
+    Login {
+        /// The Server address, e.g. `https://music.example.com`.
+        server: String,
+        /// The Account's email; asked for when left out.
+        #[arg(long)]
+        email: Option<String>,
+        /// Read the password from the first line of standard input instead
+        /// of asking for it.
+        #[arg(long)]
+        password_stdin: bool,
+    },
+    /// Make a blank directory a Card bound to the signed-in Server and Account.
+    Init {
+        /// The Player model whose rules the Card follows.
+        #[arg(long, value_enum)]
+        model: ModelName,
+        /// The download profile the Card's tracks are fetched in.
+        #[arg(long, value_enum, default_value_t = Profile::Mp3_320)]
+        profile: Profile,
+        /// Which signed-in Server to bind to (address or instance id), when
+        /// there is more than one. Defaults to the last one signed in to.
+        #[arg(long)]
+        server: Option<String>,
+    },
+    /// Change or show the Card Selection.
+    #[command(subcommand)]
+    Select(SelectCommand),
+    /// Make the Card match its Card Selection.
+    Sync {
+        /// Show what would change, and whether it fits, without writing.
+        #[arg(long)]
+        dry_run: bool,
+        /// Downloads in flight at once.
+        #[arg(long, default_value_t = 2, value_parser = clap::value_parser!(u16).range(1..))]
+        concurrency: u16,
+        /// Take over a Card bound to another Server or Account.
+        #[arg(long)]
+        adopt: bool,
+        /// Switch the Card to another download profile from now on.
+        #[arg(long, value_enum)]
+        profile: Option<Profile>,
+    },
+    /// Show the Card's binding, selection and contents.
+    Status,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
+pub enum SelectCommand {
+    /// Add an entry to the Card Selection.
+    Add(EntryArg),
+    /// Remove an entry from the Card Selection.
+    Remove(EntryArg),
+    /// List the entries with their track counts and estimated sizes.
+    List,
+}
+
+/// A Card Selection entry as typed: a kind, and a name or an id.
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
+pub struct EntryArg {
+    /// collection, playlist, favourites, album or artist.
+    #[arg(value_parser = parse_kind)]
+    pub kind: SelectionKind,
+    /// The collection, playlist, album or artist name (case-insensitive).
+    #[arg(conflicts_with = "id")]
+    pub name: Option<String>,
+    /// Its id, instead of a name.
+    #[arg(long)]
+    pub id: Option<Uuid>,
+}
+
+impl EntryArg {
+    /// Favourites take neither a name nor an id; every other kind needs one.
+    pub fn validate(&self) -> Result<(), String> {
+        let named = self.name.is_some() || self.id.is_some();
+        match (self.kind, named) {
+            (SelectionKind::Favorites, true) => {
+                Err("favourites takes no name or id: they are your own".to_owned())
+            }
+            (SelectionKind::Favorites, false) | (_, true) => Ok(()),
+            (kind, false) => Err(format!("{} needs a name or --id", kind.word())),
+        }
+    }
+}
+
+fn parse_kind(s: &str) -> Result<SelectionKind, String> {
+    SelectionKind::from_word(s).ok_or_else(|| format!("expected {}", SelectionKind::words()))
+}

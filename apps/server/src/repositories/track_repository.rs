@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::str::FromStr;
 
 use chrono::NaiveDate;
@@ -7,7 +8,7 @@ use uuid::Uuid;
 use crate::db::entities::Track;
 use crate::dto::request::SortDir;
 use crate::error::{AppError, AppResult};
-use crate::filters::{compile_tracks_filter, FilterNode};
+use crate::filters::{compile_albums_filter, compile_tracks_filter, FilterNode};
 
 pub struct TrackRepository;
 
@@ -40,12 +41,15 @@ impl FromStr for TrackSortKey {
     }
 }
 
-/// Artist and album names for a track, used to tag transcoded output.
-/// Both are optional because a track may be filed under neither.
+/// Everything outside the `tracks` row that tags transcoded output: artist and
+/// album names, the album's artist and the album's cover identity. All optional because a track may be filed under none of them.
 #[derive(Debug, Clone, Default)]
 pub struct TrackTagContext {
     pub artist_name: Option<String>,
     pub album_title: Option<String>,
+    pub album_artist_name: Option<String>,
+    /// `albums.cover_path`: content-addressed, so it names the cover's bytes.
+    pub cover_path: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -127,29 +131,56 @@ impl TrackRepository {
         Ok(track)
     }
 
+    /// Tag context for one track.
     pub async fn find_tag_context(
         executor: impl PgExecutor<'_>,
         id: Uuid,
     ) -> AppResult<TrackTagContext> {
-        let row = sqlx::query!(
+        Ok(Self::find_tag_contexts(executor, &[id])
+            .await?
+            .remove(&id)
+            .unwrap_or_default())
+    }
+
+    /// Tag context for many tracks in one query. Ids with no track are absent
+    /// from the map.
+    pub async fn find_tag_contexts(
+        executor: impl PgExecutor<'_>,
+        ids: &[Uuid],
+    ) -> AppResult<HashMap<Uuid, TrackTagContext>> {
+        let rows = sqlx::query!(
             r#"
-            SELECT ar.name AS "artist_name?", al.title AS "album_title?"
+            SELECT
+                t.id,
+                ar.name AS "artist_name?",
+                al.title AS "album_title?",
+                aar.name AS "album_artist_name?",
+                al.cover_path AS "cover_path?"
             FROM tracks t
             LEFT JOIN artists ar ON ar.id = t.artist_id
             LEFT JOIN albums al ON al.id = t.album_id
-            WHERE t.id = $1
+            LEFT JOIN artists aar ON aar.id = al.artist_id
+            WHERE t.id = ANY($1)
             "#,
-            id
+            ids
         )
-        .fetch_optional(executor)
+        .fetch_all(executor)
         .await?;
 
-        Ok(row
-            .map(|r| TrackTagContext {
-                artist_name: r.artist_name,
-                album_title: r.album_title,
+        Ok(rows
+            .into_iter()
+            .map(|r| {
+                (
+                    r.id,
+                    TrackTagContext {
+                        artist_name: r.artist_name,
+                        album_title: r.album_title,
+                        album_artist_name: r.album_artist_name,
+                        cover_path: r.cover_path,
+                    },
+                )
             })
-            .unwrap_or_default())
+            .collect())
     }
 
     pub async fn find_by_ids(executor: impl PgExecutor<'_>, ids: &[Uuid]) -> AppResult<Vec<Track>> {
@@ -650,6 +681,49 @@ WHERE id = $1
         Ok(tracks)
     }
 
+    /// Live tracks of an artist: those they perform and those on their albums,
+    /// album by album in disc and track order.
+    pub async fn find_ids_by_artist_or_album_artist(
+        executor: impl PgExecutor<'_>,
+        artist_id: Uuid,
+    ) -> AppResult<Vec<Uuid>> {
+        let rows = sqlx::query!(
+            r#"
+            SELECT t.id
+            FROM tracks t
+            LEFT JOIN albums al ON al.id = t.album_id
+            WHERE t.deleted_at IS NULL
+              AND (t.artist_id = $1 OR al.artist_id = $1)
+            ORDER BY al.date NULLS LAST, al.sort_title NULLS LAST, t.album_id,
+                     t.disc NULLS LAST, t.track_no NULLS LAST, t.title
+            "#,
+            artist_id
+        )
+        .fetch_all(executor)
+        .await?;
+        Ok(rows.into_iter().map(|r| r.id).collect())
+    }
+
+    /// Live tracks of every album matching an album-collection filter, album
+    /// by album in disc and track order.
+    pub async fn find_ids_by_album_filter(
+        pool: &PgPool,
+        filter: &FilterNode,
+    ) -> AppResult<Vec<Uuid>> {
+        let mut qb: QueryBuilder<Postgres> = QueryBuilder::new(
+            "SELECT tracks.id FROM tracks \
+             JOIN albums ON albums.id = tracks.album_id \
+             WHERE tracks.deleted_at IS NULL AND ",
+        );
+        compile_albums_filter(&mut qb, filter).map_err(|e| AppError::BadRequest(e.to_string()))?;
+        qb.push(
+            " ORDER BY albums.sort_title, albums.id, tracks.disc NULLS LAST, \
+             tracks.track_no NULLS LAST, tracks.title",
+        );
+        let ids: Vec<(Uuid,)> = qb.build_query_as().fetch_all(pool).await?;
+        Ok(ids.into_iter().map(|(id,)| id).collect())
+    }
+
     pub async fn find_deleted(executor: impl PgExecutor<'_>) -> AppResult<Vec<Track>> {
         let tracks = sqlx::query_as!(
             Track,
@@ -729,7 +803,7 @@ WHERE id = $1
         if let Some(filter) = filter {
             qb.push(" AND ");
             compile_tracks_filter(&mut qb, filter, user_id.unwrap_or(Uuid::nil()))
-                .map_err(|e| crate::error::AppError::BadRequest(e.to_string()))?;
+                .map_err(|e| AppError::BadRequest(e.to_string()))?;
         }
         let d = dir.unwrap_or(SortDir::Asc).as_sql();
         match sort {
@@ -792,7 +866,7 @@ WHERE id = $1
         if let Some(filter) = filter {
             qb.push(" AND ");
             compile_tracks_filter(&mut qb, filter, user_id)
-                .map_err(|e| crate::error::AppError::BadRequest(e.to_string()))?;
+                .map_err(|e| AppError::BadRequest(e.to_string()))?;
         }
         let row: (i64,) = qb.build_query_as().fetch_one(pool).await?;
         Ok(row.0)

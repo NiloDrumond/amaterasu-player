@@ -205,17 +205,9 @@ pub async fn list_playlist_tracks(
         .await?
         .ok_or(AppError::NotFound)?;
 
-    let tracks = if stats.playlist.playlist_type == "dynamic" {
-        match stats.playlist.filter_definition.as_ref() {
-            Some(filter) => {
-                PlaylistRepository::list_dynamic_tracks(&state.db, id, &filter.0, auth_user.user.id)
-                    .await?
-            }
-            None => Vec::new(),
-        }
-    } else {
-        PlaylistRepository::list_tracks(&state.db, id, auth_user.user.id).await?
-    };
+    let tracks =
+        PlaylistRepository::list_playlist_tracks(&state.db, &stats.playlist, auth_user.user.id)
+            .await?;
 
     // Plays, tags and favorites are user-scoped and live outside the playlist
     // join, so hydrate them in bulk. Without this the frontend can't widen a

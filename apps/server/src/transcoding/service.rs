@@ -6,7 +6,9 @@ use std::time::Duration;
 
 use tokio::sync::{Mutex, Semaphore};
 
-use crate::transcoding::cache::{cache_key, cache_path, metadata_fingerprint, TrackTags};
+#[cfg(test)]
+use crate::transcoding::cache::{cache_key, metadata_fingerprint};
+use crate::transcoding::cache::{cache_path, encoded_key, TrackTags};
 #[cfg(test)]
 use crate::transcoding::encoder::EncodeFuture;
 use crate::transcoding::encoder::{EncodeRequest, Encoder};
@@ -33,6 +35,8 @@ static ATTEMPT_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 pub struct TranscodeService {
     root: PathBuf,
+    /// Where album covers live (`TrackTags::cover` names a file in it).
+    covers_dir: PathBuf,
     encoder: Arc<dyn Encoder>,
     /// Bounds how many ffmpeg processes exist at once. The RAM ceiling for the
     /// whole subsystem is roughly this times ~80MB.
@@ -46,9 +50,15 @@ pub struct TranscodeService {
 }
 
 impl TranscodeService {
-    pub fn new(root: PathBuf, encoder: Arc<dyn Encoder>, concurrency: usize) -> Self {
+    pub fn new(
+        root: PathBuf,
+        covers_dir: PathBuf,
+        encoder: Arc<dyn Encoder>,
+        concurrency: usize,
+    ) -> Self {
         Self {
             root,
+            covers_dir,
             encoder,
             permits: Arc::new(Semaphore::new(concurrency.max(1))),
             inflight: StdMutex::new(HashMap::new()),
@@ -82,7 +92,7 @@ impl TranscodeService {
             anyhow::bail!("source file not found: {}", src.display());
         }
 
-        let key = cache_key(audio_hash, &metadata_fingerprint(tags), profile);
+        let key = encoded_key(audio_hash, tags, profile);
         let dst = cache_path(&self.root, &key, profile);
 
         if tokio::fs::try_exists(&dst).await.unwrap_or(false) {
@@ -132,11 +142,24 @@ impl TranscodeService {
         let attempt = ATTEMPT_COUNTER.fetch_add(1, Ordering::Relaxed);
         let tmp = dst.with_extension(format!("{ext}.{}.{attempt}.part", std::process::id()));
 
+        // A cover the album names but that is gone from disk falls back to
+        // the source's own picture rather than failing the encode.
+        let cover = match &tags.cover {
+            Some(name) => {
+                let path = self.covers_dir.join(name);
+                tokio::fs::try_exists(&path)
+                    .await
+                    .unwrap_or(false)
+                    .then_some(path)
+            }
+            None => None,
+        };
         let request = EncodeRequest {
             src: src.to_path_buf(),
             dst: tmp.clone(),
             profile,
             tags: tags.clone(),
+            cover,
         };
 
         match tokio::time::timeout(self.encode_timeout, self.encoder.encode(&request)).await {
@@ -287,6 +310,7 @@ mod tests {
     ) -> TranscodeService {
         TranscodeService::new(
             root.to_path_buf(),
+            root.join("covers"),
             Arc::new(CountingEncoder { calls, delay_ms }),
             2,
         )
@@ -452,7 +476,12 @@ mod tests {
     #[tokio::test]
     async fn a_failed_encode_leaves_no_partial_file_behind() {
         let dir = tempfile::tempdir().unwrap();
-        let svc = TranscodeService::new(dir.path().to_path_buf(), Arc::new(FailingEncoder), 2);
+        let svc = TranscodeService::new(
+            dir.path().to_path_buf(),
+            dir.path().join("covers"),
+            Arc::new(FailingEncoder),
+            2,
+        );
 
         let src = dir.path().join("song.flac");
         tokio::fs::write(&src, b"flac").await.unwrap();
@@ -496,6 +525,7 @@ mod tests {
         // would wait forever for a permit that never comes back.
         let svc = TranscodeService::new(
             dir.path().to_path_buf(),
+            dir.path().join("covers"),
             Arc::new(HangingEncoder {
                 delay: std::time::Duration::from_secs(60),
             }),
@@ -552,6 +582,57 @@ mod tests {
             "permit was not released after the encode timed out"
         );
         assert!(second.unwrap().is_ok());
+    }
+
+    /// Remembers the cover each encode was handed.
+    struct CoverRecorder {
+        seen: Arc<StdMutex<Vec<Option<PathBuf>>>>,
+    }
+
+    impl Encoder for CoverRecorder {
+        fn encode<'a>(&'a self, req: &'a EncodeRequest) -> EncodeFuture<'a> {
+            self.seen.lock().unwrap().push(req.cover.clone());
+            Box::pin(async move {
+                tokio::fs::write(&req.dst, b"encoded").await?;
+                Ok(())
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn the_encoder_gets_the_album_cover_from_the_covers_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let covers = dir.path().join("covers");
+        std::fs::create_dir_all(&covers).unwrap();
+        std::fs::write(covers.join("abc.jpg"), b"jpeg").unwrap();
+        let seen = Arc::new(StdMutex::new(Vec::new()));
+        let svc = TranscodeService::new(
+            dir.path().join("cache"),
+            covers.clone(),
+            Arc::new(CoverRecorder { seen: seen.clone() }),
+            1,
+        );
+        let src = dir.path().join("song.flac");
+        tokio::fs::write(&src, b"flac").await.unwrap();
+
+        let with_cover = TrackTags {
+            cover: Some("abc.jpg".into()),
+            ..Default::default()
+        };
+        let gone_cover = TrackTags {
+            cover: Some("gone.jpg".into()),
+            ..Default::default()
+        };
+        for tags in [&with_cover, &gone_cover, &TrackTags::default()] {
+            svc.ensure(&src, &[1], tags, TranscodeProfile::Mp3_320)
+                .await
+                .unwrap();
+        }
+
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [Some(covers.join("abc.jpg")), None, None]
+        );
     }
 
     #[tokio::test]
