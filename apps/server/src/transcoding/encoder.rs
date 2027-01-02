@@ -142,9 +142,6 @@ pub fn build_args(req: &EncodeRequest) -> Vec<String> {
     if let Some(v) = req.tags.album_artist.as_deref() {
         meta("album_artist", v.to_string());
     }
-    if let Some(v) = req.tags.genre.as_deref() {
-        meta("genre", v.to_string());
-    }
 
     args.push(req.dst.to_string_lossy().into_owned());
     args
@@ -169,7 +166,6 @@ mod tests {
                 disc: Some(1),
                 date: Some("1999".into()),
                 album_artist: Some("Various Artists".into()),
-                genre: Some("Shoegaze".into()),
                 cover: Some("abc123.jpg".into()),
             },
             cover: None,
@@ -221,17 +217,14 @@ mod tests {
         assert!(joined.contains("disc=1"));
         assert!(joined.contains("date=1999"));
         assert!(joined.contains("album_artist=Various Artists"));
-        assert!(joined.contains("genre=Shoegaze"));
     }
 
     #[test]
-    fn args_omit_album_artist_and_genre_when_absent() {
+    fn args_omit_album_artist_when_absent() {
         let mut r = req(TranscodeProfile::Opus_128);
         r.tags.album_artist = None;
-        r.tags.genre = None;
         let joined = build_args(&r).join(" ");
         assert!(!joined.contains("album_artist="));
-        assert!(!joined.contains("genre="));
     }
 
     #[test]

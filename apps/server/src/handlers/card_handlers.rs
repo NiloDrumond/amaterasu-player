@@ -50,7 +50,7 @@ pub async fn card_listing(
         .into_iter()
         .map(|t| (t.id, t))
         .collect();
-    let contexts = TrackRepository::find_tag_contexts(&state.db, &ids, user_id).await?;
+    let contexts = TrackRepository::find_tag_contexts(&state.db, &ids).await?;
     let identity = ServerIdentityRepository::get(&state.db).await?;
 
     Ok(Json(assemble_listing(

@@ -202,7 +202,6 @@ mod tests {
             artist_name: Some("Artist".into()),
             album_title: Some("Album".into()),
             album_artist_name: Some("Album Artist".into()),
-            genre: None,
             cover_path: None,
         }
     }

@@ -1,0 +1,46 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT\n                t.id,\n                ar.name AS \"artist_name?\",\n                al.title AS \"album_title?\",\n                aar.name AS \"album_artist_name?\",\n                al.cover_path AS \"cover_path?\"\n            FROM tracks t\n            LEFT JOIN artists ar ON ar.id = t.artist_id\n            LEFT JOIN albums al ON al.id = t.album_id\n            LEFT JOIN artists aar ON aar.id = al.artist_id\n            WHERE t.id = ANY($1)\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "artist_name?",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "album_title?",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "album_artist_name?",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "cover_path?",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "57350be8247e5dc47a98729e7bdc31fd74b530653400a925687850210238b0a5"
+}

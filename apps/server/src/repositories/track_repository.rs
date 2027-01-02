@@ -42,17 +42,12 @@ impl FromStr for TrackSortKey {
 }
 
 /// Everything outside the `tracks` row that tags transcoded output: artist and
-/// album names, the album's artist, the Account's genre and the album's cover
-/// identity. All optional because a track may be filed under none of them.
+/// album names, the album's artist and the album's cover identity. All optional because a track may be filed under none of them.
 #[derive(Debug, Clone, Default)]
 pub struct TrackTagContext {
     pub artist_name: Option<String>,
     pub album_title: Option<String>,
     pub album_artist_name: Option<String>,
-    /// Names of the track's tags in the Account's genre category (a category
-    /// named `Genre` or `Genres`, any case), or the album's when the track has
-    /// none, joined with `; ` in name order.
-    pub genre: Option<String>,
     /// `albums.cover_path`: content-addressed, so it names the cover's bytes.
     pub cover_path: Option<String>,
 }
@@ -136,14 +131,12 @@ impl TrackRepository {
         Ok(track)
     }
 
-    /// Tag context for one track. Genre comes from `user_id`'s tags, because
-    /// tags belong to an Account.
+    /// Tag context for one track.
     pub async fn find_tag_context(
         executor: impl PgExecutor<'_>,
         id: Uuid,
-        user_id: Uuid,
     ) -> AppResult<TrackTagContext> {
-        Ok(Self::find_tag_contexts(executor, &[id], user_id)
+        Ok(Self::find_tag_contexts(executor, &[id])
             .await?
             .remove(&id)
             .unwrap_or_default())
@@ -154,40 +147,22 @@ impl TrackRepository {
     pub async fn find_tag_contexts(
         executor: impl PgExecutor<'_>,
         ids: &[Uuid],
-        user_id: Uuid,
     ) -> AppResult<HashMap<Uuid, TrackTagContext>> {
         let rows = sqlx::query!(
             r#"
-            WITH genre_tags AS (
-                SELECT tg.id, tg.name
-                FROM tags tg
-                JOIN tag_categories c ON c.id = tg.category_id
-                WHERE tg.user_id = $2
-                  AND c.user_id = $2
-                  AND lower(c.name) IN ('genre', 'genres')
-            )
             SELECT
                 t.id,
                 ar.name AS "artist_name?",
                 al.title AS "album_title?",
                 aar.name AS "album_artist_name?",
-                al.cover_path AS "cover_path?",
-                COALESCE(
-                    (SELECT string_agg(g.name, '; ' ORDER BY g.name)
-                     FROM track_tags tt JOIN genre_tags g ON g.id = tt.tag_id
-                     WHERE tt.track_id = t.id),
-                    (SELECT string_agg(g.name, '; ' ORDER BY g.name)
-                     FROM album_tags at JOIN genre_tags g ON g.id = at.tag_id
-                     WHERE at.album_id = t.album_id)
-                ) AS "genre?"
+                al.cover_path AS "cover_path?"
             FROM tracks t
             LEFT JOIN artists ar ON ar.id = t.artist_id
             LEFT JOIN albums al ON al.id = t.album_id
             LEFT JOIN artists aar ON aar.id = al.artist_id
             WHERE t.id = ANY($1)
             "#,
-            ids,
-            user_id
+            ids
         )
         .fetch_all(executor)
         .await?;
@@ -201,7 +176,6 @@ impl TrackRepository {
                         artist_name: r.artist_name,
                         album_title: r.album_title,
                         album_artist_name: r.album_artist_name,
-                        genre: r.genre,
                         cover_path: r.cover_path,
                     },
                 )

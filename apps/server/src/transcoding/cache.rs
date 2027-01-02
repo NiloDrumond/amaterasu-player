@@ -16,7 +16,6 @@ pub struct TrackTags {
     pub disc: Option<i32>,
     pub date: Option<String>,
     pub album_artist: Option<String>,
-    pub genre: Option<String>,
     /// The album's stored cover (`albums.cover_path`, a content-addressed
     /// filename). Never written as a tag: it only feeds the fingerprint, so a
     /// cover change gives a new cache key and content version.
@@ -64,10 +63,6 @@ pub fn metadata_fingerprint(tags: &TrackTags) -> String {
     feed_field(
         tags.album_artist.is_some(),
         tags.album_artist.as_deref().unwrap_or_default().as_bytes(),
-    );
-    feed_field(
-        tags.genre.is_some(),
-        tags.genre.as_deref().unwrap_or_default().as_bytes(),
     );
     feed_field(
         tags.cover.is_some(),
@@ -128,7 +123,6 @@ mod tests {
             disc: Some(1),
             date: Some("1983".into()),
             album_artist: Some("New Order".into()),
-            genre: Some("Synth-pop".into()),
             cover: Some("deadbeef.jpg".into()),
         }
     }
@@ -156,20 +150,12 @@ mod tests {
     }
 
     #[test]
-    fn fingerprint_changes_when_album_artist_genre_or_cover_changes() {
+    fn fingerprint_changes_when_album_artist_or_cover_changes() {
         let base = metadata_fingerprint(&tags());
 
         let mut compilation = tags();
         compilation.album_artist = Some("Various Artists".into());
         assert_ne!(metadata_fingerprint(&compilation), base);
-
-        let mut regenred = tags();
-        regenred.genre = Some("Post-punk".into());
-        assert_ne!(metadata_fingerprint(&regenred), base);
-
-        let mut no_genre = tags();
-        no_genre.genre = None;
-        assert_ne!(metadata_fingerprint(&no_genre), base);
 
         let mut recovered = tags();
         recovered.cover = Some("cafebabe.png".into());
@@ -181,15 +167,15 @@ mod tests {
     }
 
     #[test]
-    fn fingerprint_does_not_confuse_genre_with_album_artist() {
+    fn fingerprint_does_not_confuse_album_artist_with_cover() {
         // Same string in a different field must not collide.
         let mut left = tags();
-        left.album_artist = Some("Rock".into());
-        left.genre = None;
+        left.album_artist = Some("deadbeef.jpg".into());
+        left.cover = None;
 
         let mut right = tags();
         right.album_artist = None;
-        right.genre = Some("Rock".into());
+        right.cover = Some("deadbeef.jpg".into());
 
         assert_ne!(metadata_fingerprint(&left), metadata_fingerprint(&right));
     }

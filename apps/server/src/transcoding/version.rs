@@ -17,9 +17,6 @@ use crate::transcoding::profile::TranscodeProfile;
 ///   the download's ETag.
 /// - `Original`: the passthrough ETag basis. `tags` are ignored, because the
 ///   source file is served untouched.
-///
-/// `tags` must come from the same Account the download will use (genre is
-/// per-Account).
 pub fn content_version(track: &Track, tags: &TrackTags, profile: TranscodeProfile) -> String {
     if profile.is_passthrough() {
         passthrough_version(track)
@@ -138,7 +135,6 @@ mod tests {
             disc: Some(1),
             date: Some("2020-01-01".into()),
             album_artist: Some("Album Artist".into()),
-            genre: Some("Jazz".into()),
             cover: Some("cover-abc.jpg".into()),
         }
     }
@@ -232,7 +228,6 @@ mod tests {
             ("disc", |g| g.disc = Some(2)),
             ("date", |g| g.date = None),
             ("album_artist", |g| g.album_artist = None),
-            ("genre", |g| g.genre = Some("Rock".into())),
             ("cover", |g| g.cover = Some("cover-def.jpg".into())),
         ];
         for profile in [TranscodeProfile::Mp3_320, TranscodeProfile::Opus_128] {
