@@ -10,7 +10,7 @@ I own a Snowsky Echo Nano, a small portable player with no network. It plays wha
 - My library has more than 8,192 tracks, and the Nano indexes at most 8,192. Copying everything is therefore impossible, and I have no way to say which part of the library should be on the card or to see whether a choice fits.
 - My playlists exist only on the server. Since firmware V2.0.0 the Nano reads M3U playlists, but nothing produces playlist files the Nano can follow.
 - Each time the library changes (new albums, fixed tags, edited playlists), I would have to work out by hand what to add, replace and delete on the card.
-- The `MP3 320` files the server makes carry only title, artist, album, date, track and disc. There is no album artist and no genre. The Nano groups albums by those tags, so a compilation splits into one "artist" per track and the Genre menu stays empty.
+- The `MP3 320` files the server makes carry only title, artist, album, date, track and disc. There is no album artist. The Nano groups albums by that tag, so a compilation splits into one "artist" per track.
 
 ## Solution
 
@@ -24,7 +24,7 @@ I own a Snowsky Echo Nano, a small portable player with no network. It plays wha
 
 The Card Selection is built from things I already curate in the web UI: album collections (filter-based), playlists (manual or dynamic), my favourites, and individual albums or artists. To change what is on the Nano, I add an album to my "Echo Nano" collection in the web UI and re-run the sync. No new UI is needed for v1.
 
-Separately, the server's encoded profiles gain album artist and genre tags, which also improves every Download.
+Separately, the server's encoded profiles gain an album artist tag, which also improves every Download.
 
 ## User Stories
 
@@ -66,7 +66,7 @@ Separately, the server's encoded profiles gain album artist and genre tags, whic
 25. As a listener, I want files laid out as `Music/<Album Artist>/<Album (Year)>/<Disc-Track - Title>.mp3`, so that folder browsing on the Nano is also tidy.
 26. As a listener, I want path components cleaned for FAT32/exFAT (no `<>:"/\|?*`, no trailing dots or spaces, length-capped), so that no file fails to write or gets mangled.
 27. As a listener, I want two tracks whose cleaned paths collide (including case-only differences, since exFAT is case-insensitive) to get distinct names deterministically, so that neither overwrites the other and re-syncs don't flip-flop.
-28. As a listener, I want each file to carry title, artist, album artist, album, date, track, disc and genre tags, so that the Nano's Artist, Album and Genre menus group correctly.
+28. As a listener, I want each file to carry title, artist, album artist, album, date, track and disc tags, so that the Nano's Artist and Album menus group correctly.
 29. As a listener, I want each file to embed its album's cover art, so that the files are complete if I move them to another player.
 30. As a listener, I want a re-sync to skip a track whose audio, tags, cover and profile are unchanged, so that a re-sync of an unchanged library copies zero bytes.
 31. As a listener, I want a track whose tags I fixed in the web UI to be replaced on the next sync, so that the Nano shows the corrected metadata.
@@ -101,7 +101,7 @@ Separately, the server's encoded profiles gain album artist and genre tags, whic
 51. As a listener, I want one request that gives the tool every track (with its card path, content version and estimated size) and every playlist for my Card Selection, so that planning takes one round trip, not thousands.
 52. As a listener, I want card paths computed by the server, from the same tag data it writes into the files, so that folder names and tags never disagree.
 53. As a listener, I want the content version to change exactly when the downloaded bytes would change (audio, tags, cover or profile), so that the tool's skip and replace decisions are right.
-54. As a listener using Downloads in the app, I want album artist and genre in my `MP3 320` and `Opus 128` downloads too, so that every encoded file is better tagged.
+54. As a listener using Downloads in the app, I want album artist in my `MP3 320` and `Opus 128` downloads too, so that every encoded file is better tagged.
 
 ## Implementation Decisions
 
@@ -124,7 +124,7 @@ Separately, the server's encoded profiles gain album artist and genre tags, whic
 - **Server: new Card Listing endpoint.** An authenticated `POST` under the API that takes a Card Selection and a profile and returns the Card Listing for the calling Account. It resolves selection entries by id. Collections and dynamic playlists are compiled with the existing filter compiler, and favourites come from the favourites repository. It de-duplicates tracks, excludes soft-deleted tracks, and reports entries that no longer exist. The response also carries the Server's `instanceId`, so the tool can bind the Card to its Server.
 - **Server: card path builder.** A pure function from a track's tag context (album artist, album, year, disc, track number, title, artist) plus the Player model's path rules to a relative card path, including FAT/exFAT sanitising, per-component and total length caps, and deterministic collision resolution. Collisions are resolved over the whole listing, because two tracks can only collide when they are considered together; the suffix comes from a short track-id prefix, so it is stable across syncs. It lives on the server so that paths and embedded tags always come from the same tag context.
 - **Server: content version.** A string per track and profile that changes exactly when the bytes `/download?profile=…` would return change. For encoded profiles that is the existing transcode cache key (audio hash + metadata fingerprint + profile), with the album's cover identity added to the fingerprint inputs if it is not already one of them. For `Original` it is the existing passthrough ETag basis (the audio-hash prefix, or mtime and size).
-- **Server: richer encoded tags.** The encoder's tag set and the transcode metadata fingerprint gain `album_artist` (from the album's artist) and `genre` (from the track's or album's tags in the genre tag category, if one exists). Adding fields to the fingerprint invalidates existing transcode cache entries by design, which the cache already treats as normal. Existing Downloads keep their bytes. This is the only change to existing behaviour, and it benefits the app's Downloads as well.
+- **Server: richer encoded tags.** The encoder's tag set and the transcode metadata fingerprint gain `album_artist` (from the album's artist). No genre is written: genre would come from the app's Tags, which belong to each Account, and that would make the transcode cache and ETags per Account (decided 2027-01-02, see Decisions after review). Adding fields to the fingerprint invalidates existing transcode cache entries by design, which the cache already treats as normal. Existing Downloads keep their bytes. This is the only change to existing behaviour, and it benefits the app's Downloads as well.
 - **Downloading** uses the existing `GET /api/tracks/{id}/download?profile=mp3-320` unchanged. The tool takes the file name from the Card Listing, not from `Content-Disposition`.
 
 ### Card layout (Player model `echo-nano`)
@@ -149,6 +149,13 @@ Card Listing response: `{ instanceId, profile, tracks: [{ trackId, path, version
 
 The path rules are parameterised by Player model, so the request may carry the model name. For v1 the only model is `echo-nano`.
 
+### Decisions after review (2027-01-02)
+
+- **No genre tag.** The app's Tags belong to each Account, so a genre taken from them made the transcode cache key and the ETag differ per Account, for streaming too. The Nano does nothing useful with genre, so encoded files carry no genre and nothing in encoding reads Tags.
+- **Altered files are detected by existence and size only.** A same-size hand edit goes unnoticed. This narrows story 43, and it is accepted: hashing every file on every sync is not worth it.
+- **A colliding track with a lower id can rename an existing file.** The lower track id keeps the plain name, so adding such a track plans a Move. Accepted.
+- **The budget counts only the tool's own files and uses estimates.** The card is not meant to hold files put there by hand, so the track limit ignores them, and free space is not rechecked during writes. Accepted.
+
 ## Testing Decisions
 
 - **Good tests here exercise external behaviour.** Given a server state and a card state, the test checks what ends up on the card (files, bytes, M3U contents, manifest) and what the report says. They never assert on internal plan structures or call order beyond what is observable.
@@ -169,7 +176,7 @@ The path rules are parameterised by Player model, so the request may carry the m
   - transient errors retried, permanent ones reported with a non-zero exit
 
   The fake `ServerApi` is an in-memory map of tracks → bytes + version. Free space comes from a small trait on the Card boundary, so tests can simulate a full card.
-- **Seam 2: server-side pure logic.** Unit tests on the card path builder (sanitising, length caps, case-insensitive collision resolution, stability across calls, non-ASCII titles) and on the extended metadata fingerprint and encoder args (album artist and genre present; fingerprint changes when either changes). Prior art: the existing tests in the transcoding cache (`fingerprint_*`, `cache_key_*`), the encoder (`args_carry_tags_as_metadata_pairs`) and the stream handlers' `content_disposition_filename` and `etag_for` tests.
+- **Seam 2: server-side pure logic.** Unit tests on the card path builder (sanitising, length caps, case-insensitive collision resolution, stability across calls, non-ASCII titles) and on the extended metadata fingerprint and encoder args (album artist present; fingerprint changes when it changes). Prior art: the existing tests in the transcoding cache (`fingerprint_*`, `cache_key_*`), the encoder (`args_carry_tags_as_metadata_pairs`) and the stream handlers' `content_disposition_filename` and `etag_for` tests.
 - The Card Listing endpoint's repository queries are not tested at the HTTP level. The repo has no HTTP test harness yet (see `docs/transcode-follow-ups.md`). A manual smoke test against a dev Server covers the endpoint, along with one real sync onto an actual Echo Nano.
 - Run through `mise run test` / `mise run check`, like the rest of the workspace.
 
