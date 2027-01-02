@@ -18,11 +18,14 @@ WORKDIR /app
 # Dependency caching: copy manifests, build deps with dummy sources
 COPY Cargo.toml Cargo.lock ./
 COPY apps/server/Cargo.toml apps/server/Cargo.toml
+COPY apps/sync/Cargo.toml apps/sync/Cargo.toml
 COPY libs/macros/Cargo.toml libs/macros/Cargo.toml
 COPY tools/dto-lint/Cargo.toml tools/dto-lint/Cargo.toml
 
-RUN mkdir -p apps/server/src libs/macros/src tools/dto-lint/src \
+RUN mkdir -p apps/server/src apps/sync/src libs/macros/src tools/dto-lint/src \
     && echo "fn main() {}" > apps/server/src/main.rs \
+    && echo "fn main() {}" > apps/sync/src/main.rs \
+    && touch apps/sync/src/lib.rs \
     && touch libs/macros/src/lib.rs \
     && echo "fn main() {}" > tools/dto-lint/src/main.rs \
     && cargo build --release -p amaterasu-server 2>/dev/null || true \
@@ -32,6 +35,7 @@ RUN mkdir -p apps/server/src libs/macros/src tools/dto-lint/src \
 # Note: the sqlx offline cache lives at apps/server/.sqlx and is copied in
 # with the line below; sqlx resolves it relative to the crate's manifest dir.
 COPY apps/server apps/server
+COPY apps/sync apps/sync
 COPY libs libs
 COPY tools tools
 
